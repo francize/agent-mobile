@@ -31,8 +31,8 @@ agent ─stdio─ agent-mobile mcp ─Unix socket─ AgentMobile.app ─stdio─
 
 | 方向 | 消息 |
 | --- | --- |
-| agent → 应用 | `{"t":"hello","v":1,"version":"0.0.1","client":"claude-code","launcher":"Terminal"}`，第一行 |
-| 应用 → agent | `{"t":"hello","v":1,"version":"0.0.1"}` |
+| agent → 应用 | `{"t":"hello","v":1,"version":"0.0.2","client":"claude-code","launcher":"Terminal"}`，第一行 |
+| 应用 → agent | `{"t":"hello","v":1,"version":"0.0.2"}` |
 | agent → 应用 | `{"t":"call","id":1,"tool":"tap_text","args":{"text":"蓝牙"}}` |
 | agent → 应用 | `{"t":"cancel","id":1}`。之后不再需要回答，做到一半的动作会停下 |
 | 应用 → agent | `{"t":"result","id":1,"ok":{…},"text":"一行给人看的话","image":{"mime":"image/jpeg","data":"base64"}}`，`image` 可以没有 |
