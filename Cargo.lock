@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "agent-mobile-cli"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "agent-mobile-core",
  "anyhow",
@@ -67,7 +67,7 @@ dependencies = [
 
 [[package]]
 name = "agent-mobile-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2034,7 +2034,7 @@ dependencies = [
 
 [[package]]
 name = "mirror-helper"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2050,7 +2050,7 @@ dependencies = [
 
 [[package]]
 name = "mirror-input"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "agent-mobile-core",
  "anyhow",
@@ -3496,7 +3496,7 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "skydive-session"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "async-trait",
