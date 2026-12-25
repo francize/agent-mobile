@@ -39,7 +39,7 @@ Connect a USB cable. No app is installed on the phone. Click, drag and scroll on
 
 ## Install
 
-Download the Mac build for your chip from the [website](https://agentmobile.run/#download). The app is not notarized by Apple yet. If macOS blocks it the first time, go to System Settings → Privacy & Security and click Open Anyway.
+Download the Mac build for your chip from the [website](https://agentmobile.run/#download) or from [Releases](https://github.com/francize/agent-mobile/releases): `arm64` for Apple silicon, `x86_64` for Intel. The app is not notarized by Apple yet. If macOS blocks it the first time, go to System Settings → Privacy & Security and click Open Anyway.
 
 Or build it yourself. `make run` first checks the tools and prints the install command for each missing one:
 
@@ -59,6 +59,14 @@ make run      # without a phone, make demo opens a simulated iPhone
 4. If the app says that the [developer disk image](#developer-disk-image) is required, click Install.
 
 ## Let Claude Code and Codex use the phone
+
+<div align="center">
+
+<a href="https://agentmobile.run/#agents"><img src="docs/media/claude-code.webp" width="720" alt="Claude Code on the left, the iPhone in AgentMobile on the right. Asked in Chinese to open Freeform on the iPhone, draw a little yellow duck and write “tell me about your bug” below it, Claude Code opens Freeform, draws the duck and adds the words"></a>
+
+<sub>A real iPhone, recorded in one take, at 2× speed. The permission card at the start is from an older version. Agents no longer need it.</sub>
+
+</div>
 
 An agent that supports MCP can see and operate the phone you are mirroring: read the controls on the screen, tap, swipe and type, open and install apps, and read logs and crash reports. The command it needs is inside the app.
 

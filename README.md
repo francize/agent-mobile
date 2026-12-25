@@ -39,7 +39,7 @@
 
 ## 安装
 
-从[官网](https://agentmobile.run/#download)下载对应芯片的 Mac 版。应用还没有经过 Apple 公证，第一次打开被拦下时，到“系统设置 → 隐私与安全性”里点“仍要打开”。
+从[官网](https://agentmobile.run/#download)或 [Releases](https://github.com/francize/agent-mobile/releases) 下载对应芯片的 Mac 版：`arm64` 给 Apple 芯片，`x86_64` 给 Intel。应用还没有经过 Apple 公证，第一次打开被拦下时，到“系统设置 → 隐私与安全性”里点“仍要打开”。
 
 也可以自己编译。`make run` 会先检查工具链，缺什么就给出安装命令：
 
@@ -59,6 +59,14 @@ make run      # 没有手机时用 make demo，打开一台模拟的 iPhone
 4. 应用提示需要[开发者磁盘镜像](#开发者磁盘镜像)时，点“安装”。
 
 ## 让 Claude Code 和 Codex 使用手机
+
+<div align="center">
+
+<a href="https://agentmobile.run/#agents"><img src="docs/media/claude-code.webp" width="720" alt="左边是 Claude Code，右边是 AgentMobile 里的 iPhone。收到“在我的 iPhone 上打开无边记，画一只小黄鸭陪我，下面写上‘说说你的 bug’”后，Claude Code 打开无边记，画好小黄鸭并写上字"></a>
+
+<sub>真机 iPhone，一次录完，2 倍速。开头的授权卡片来自旧版，现在连上就能用。</sub>
+
+</div>
 
 支持 MCP 的 agent 可以查看并操作正在投屏的手机：读出屏幕上的控件，点击、滑动、输入，打开和安装 App，读日志和崩溃记录。需要的命令已经在应用里。
 
