@@ -36,12 +36,17 @@ private struct WireCommand: Encodable {
     var ts: UInt64?
     var key: Bool?
     var len: Int?
+    var dir: String?
+    var replace: Bool?
 
     init(_ command: HelperCommand) {
         switch command {
         case .connect(let udid): t = "connect"; self.udid = udid
         case .disconnect: t = "disconnect"
         case .pair(let udid): t = "pair"; self.udid = udid
+        case .installImage(let udid, let folder, let replace):
+            t = "image.install"; self.udid = udid; dir = folder; self.replace = replace
+        case .revealDeveloperMode(let udid): t = "developer_mode.reveal"; self.udid = udid
         case .geometry(let width, let height): t = "geometry"; w = width; h = height
         case .touch(let phase, let x, let y): t = "touch"; self.phase = phase; self.x = finite(x); self.y = finite(y)
         case .key(let usage, let down): t = "key"; self.usage = usage; self.down = down
@@ -78,7 +83,7 @@ extension HelperEvent {
 private struct WireEvent: Decodable {
     enum Key: String, CodingKey {
         case t, `protocol`, version, devices, state, reason, detail, email, plan, url, error, code
-        case name, status, active, phase, x, y, on, rms, windows, socket
+        case name, status, active, phase, x, y, on, rms, windows, socket, udid
         case signedIn = "signed_in"
     }
 
@@ -95,6 +100,12 @@ private struct WireEvent: Decodable {
             event = .devices(try line.decode([Device].self, forKey: .devices))
         case "control":
             event = .control(try Self.control(line))
+        case "image.install":
+            event = .imageInstalled(udid: try line.decode(String.self, forKey: .udid),
+                                    error: try line.decodeIfPresent(SetupError.self, forKey: .error))
+        case "developer_mode.reveal":
+            event = .developerModeRevealed(udid: try line.decode(String.self, forKey: .udid),
+                                           error: try line.decodeIfPresent(SetupError.self, forKey: .error))
         case "skydive.account":
             event = .account(signedIn: try line.decode(Bool.self, forKey: .signedIn),
                              email: try line.decodeIfPresent(String.self, forKey: .email),

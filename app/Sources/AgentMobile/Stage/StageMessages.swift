@@ -82,16 +82,22 @@ struct ControlBanner: View {
     let reason: ControlUnavailable
 
     var body: some View {
+        let texts = model.bannerTexts(for: reason)
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(reason.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                Text(model.step(for: reason))
+                Text(texts.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(texts.step)
                     .font(.system(size: 12))
+                    .monospacedDigit()
                     .foregroundStyle(Theme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if case .downloading(let bytes) = model.imageSetup {
+                    ProgressView(value: Double(bytes), total: Double(max(model.imageSize, bytes)))
+                        .accessibilityLabel(texts.title)
+                }
             }
             Spacer(minLength: 0)
-            PillButton(title: reason.button, color: Theme.accent) { model.recheckControl() }
+            buttons
             Button { model.controlBannerHidden = true } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))
@@ -114,6 +120,28 @@ struct ControlBanner: View {
                 .opacity(model.gate == .touch ? 1 : 0)
         }
         .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder private var buttons: some View {
+        switch model.imageSetup {
+        case .downloading: PillButton(title: L("gate.cancel"), color: Theme.barButton) { model.cancelImageSetup() }
+        case .installing: ProgressView().controlSize(.small).padding(.trailing, 8)
+        case .failed: PillButton(title: L("bar.retry"), color: Theme.accent) { model.installImage() }
+        case nil: fixes
+        }
+    }
+
+    @ViewBuilder private var fixes: some View {
+        switch reason {
+        case .ddiMissing: PillButton(title: L("banner.install"), color: Theme.accent) { model.installImage() }
+        case .ddiOutdated: PillButton(title: L("banner.replace"), color: Theme.accent) { model.installImage() }
+        case .developerModeOff:
+            VStack(alignment: .trailing, spacing: 0) {
+                PillButton(title: reason.button, color: Theme.accent) { model.recheckControl() }
+                PillButton(title: L("banner.reveal"), color: Theme.barButton) { model.revealDeveloperMode() }
+            }
+        default: PillButton(title: reason.button, color: Theme.accent) { model.recheckControl() }
+        }
     }
 }
 

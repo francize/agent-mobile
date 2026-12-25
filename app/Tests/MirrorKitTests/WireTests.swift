@@ -13,6 +13,7 @@ final class WireTests: XCTestCase {
             .agentText("open Settings"), .agentMic(true), .agentHalt, .agentPause, .agentResume,
             .agentResize(width: 1056, height: 488), .video(timestamp: 1_000_000_000, key: true, length: 5),
             .screenStart(id: "X"), .screenStop, .screenGeometry(width: 720, height: 1600, turn: 3), .button(.back),
+            .installImage(udid: "X", folder: "/tmp/example/Restore", replace: true), .revealDeveloperMode(udid: "X"),
         ]
         let samples = try ProtocolSamples.load("command")
         XCTAssertEqual(commands.count, samples.count)
@@ -62,6 +63,8 @@ final class WireTests: XCTestCase {
             .keyframeNeeded, .mic(on: false, error: "no input device"), .micLevel(0.5),
             .screen(.connecting), .screen(.ready(socket: "/tmp/example/screen")),
             .screen(.unavailable(.deviceGone, detail: "device offline")), .pasteRefused,
+            .imageInstalled(udid: "X", error: nil), .imageInstalled(udid: "X", error: .deviceGone),
+            .developerModeRevealed(udid: "X", error: nil),
         ]
         let samples = try ProtocolSamples.load("event")
         XCTAssertEqual(events.count, samples.count)

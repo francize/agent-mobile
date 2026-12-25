@@ -52,10 +52,11 @@ make run      # スマホがないときは make demo で iPhone のシミュレ
 ## はじめての接続
 
 1. スマホのデベロッパモード（開発者モード）をオンにします。
-   - iPhone：一度 Xcode 27 につないでから、「設定」→「プライバシーとセキュリティ」でオンにします。Xcode がない場合は[こちら](#デベロッパディスクイメージ)。
+   - iPhone：「設定」→「プライバシーとセキュリティ」→「デベロッパモード」。この項目がないときは、先に次の 2 つの手順を済ませてから、アプリで「Show Option」をクリックします。
    - Android：開発者向けオプションで「USB デバッグ」をオンにします。Mac に adb がないときは、アプリがインストール方法を案内します。
 2. ケーブルをつないでスマホのロックを解除し、アプリの案内に沿って接続します。スマホ側で「信頼」または「許可」をタップします。
 3. iPhone をつなぐと、macOS がカメラへのアクセスを確認します。許可してください。macOS は USB でつないだ iPhone の画面をカメラとして扱います。Mac のカメラは使いません。
+4. [デベロッパディスクイメージ](#デベロッパディスクイメージ)が必要だと表示されたら、「Install」をクリックします。
 
 ## プライバシーとリスク
 
@@ -83,15 +84,14 @@ make run      # スマホがないときは make demo で iPhone のシミュレ
 
 ## デベロッパディスクイメージ
 
-Apple が開発者向けに提供している iPhone のシステムコンポーネントで、Mac から iPhone を操作するときに使います。Xcode 27 に iPhone をつなぐと自動で入るので、ふだんは気にしなくてかまいません。ミラーリングだけなら不要です。アプリに「ない」「古い」と表示されたときは、次のようにします。
+Apple が開発者向けに提供している iPhone のシステムコンポーネントで、Mac から iPhone を操作するときに使います。ミラーリングだけなら不要です。Xcode 27 に iPhone をつなぐと自動で入ります。入っていないときは、アプリで「Install」をクリックします。
 
-- **Xcode 27 がある場合**：iPhone を再起動し、もう一度 Xcode につなぎます。
-- **Xcode 27 がない場合**：外部ツールの [pymobiledevice3](https://github.com/doronz88/pymobiledevice3) を使います。`pipx install pymobiledevice3` を実行したあと、状況に合うものを一つ選びます。
-  - デベロッパモードのスイッチが見つからない：`pymobiledevice3 amfi reveal-developer-mode`
-  - イメージがない：`pymobiledevice3 mounter auto-mount`
-  - イメージが古い：`pymobiledevice3 mounter auto-mount --replace`。そのイメージを使っている Xcode のデバッグは中断されます
+- Mac に Xcode 27 のイメージがあれば、それを使います。ないときは、確認のうえで、第三者のリポジトリ [doronz88/DeveloperDiskImage](https://github.com/doronz88/DeveloperDiskImage) から約 20 MB をダウンロードし、ファイルを検証します。ダウンロードは一度だけです。
+- インストールにはインターネット接続が必要です。署名のため、iPhone のチップ ID が Apple に送られます。この通信は暗号化されません。
+- iOS 26 以前の iPhone では、再起動するたびに「Install」をもう一度クリックします。
+- イメージが古いと表示されたときは、古い Xcode を終了してから「Replace」をクリックします。その Xcode で実行中のデバッグは中断されます。
 
-pymobiledevice3 はイメージをダウンロードし、デバイスの識別子を Apple の署名サーバーに送ります。終わったら、アプリで「Recheck」をクリックします。それでも動かないときは、[`probe`](docs/development.md#单独调试-helper)（中国語）でスマホの状態を確認できます。
+うまく入らないときは、iPhone を再起動してもう一度試してください。それでも動かないときは、[`probe`](docs/development.md#单独调试-helper)（中国語）でスマホの状態を確認できます。
 
 ## さらに詳しく
 

@@ -51,6 +51,12 @@ while True:
         elif control == "closed": later(0.1, lambda: emit(t="control", state="closed"))
         elif control != "connecting": later(0.2, lambda: emit(t="control", state="unavailable", reason=control, detail="fake"))
     elif t == "disconnect": emit(t="control", state="closed")
+    elif t in ("image.install", "developer_mode.reveal"):
+        # Each answer is for one command: "signing,ok". "wait" never comes.
+        answer, _, rest = E("FAKE_SETUP", "ok").partition(",")
+        if rest: os.environ["FAKE_SETUP"] = rest
+        if answer == "ok": control = "ready" if t == "image.install" else control
+        if answer != "wait": later(0.1, lambda t=t, u=c["udid"], a=answer: emit(t=t, udid=u, **({} if a == "ok" else dict(error=a))))
     elif t == "pair":
         devs[0]["trust"] = "pending"; emit(t="devices", devices=devs)
         if E("FAKE_PAIR"):

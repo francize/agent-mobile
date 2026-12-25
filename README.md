@@ -52,10 +52,11 @@ make run      # 没有手机时用 make demo，打开一台模拟的 iPhone
 ## 第一次连接
 
 1. 打开手机的开发者模式。
-   - iPhone：先用 Xcode 27 连接一次，再到“设置 → 隐私与安全性”里打开。没有 Xcode 时看[这里](#开发者磁盘镜像)。
+   - iPhone：“设置 → 隐私与安全性 → 开发者模式”。没有这一项时，先做完下面两步，再在应用里点“显示选项”。
    - Android：在开发者选项里打开“USB 调试”。Mac 上没有 adb 时，应用会告诉你怎么装。
 2. 接上数据线并解锁手机，按应用里的提示连接，在手机上点“信任”或“允许”。
 3. 连接 iPhone 时，macOS 会询问相机权限，请允许。系统把 USB iPhone 的画面归为相机，应用不会使用 Mac 的摄像头。
+4. 应用提示需要[开发者磁盘镜像](#开发者磁盘镜像)时，点“安装”。
 
 ## 隐私与风险
 
@@ -83,15 +84,14 @@ make run      # 没有手机时用 make demo，打开一台模拟的 iPhone
 
 ## 开发者磁盘镜像
 
-这是 Apple 提供给开发者的一组 iPhone 系统组件，在 Mac 上操作 iPhone 要用到它。用 Xcode 27 连接手机时会自动装好，平时不用管，只投屏也不需要。应用提示缺少或过旧时：
+这是 Apple 提供给开发者的一组 iPhone 系统组件，在 Mac 上操作 iPhone 要用到它，只投屏不需要。用 Xcode 27 连接手机时会自动装好，没有装时在应用里点“安装”。
 
-- **有 Xcode 27**：重启手机，再用 Xcode 连接一次。
-- **没有 Xcode 27**：用外部工具 [pymobiledevice3](https://github.com/doronz88/pymobiledevice3)，先运行 `pipx install pymobiledevice3`，再按情况选一条：
-  - 找不到开发者模式的开关：`pymobiledevice3 amfi reveal-developer-mode`
-  - 缺少镜像：`pymobiledevice3 mounter auto-mount`
-  - 镜像过旧：`pymobiledevice3 mounter auto-mount --replace`，会中断正在使用它的 Xcode 调试
+- Mac 上有 Xcode 27 的镜像就直接用。没有时，应用先请你确认，再从第三方仓库 [doronz88/DeveloperDiskImage](https://github.com/doronz88/DeveloperDiskImage) 下载约 20 MB，并校验文件。只下载一次。
+- 安装要联网。iPhone 的芯片编号会发给 Apple，用来签名，这个请求没有加密。
+- iOS 26 及更早的 iPhone 重启后，要再点一次“安装”。
+- 提示镜像过旧时，先退出旧版 Xcode，再点“更换”。它正在进行的调试会中断。
 
-pymobiledevice3 会下载镜像，并把设备标识发给 Apple 的签名服务器。完成后在应用里点“重新检测”。仍然不行时，用 [`probe`](docs/development.md#单独调试-helper) 查看手机的状态。
+装不上时，重启 iPhone 再试。仍然不行时，用 [`probe`](docs/development.md#单独调试-helper) 查看手机的状态。
 
 ## 更多
 

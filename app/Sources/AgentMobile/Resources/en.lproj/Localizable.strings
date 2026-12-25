@@ -174,12 +174,15 @@
 /* View-only banner */
 "banner.recheck" = "Recheck";
 "banner.hide" = "Hide";
+"banner.install" = "Install";
+"banner.replace" = "Replace";
+"banner.reveal" = "Show Option";
 "banner.developer_mode_off.title" = "View only — turn on Developer Mode for touch";
-"banner.developer_mode_off.step" = "On iPhone: Settings → Privacy & Security → Developer Mode. If it is not listed, connect the iPhone to Xcode once, then reopen Settings.";
+"banner.developer_mode_off.step" = "On iPhone: Settings → Privacy & Security → Developer Mode. If it is not listed, click Show Option.";
 "banner.ddi_missing.title" = "View only — Developer Disk Image required";
-"banner.ddi_missing.step" = "Touch needs a 27.x image. Connect this iPhone once to Xcode 27 or later, or see “Developer disk image” in the README.";
+"banner.ddi_missing.step" = "A component from Apple that lets a Mac touch this iPhone. Installing it needs the internet.";
 "banner.ddi_outdated.title" = "View only — Developer Disk Image is too old";
-"banner.ddi_outdated.step" = "The mounted image is older than 27.x. Restart the iPhone, then connect it once to Xcode 27 or later, or see “Developer disk image” in the README.";
+"banner.ddi_outdated.step" = "Replacing it interrupts tools that use the old one, such as debugging in an older Xcode. Quit that Xcode first, or it may put the old one back.";
 "banner.untrusted.title" = "View only — this Mac is not trusted";
 "banner.untrusted.step" = "Reconnect the cable and tap Trust on the iPhone.";
 "banner.locked.title" = "View only — the iPhone is locked";
@@ -189,6 +192,21 @@
 "banner.error.title" = "View only — touch did not connect";
 "banner.error.step" = "Keep the iPhone unlocked and the cable connected, then retry.";
 "banner.error.step.android" = "Keep the phone unlocked and the cable connected, then retry.";
+
+/* Developer disk image */
+"image.ask.title" = "Download the Developer Disk Image?";
+"image.ask.detail" = "This Mac has no image from Xcode 27, so %@ have to be downloaded once.\n\nThe source is %@, not an official download from Apple.\n\nTo have the image signed, the chip ID of this iPhone is sent to Apple.";
+"image.ask.download" = "Download and Install";
+"image.downloading" = "Downloading the image";
+"image.progress" = "%@ of %@";
+"image.installing" = "Installing on the iPhone";
+"image.installing.step" = "Keep it unlocked and the cable connected.";
+"image.failed" = "The image was not installed";
+"image.failed.download" = "The download did not finish. Check that this Mac can reach GitHub, then retry.";
+"image.failed.signing" = "Apple did not sign the image. Check the network, then retry.";
+"image.failed.locked" = "The iPhone is locked. Unlock it, then retry.";
+"image.failed.device" = "The iPhone was disconnected. Check the cable, then retry.";
+"image.failed.other" = "Restart the iPhone, then retry. If it still fails, see “Developer disk image” in the README.";
 
 /* AI bar */
 "bar.placeholder" = "Control iPhone";
@@ -295,6 +313,9 @@
 "toast.paste.tooLong" = "The text is too long to paste (8 KB at most)";
 "toast.paste.refused" = "The phone did not take the text, nothing was pasted";
 "toast.android.keys" = "The phone takes Return, Delete, Tab, Space, Esc and the arrow keys. Paste text with ⌘V.";
+"toast.developerMode" = "Developer Mode is listed now. Reopen Settings on the iPhone.";
+"toast.developerMode.locked" = "The iPhone is locked. Unlock it and try again.";
+"toast.developerMode.failed" = "The iPhone did not show the option. Check the cable and try again.";
 "toast.reveal" = "Reveal";
 
 /* Accessibility */

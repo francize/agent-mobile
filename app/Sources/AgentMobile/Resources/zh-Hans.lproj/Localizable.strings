@@ -174,12 +174,15 @@
 /* View-only banner */
 "banner.recheck" = "重新检测";
 "banner.hide" = "隐藏";
+"banner.install" = "安装";
+"banner.replace" = "更换";
+"banner.reveal" = "显示选项";
 "banner.developer_mode_off.title" = "仅可预览 · 开启开发者模式以启用触控";
-"banner.developer_mode_off.step" = "在 iPhone 上：设置 → 隐私与安全性 → 开发者模式。如果没有这一项，请先用 Xcode 连接此 iPhone 一次，再重新打开“设置”。";
+"banner.developer_mode_off.step" = "在 iPhone 上：设置 → 隐私与安全性 → 开发者模式。没有这一项时，点“显示选项”。";
 "banner.ddi_missing.title" = "仅可预览 · 需要开发者磁盘镜像";
-"banner.ddi_missing.step" = "触控需要 27.x 镜像。请用 Xcode 27 或更高版本连接此 iPhone 一次，或参阅 README 的“开发者磁盘镜像”一节。";
+"banner.ddi_missing.step" = "这是 Apple 的系统组件，装上后才能从 Mac 触控 iPhone。安装需要联网。";
 "banner.ddi_outdated.title" = "仅可预览 · 开发者磁盘镜像过旧";
-"banner.ddi_outdated.step" = "当前挂载的镜像早于 27.x。请重启 iPhone，再用 Xcode 27 或更高版本连接一次，或参阅 README 的“开发者磁盘镜像”一节。";
+"banner.ddi_outdated.step" = "更换会中断正在用旧镜像的工具，例如旧版 Xcode 的调试。请先退出旧版 Xcode，否则它可能把旧镜像装回来。";
 "banner.untrusted.title" = "仅可预览 · 此 Mac 未被信任";
 "banner.untrusted.step" = "请重新插拔数据线，并在 iPhone 上轻点“信任”。";
 "banner.locked.title" = "仅可预览 · iPhone 已锁定";
@@ -189,6 +192,21 @@
 "banner.error.title" = "仅可预览 · 触控未能连接";
 "banner.error.step" = "请保持 iPhone 解锁并连接数据线，然后重试。";
 "banner.error.step.android" = "请保持手机解锁并连接数据线，然后重试。";
+
+/* 开发者磁盘镜像 */
+"image.ask.title" = "下载开发者磁盘镜像？";
+"image.ask.detail" = "这台 Mac 上没有 Xcode 27 的镜像，需要下载 %@。只下载一次。\n\n来源是 %@，不是 Apple 的官方下载。\n\n安装时会把这台 iPhone 的芯片编号发给 Apple，用来签名。";
+"image.ask.download" = "下载并安装";
+"image.downloading" = "正在下载镜像";
+"image.progress" = "%@ / %@";
+"image.installing" = "正在安装到 iPhone";
+"image.installing.step" = "请保持解锁，不要拔线。";
+"image.failed" = "镜像没有装上";
+"image.failed.download" = "下载没有完成。请检查这台 Mac 能否访问 GitHub，然后重试。";
+"image.failed.signing" = "没有拿到 Apple 的签名。请检查网络，然后重试。";
+"image.failed.locked" = "iPhone 已锁定。请解锁，然后重试。";
+"image.failed.device" = "iPhone 已断开。请检查数据线，然后重试。";
+"image.failed.other" = "请重启 iPhone，然后重试。仍然不行时，参阅 README 的“开发者磁盘镜像”一节。";
 
 /* AI bar */
 "bar.placeholder" = "控制 iPhone";
@@ -295,6 +313,9 @@
 "toast.paste.tooLong" = "文字太长，无法粘贴（上限 8 KB）";
 "toast.paste.refused" = "手机没有接受这段文字，未粘贴";
 "toast.android.keys" = "手机只接受回车、删除、Tab、空格、Esc 和方向键。文字请用 ⌘V 粘贴。";
+"toast.developerMode" = "“开发者模式”已显示，请在 iPhone 上重新打开“设置”";
+"toast.developerMode.locked" = "iPhone 已锁定，请解锁后再试";
+"toast.developerMode.failed" = "iPhone 没有显示这个选项，请检查数据线后再试";
 "toast.reveal" = "在访达中显示";
 
 /* Accessibility */

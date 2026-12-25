@@ -29,8 +29,8 @@ use crate::types::Unavailable;
 /// kills every open channel, so early failures are expected.
 const BRING_UP_WINDOW: Duration = Duration::from_secs(20);
 const RETRY_PAUSE: Duration = Duration::from_millis(500);
-const SHORT: Duration = Duration::from_secs(3);
-const LONG: Duration = Duration::from_secs(10);
+pub(crate) const SHORT: Duration = Duration::from_secs(3);
+pub(crate) const LONG: Duration = Duration::from_secs(10);
 const LINK_CHECK: Duration = Duration::from_secs(1);
 
 const BUTTON_PAGE: u64 = 0x0C;
@@ -41,7 +41,7 @@ pub(crate) const TOUCH_SERVICES: [&str; 3] = [
     "com.apple.coredevice.pasteboardservice",
 ];
 
-type Stream = Box<dyn ReadWrite>;
+pub(crate) type Stream = Box<dyn ReadWrite>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Failure {
@@ -69,7 +69,7 @@ impl Failure {
         }
     }
 
-    fn at(stage: &str, error: &IdeviceError) -> Self {
+    pub fn at(stage: &str, error: &IdeviceError) -> Self {
         use Unavailable::*;
         let detail = format!("{stage}: {error}");
         match error {
@@ -161,7 +161,7 @@ impl Link {
     }
 }
 
-async fn stage<T>(
+pub(crate) async fn stage<T>(
     name: &str,
     limit: Duration,
     work: impl Future<Output = Result<T, IdeviceError>>,
@@ -177,7 +177,7 @@ async fn stage<T>(
 
 /// The boxed future works around "implementation of `RsdService` is not general enough"
 /// when the caller is spawned.
-fn attach<'a, T>(
+pub(crate) fn attach<'a, T>(
     adapter: &'a mut AdapterHandle,
     services: &'a mut RsdHandshake,
 ) -> Pin<Box<dyn Future<Output = Result<T, IdeviceError>> + Send + 'a>>
@@ -311,16 +311,19 @@ fn missing_services(state: &MounterState) -> Failure {
     }
 }
 
+pub(crate) async fn connect_mounter(
+    provider: &UsbmuxdProvider,
+) -> Result<ImageMounter, IdeviceError> {
+    let mounter = ImageMounter::connect(provider).await?;
+    // The mounter stops answering unless lockdown is queried after it connects.
+    let mut lockdown = LockdownClient::connect(provider).await?;
+    lockdown.get_value(Some("ProductVersion"), None).await?;
+    Ok(mounter)
+}
+
 pub(crate) async fn read_mounter(provider: &UsbmuxdProvider) -> MounterState {
     let mut state = MounterState::default();
-    let connected = timeout(LONG, async {
-        let mounter = ImageMounter::connect(provider).await?;
-        // The mounter stops answering unless lockdown is queried after it connects.
-        let mut lockdown = LockdownClient::connect(provider).await?;
-        lockdown.get_value(Some("ProductVersion"), None).await?;
-        Ok::<_, IdeviceError>(mounter)
-    });
-    let Ok(Ok(mut mounter)) = connected.await else {
+    let Ok(mut mounter) = stage("image mounter", LONG, connect_mounter(provider)).await else {
         return state;
     };
     if let Ok(Ok(on)) = timeout(SHORT, mounter.query_developer_mode_status()).await {
@@ -332,7 +335,7 @@ pub(crate) async fn read_mounter(provider: &UsbmuxdProvider) -> MounterState {
     state
 }
 
-fn find_image(entries: &[plist::Value]) -> DeveloperImage {
+pub(crate) fn find_image(entries: &[plist::Value]) -> DeveloperImage {
     let mounted = entries
         .iter()
         .filter_map(plist::Value::as_dictionary)

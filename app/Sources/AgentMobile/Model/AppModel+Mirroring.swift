@@ -142,6 +142,7 @@ extension AppModel {
     private func captureFailed() {
         cancelInput()
         closeAgent()
+        cancelImageSetup()
         controlRetry = nil
         send(.disconnect)
         control = .closed
@@ -170,6 +171,7 @@ extension AppModel {
     func stopMirroring() {
         closeAgent()
         cancelInput()
+        cancelImageSetup()
         controlRetry = nil
         guard isCapturing else { return }
         isCapturing = false
@@ -220,6 +222,7 @@ extension AppModel {
         guard isCapturing, hasVideo, let id = selectedID else { return }
         if case .failed = helperStatus { return adoptControl(Self.touchFailed) }
         controlRetry = nil
+        if case .failed = imageSetup { imageSetup = nil }
         control = .connecting
         sendGeometry()
         send(.connect(udid: id))

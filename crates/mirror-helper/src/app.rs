@@ -10,7 +10,7 @@ use skydive_session::limits::LimitWindow;
 use skydive_session::{ErrorCode, VideoFrame};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, watch};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 use tracing::{debug, warn};
 
@@ -66,6 +66,8 @@ struct App {
     devices: watch::Receiver<Vec<DeviceSummary>>,
     /// By UDID.
     pairing: HashMap<String, JoinHandle<()>>,
+    /// Each ends with the event that answers its command.
+    setup: JoinSet<Event>,
     control: Control,
     /// The picture of an Android phone.
     screen: Screen,
@@ -97,6 +99,7 @@ impl App {
         let mut app = Self {
             devices: backend.devices(),
             pairing: HashMap::new(),
+            setup: JoinSet::new(),
             control: Control::new(backend.clone()),
             screen: Screen::new(out.clone()),
             skydive: Skydive::new(out.clone()),
@@ -126,6 +129,7 @@ impl App {
                 picture = next_picture(&mut self.phone_video) => self.on_picture(picture),
                 () = self.out.closed() => return,
                 Ok(()) = self.devices.changed() => self.emit_devices(),
+                Some(Ok(answer)) = self.setup.join_next() => self.emit(answer),
                 update = next_login(&mut self.login) => self.on_login(update),
                 windows = next_limits(&mut self.limits) => self.on_limits(windows),
             }
@@ -162,6 +166,21 @@ impl App {
                 self.disconnect();
             }
             Command::Pair { udid } => self.pair(udid),
+            Command::ImageInstall { udid, dir, replace } => {
+                let backend = self.backend.clone();
+                self.setup.spawn(async move {
+                    let result = backend.install_image(&udid, &dir, replace).await;
+                    let error = result.err();
+                    Event::ImageInstall { udid, error }
+                });
+            }
+            Command::DeveloperModeReveal { udid } => {
+                let backend = self.backend.clone();
+                self.setup.spawn(async move {
+                    let error = backend.reveal_developer_mode(&udid).await.err();
+                    Event::DeveloperModeReveal { udid, error }
+                });
+            }
             Command::Geometry { w, h } => self.control.set_frame(w, h),
             Command::ScreenStart { id } => self.screen.start(id),
             Command::ScreenStop => self.screen.stop(),

@@ -31,7 +31,7 @@ flate2 = { workspace = true }
 shell-words = { workspace = true }
 fs2 = { workspace = true }
 plist = "1"
-idevice = { version = "=0.1.65", default-features = false, features = ["ring", "usbmuxd", "pair", "amfi", "installation_proxy", "xctest", "misagent", "obfuscate"] }
+idevice = { version = "=0.1.68", default-features = false, features = ["ring", "usbmuxd", "pair", "amfi", "installation_proxy", "xctest", "misagent", "obfuscate"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation-sys = "0.8"

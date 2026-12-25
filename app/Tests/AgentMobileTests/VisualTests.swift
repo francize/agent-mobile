@@ -109,6 +109,31 @@ final class VisualTests: AppTestCase {
         try await until("closed") { window.attachedSheet == nil }
         window.close()
     }
+    func testImage() async throws {
+        set("FAKE_CONTROL", "ddi_missing")
+        try await launch("app", live: false)
+        let window = openWindow()
+        try await until("banner") { self.model.bannerReason != nil }
+        for (name, setup) in [("missing", nil), ("downloading", .downloading(8_200_000)), ("installing", .installing),
+                              ("failed", .failed(.install(.other)))] as [(String, ImageSetup?)] {
+            model.imageSetup = setup
+            try await Task.sleep(for: .milliseconds(300))
+            try save(window.contentView!.superview!, "image-\(name)")
+        }
+        model.imageSetup = nil
+        for reason in [ControlUnavailable.ddiOutdated, .developerModeOff] {
+            model.adoptControl(.unavailable(reason, detail: nil))
+            try await Task.sleep(for: .milliseconds(300))
+            try save(window.contentView!.superview!, "image-\(reason)")
+        }
+        model.asksForDownload = true
+        try await until("question") { window.attachedSheet != nil }
+        try await Task.sleep(for: .milliseconds(500))
+        try save(window.attachedSheet!.contentView!, "image-ask")
+        model.asksForDownload = false
+        try await until("closed") { window.attachedSheet == nil }
+        window.close()
+    }
     func testFocusAndNoBezel() async throws {
         try await launch("--demo")
         let window = openWindow()

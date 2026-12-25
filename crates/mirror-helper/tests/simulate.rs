@@ -584,3 +584,19 @@ fn a_killed_app_does_not_crash_the_helper() {
         assert!(status.success(), "{status}, log {log}");
     }
 }
+
+#[test]
+fn setup_requests_are_answered_and_hold_nothing_up() {
+    let mut helper = Helper::connected();
+    helper.send(json!({"t": "image.install", "udid": "demo", "dir": "/nowhere", "replace": false}));
+    helper.send(json!({"t": "developer_mode.reveal", "udid": "demo"}));
+    helper.send(json!({"t": "skydive.limits"}));
+    let seen = helper.wait(|e| e["t"] == "image.install");
+    assert_eq!(
+        seen.last().unwrap(),
+        &json!({"t": "image.install", "udid": "demo"})
+    );
+    for answer in ["developer_mode.reveal", "skydive.limits"] {
+        assert!(seen.iter().any(|e| e["t"] == answer), "{answer}: {seen:?}");
+    }
+}

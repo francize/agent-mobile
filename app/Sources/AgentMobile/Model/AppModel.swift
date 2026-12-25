@@ -5,7 +5,7 @@ import Observation
 import os
 
 /// The one owner of the helper process, the capture source, the frame pipeline and the AI bar.
-/// Who is mirrored is in AppModel+Connecting, how in +Mirroring, the way to Android phones in +Adb, input in +Input, the AI bar in +Agent, files in +Files.
+/// Who is mirrored is in AppModel+Connecting, how in +Mirroring, what touch on an iPhone needs in +DeveloperImage, the way to Android phones in +Adb, input in +Input, the AI bar in +Agent, files in +Files.
 @MainActor
 @Observable
 final class AppModel {
@@ -49,6 +49,9 @@ final class AppModel {
     var askingForCamera = false
     var controlBannerHidden = false
     var showsTouchHint = false
+    /// Nil unless the user asked for the developer disk image.
+    var imageSetup: ImageSetup?
+    var asksForDownload = false
 
     // Window
     var showsSidebar = true
@@ -137,6 +140,10 @@ final class AppModel {
     @ObservationIgnored var findAdb: () -> URL? = { AdbServer.locate() }
     @ObservationIgnored var startAdbServer: (URL) async -> Bool = { await AdbServer.start($0) }
     @ObservationIgnored private var awake: NSObjectProtocol?
+
+    // Developer disk image
+    @ObservationIgnored var developerImage = DeveloperImage()
+    @ObservationIgnored var imageDownload: Task<Void, Never>?
 
     // Input
     @ObservationIgnored var fingerIsDown = false
@@ -267,6 +274,7 @@ final class AppModel {
 
     private func controlLostWithHelper() {
         cancelInput()
+        cancelImageSetup()
         controlRetry = nil
         control = .closed
         controlClosed?.fire()
@@ -290,6 +298,8 @@ final class AppModel {
         case .hello(let version, _): helloReceived(protocolVersion: version)
         case .devices(let list): devicesChanged(list)
         case .control(let state): controlChanged(state)
+        case .imageInstalled(let id, let error): imageInstalled(on: id, error: error)
+        case .developerModeRevealed(_, let error): developerModeRevealed(error)
         case .account(let signedIn, let email, let plan):
             accountChanged(Account(isSignedIn: signedIn, email: email, plan: plan))
         case .limits(let windows): limitsRead(windows)

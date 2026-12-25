@@ -4,6 +4,8 @@
 
 mod adb;
 mod android;
+mod cryptex;
+mod developer_image;
 mod lane;
 mod lease;
 mod orientation;
@@ -18,6 +20,7 @@ mod types;
 mod watch;
 
 pub use android::{AndroidFailure, AndroidLink};
+pub use developer_image::{install_image, reveal_developer_mode};
 pub use lane::{Picture, PictureFormat, Shown};
 pub use pair::pair;
 pub use report::probe_report;

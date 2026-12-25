@@ -1,6 +1,8 @@
 //! Both sides of the wire test against docs/protocol-samples.jsonl.
 
-use mirror_input::{Button, DeviceSummary, Platform, Support, TouchPhase, Trust, Unavailable};
+use mirror_input::{
+    Button, DeviceSummary, Platform, SetupError, Support, TouchPhase, Trust, Unavailable,
+};
 use serde_json::Value;
 use skydive_session::limits::LimitWindow;
 use skydive_session::{ActionName, ActionStatus, ErrorCode};
@@ -74,6 +76,12 @@ fn commands_parse() {
             turn: 3,
         },
         Command::Button { name: Button::Back },
+        Command::ImageInstall {
+            udid: udid(),
+            dir: "/tmp/example/Restore".into(),
+            replace: true,
+        },
+        Command::DeveloperModeReveal { udid: udid() },
     ];
     let samples = samples("command");
     assert_eq!(samples.len(), expected.len());
@@ -195,6 +203,18 @@ fn events_serialize() {
             detail: Some("device offline".into()),
         },
         Event::PasteRefused,
+        Event::ImageInstall {
+            udid: "X".into(),
+            error: None,
+        },
+        Event::ImageInstall {
+            udid: "X".into(),
+            error: Some(SetupError::DeviceGone),
+        },
+        Event::DeveloperModeReveal {
+            udid: "X".into(),
+            error: None,
+        },
     ];
     let samples = samples("event");
     assert_eq!(samples.len(), expected.len());

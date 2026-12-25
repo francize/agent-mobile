@@ -47,3 +47,8 @@
 {"dir":"event","json":{"t":"screen","state":"ready","socket":"/tmp/example/screen"}}
 {"dir":"event","json":{"t":"screen","state":"unavailable","reason":"device_gone","detail":"device offline"}}
 {"dir":"event","json":{"t":"paste.refused"}}
+{"dir":"command","json":{"t":"image.install","udid":"X","dir":"/tmp/example/Restore","replace":true}}
+{"dir":"command","json":{"t":"developer_mode.reveal","udid":"X"}}
+{"dir":"event","json":{"t":"image.install","udid":"X"}}
+{"dir":"event","json":{"t":"image.install","udid":"X","error":"device_gone"}}
+{"dir":"event","json":{"t":"developer_mode.reveal","udid":"X"}}

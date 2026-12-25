@@ -52,10 +52,11 @@ make run      # without a phone, make demo opens a simulated iPhone
 ## First connection
 
 1. Turn on Developer Mode on the phone.
-   - iPhone: connect it to Xcode 27 once, then turn it on in Settings → Privacy & Security. Without Xcode, see [here](#developer-disk-image).
+   - iPhone: Settings → Privacy & Security → Developer Mode. If it is not listed, do the next two steps first, then click Show Option in the app.
    - Android: turn on USB debugging in the developer options. If the Mac has no adb, the app tells you how to install it.
 2. Connect the cable, unlock the phone and follow the app's prompts. Tap Trust or Allow on the phone.
 3. For an iPhone, macOS asks for camera access. Allow it. macOS treats the screen of a USB iPhone as a camera. The camera of your Mac is never used.
+4. If the app says that the [developer disk image](#developer-disk-image) is required, click Install.
 
 ## Privacy and risks
 
@@ -83,15 +84,14 @@ make run      # without a phone, make demo opens a simulated iPhone
 
 ## Developer disk image
 
-This is a set of iPhone system components that Apple provides for developers. Operating an iPhone from the Mac needs it. Xcode 27 installs it when you connect the phone, so you can usually ignore it, and mirroring alone does not need it. If the app says that it is missing or outdated:
+This is a set of iPhone system components that Apple provides for developers. Operating an iPhone from the Mac needs it, mirroring alone does not. Xcode 27 installs it when you connect the phone. If it is missing, click Install in the app.
 
-- **With Xcode 27**: restart the phone, then connect it to Xcode once more.
-- **Without Xcode 27**: use the external tool [pymobiledevice3](https://github.com/doronz88/pymobiledevice3). Run `pipx install pymobiledevice3`, then the one that fits:
-  - The Developer Mode switch is not there: `pymobiledevice3 amfi reveal-developer-mode`
-  - The image is missing: `pymobiledevice3 mounter auto-mount`
-  - The image is outdated: `pymobiledevice3 mounter auto-mount --replace`, which interrupts Xcode debugging that uses it
+- If this Mac has the image of Xcode 27, the app uses it. Otherwise the app asks you first, then downloads about 20 MB from the third-party repository [doronz88/DeveloperDiskImage](https://github.com/doronz88/DeveloperDiskImage) and verifies the files. This happens only once.
+- Installing needs the internet. The chip ID of the iPhone is sent to Apple, which signs the image for it. This request is not encrypted.
+- With iOS 26 or earlier, click Install again after each restart of the iPhone.
+- If the app says that the image is too old, quit the older Xcode, then click Replace. This interrupts any debugging in that Xcode.
 
-pymobiledevice3 downloads the image and sends the device identifier to Apple's signing server. Then click Recheck in the app. If it still does not work, [`probe`](docs/development.md#单独调试-helper) (Chinese) shows the state of the phone.
+If it does not install, restart the iPhone and try again. If it still fails, [`probe`](docs/development.md#单独调试-helper) (Chinese) shows the state of the phone.
 
 ## More
 

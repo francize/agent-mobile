@@ -55,6 +55,15 @@ public enum ControlState: Equatable, Sendable {
     case unavailable(ControlUnavailable, detail: String?)
 }
 
+/// Why something the user asked for was not done on the iPhone.
+public enum SetupError: String, Codable, Sendable {
+    /// Apple's signing server was not reached, or refused.
+    case signing
+    case locked
+    case deviceGone = "device_gone"
+    case other
+}
+
 /// How the helper gets on with the picture of an Android phone.
 public enum AndroidScreenState: Equatable, Sendable {
     case connecting, closed
@@ -107,6 +116,11 @@ public enum HelperCommand: Equatable, Sendable {
     case connect(udid: String)
     case disconnect
     case pair(udid: String)
+    /// Put the developer disk image in `folder` on an iPhone. Only from an explicit click. Answered by one
+    /// `imageInstalled`. `replace` first takes away the one that is there.
+    case installImage(udid: String, folder: String, replace: Bool)
+    /// Let iOS show its Developer Mode switch, which stays off. Answered by one `developerModeRevealed`.
+    case revealDeveloperMode(udid: String)
     case geometry(width: Int, height: Int)
     case touch(TouchPhase, x: Double, y: Double)
     case key(usage: UInt16, down: Bool)
@@ -135,6 +149,9 @@ public enum HelperEvent: Equatable, Sendable {
     case hello(protocolVersion: Int, version: String)
     case devices([Device])
     case control(ControlState)
+    /// Without an error, touch is available from now on.
+    case imageInstalled(udid: String, error: SetupError?)
+    case developerModeRevealed(udid: String, error: SetupError?)
     case account(signedIn: Bool, email: String?, plan: String?)
     /// Shortest first. Nil: they could not be read.
     case limits([LimitWindow]?)

@@ -106,6 +106,17 @@ pub enum Unavailable {
     Error,
 }
 
+/// Why something the user asked for was not done on the iPhone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupError {
+    /// Apple's signing server was not reached, or refused.
+    Signing,
+    Locked,
+    DeviceGone,
+    Other,
+}
+
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum InputError {
     #[error("no control connection")]

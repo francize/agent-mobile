@@ -30,6 +30,7 @@ struct RootView: View {
         }
         .modifier(ConnectAlert(model: model))
         .modifier(AdbAlert(model: model))
+        .modifier(ImageAlert(model: model))
     }
 
     private var showsSheet: Binding<Bool> {
@@ -49,6 +50,20 @@ private struct AdbAlert: ViewModifier {
             Button(L("gate.cancel"), role: .cancel) {}
         } message: {
             Text(L("adb.help.detail", AppModel.adbHomebrew))
+        }
+    }
+}
+
+/// The image is not from us and not from Apple's own site, so its source is named before anything is fetched.
+private struct ImageAlert: ViewModifier {
+    @Bindable var model: AppModel
+
+    func body(content: Content) -> some View {
+        content.alert(L("image.ask.title"), isPresented: $model.asksForDownload) {
+            Button(L("image.ask.download")) { model.downloadImage() }.keyboardShortcut(.defaultAction)
+            Button(L("gate.cancel"), role: .cancel) {}
+        } message: {
+            Text(model.imageQuestion)
         }
     }
 }

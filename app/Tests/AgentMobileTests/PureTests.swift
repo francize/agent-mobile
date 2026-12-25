@@ -56,14 +56,12 @@ final class PureTests: XCTestCase {
             let table = try PropertyListSerialization.propertyList(from: Data(contentsOf: project.appendingPathComponent("app/Sources/AgentMobile/Resources/\(language).lproj/Localizable.strings")), format: nil) as! [String: String]
             XCTAssertEqual(table.filter { $0.value.contains(tested) }, [:])
             for key in ["card.noDevice.detail", "badge.unverified.detail"] { XCTAssertTrue(table[key]!.contains("iOS 18"), key) }
-            // iOS hides the setting until Xcode has seen the phone.
-            XCTAssertTrue(table["banner.developer_mode_off.step"]!.contains("Xcode"))
-            // The image comes from the Mac, so its version is not the one of the phone.
+            // iOS hides the setting until a developer tool has asked for it.
+            XCTAssertTrue(table["banner.developer_mode_off.step"]!.contains(table["banner.reveal"]!))
+            XCTAssertTrue(table["image.ask.detail"]!.contains("Xcode 27"))
             let text = try String(contentsOf: project.appendingPathComponent(readme), encoding: .utf8)
-            XCTAssertTrue(text.contains("# \(section)\n"), "the banners name this section")
-            for key in ["banner.ddi_missing.step", "banner.ddi_outdated.step"] {
-                XCTAssertTrue(table[key]!.contains("27.x") && table[key]!.contains("Xcode 27") && table[key]!.contains(section), key)
-            }
+            XCTAssertTrue(text.contains("# \(section)\n"), "the banner names this section")
+            XCTAssertTrue(table["image.failed.other"]!.contains(section))
         }
     }
     func testBarTextsFitTheirSlot() throws {

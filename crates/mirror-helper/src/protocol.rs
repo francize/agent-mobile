@@ -1,5 +1,7 @@
 //! Wire format of docs/protocol.md. The Swift mirror is app/Sources/MirrorKit/Protocol.swift.
-use mirror_input::{Button, DeviceSummary, TouchPhase, Unavailable};
+use std::path::PathBuf;
+
+use mirror_input::{Button, DeviceSummary, SetupError, TouchPhase, Unavailable};
 use serde::{Deserialize, Serialize};
 use skydive_session::limits::LimitWindow;
 use skydive_session::{ActionName, ActionStatus, ErrorCode};
@@ -19,6 +21,18 @@ pub enum Command {
     /// Ask the phone to show the Trust dialog. Only from an explicit click.
     #[serde(rename = "pair")]
     Pair { udid: String },
+    /// Put the developer disk image in `dir` on an iPhone. Only from an explicit click. Answered
+    /// by one event of the same name. `replace` first takes away the one that is there.
+    #[serde(rename = "image.install")]
+    ImageInstall {
+        udid: String,
+        dir: PathBuf,
+        replace: bool,
+    },
+    /// Let iOS show its Developer Mode switch, which stays off. Answered by one event of the
+    /// same name.
+    #[serde(rename = "developer_mode.reveal")]
+    DeveloperModeReveal { udid: String },
     /// Size of the captured frame. Sent on the first frame and on every change.
     #[serde(rename = "geometry")]
     Geometry { w: u32, h: u32 },
@@ -129,6 +143,19 @@ pub enum Event {
         reason: Option<Unavailable>,
         #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
+    },
+    /// Without an error, touch is available from now on.
+    #[serde(rename = "image.install")]
+    ImageInstall {
+        udid: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<SetupError>,
+    },
+    #[serde(rename = "developer_mode.reveal")]
+    DeveloperModeReveal {
+        udid: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<SetupError>,
     },
     #[serde(rename = "skydive.account")]
     Account {

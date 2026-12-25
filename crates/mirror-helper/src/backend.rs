@@ -1,11 +1,13 @@
 //! What `--simulate` swaps out. The rest of the helper does not know the difference.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use mirror_input::{AndroidLink, ControlEvent, ControlSession, DeviceSummary, DeviceWatcher};
+use mirror_input::{
+    AndroidLink, ControlEvent, ControlSession, DeviceSummary, DeviceWatcher, SetupError,
+};
 use skydive_session::Peer;
 use skydive_session::account::{self, AccountStatus};
 use skydive_session::limits::{self, LimitWindow};
@@ -15,6 +17,7 @@ use tracing::warn;
 /// Time for the user to finish signing in on the web page.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
 const DEMO_LOGIN: Duration = Duration::from_secs(1);
+const DEMO_INSTALL: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
 pub enum Backend {
@@ -51,6 +54,28 @@ impl Backend {
         match self {
             Self::Live { .. } => drop(mirror_input::pair(udid).await),
             Self::Simulated { .. } => {}
+        }
+    }
+
+    pub async fn install_image(
+        &self,
+        udid: &str,
+        dir: &Path,
+        replace: bool,
+    ) -> Result<(), SetupError> {
+        match self {
+            Self::Live { .. } => mirror_input::install_image(udid, dir, replace).await,
+            Self::Simulated { .. } => {
+                tokio::time::sleep(DEMO_INSTALL).await;
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn reveal_developer_mode(&self, udid: &str) -> Result<(), SetupError> {
+        match self {
+            Self::Live { .. } => mirror_input::reveal_developer_mode(udid).await,
+            Self::Simulated { .. } => Ok(()),
         }
     }
 

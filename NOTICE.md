@@ -8,7 +8,7 @@ AgentMobile is an independent project. It is not affiliated with, endorsed by or
 
 | Component | Used for | Licence | Source |
 | --- | --- | --- | --- |
-| idevice 0.1.65 and jktcp | usbmuxd, pairing, CoreDevice tunnel, HID | MIT, Jackson Coxson | <https://github.com/jkcoxson/idevice> |
+| idevice 0.1.68 and jktcp | usbmuxd, pairing, CoreDevice tunnel, HID, developer disk image | MIT, Jackson Coxson | <https://github.com/jkcoxson/idevice> |
 | webrtc-rs 0.17 | WebRTC peer | MIT or Apache-2.0, used under MIT | <https://github.com/webrtc-rs/webrtc> |
 | libopus | audio codec, linked statically | BSD-3-Clause | <https://opus-codec.org> |
 | audiopus_sys, opus-rs | bindings to libopus | ISC, MIT or Apache-2.0 | <https://github.com/lakelezz/audiopus_sys>, <https://github.com/SpaceManiac/opus-rs> |
@@ -16,6 +16,8 @@ AgentMobile is an independent project. It is not affiliated with, endorsed by or
 | WebDriverAgent, one adapted function | foreground app lookup in `ios/AgentMobileRunner`. Not part of the Mac app | BSD-3-Clause | <https://github.com/appium/WebDriverAgent> |
 
 The Android robot in the device list is modified from work created and shared by Google and used according to terms described in the [Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/). Android is a trademark of Google LLC.
+
+Apple's developer disk image is not part of this repository or of the app. When the user asks for it, the app takes it from Xcode on the same Mac, or downloads it from <https://github.com/doronz88/DeveloperDiskImage>, which is not affiliated with this project or with Apple.
 
 pymobiledevice3 (GPL-3.0-or-later) is mentioned in the documentation as an external tool. None of its code is included, linked or shipped.
 

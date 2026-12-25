@@ -26,6 +26,15 @@ helper hello ─ devices ─────────── control connecting �
 
 `touch` 的 `down`、`up`、`cancel` 必达且保序。积压时同一触点的 `move` 只保留最新一个。人的 `down`、`button`、`text` 和修饰键以外的 `key` 随时抢占 agent：先抬起 agent 的手指，再执行人的输入，并发出 `skydive.session paused`。
 
+## 准备 iPhone
+
+两条命令都只在用户点击后发送，各用一个同名事件回答，带 `udid`。没有 `error` 就是成功。执行期间 helper 照常处理其他消息。
+
+- `image.install` 把 `dir` 里的开发者磁盘镜像装到 iPhone。`dir` 的结构与 Xcode 的 `Restore` 目录相同。`replace` 为真时先卸下旧的。成功表示触控服务已经出现，应用随后重新 `connect`。
+- `developer_mode.reveal` 让 iPhone 的“设置”显示“开发者模式”，不会打开它。
+
+`error` 是 `signing`（没有拿到 Apple 的签名）、`locked`、`device_gone` 或 `other`。
+
 ## Android 的画面
 
 iPhone 的画面由应用自己采集，Android 的画面由 helper 从手机取来。应用发 `screen.start`，helper 用 `screen` 事件回答：

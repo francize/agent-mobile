@@ -23,7 +23,7 @@ make lint     # 提交前必须通过
 - 不加入没有再分发授权的二进制。Android 设备端只能来自 `android/` 的源码，旧的预编译驱动不得进入本仓库及其历史，原因见 [docs/android.md](docs/android.md)。
 - 不复制 pymobiledevice3 的代码，它是 GPL。可以引用协议事实，也可以让用户把它当外部工具运行。
 - 自动化测试只用模拟设备。操作真机、登录和真实 Skydive 会话由人执行，结果写入 [docs/verification.md](docs/verification.md)。
-- 应用不自动安装、替换或卸载开发者磁盘镜像，不自动开启开发者模式，不在用户没有点击时弹出信任对话框。
+- 只有用户点击后，应用才安装或替换开发者磁盘镜像。镜像不进仓库和安装包。应用不自动开启开发者模式，不在用户没有点击时弹出信任对话框。
 - 不读取、不打印 `~/.sky4iphone/auth.json` 的内容。
 - 协议改动必须同时改 `protocol.rs`、`Protocol.swift` 和 `protocol-samples.jsonl`。
 
