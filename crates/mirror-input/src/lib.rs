@@ -9,6 +9,7 @@ mod android_eyes;
 mod apps;
 mod cryptex;
 mod developer_image;
+mod finger;
 mod iphone_apps;
 mod iphone_calm;
 mod iphone_eyes;

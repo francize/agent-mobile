@@ -28,6 +28,8 @@ use Write::{Button as Hw, Clipboard, Key, Touch};
 struct Script {
     writes: Vec<(Write, Instant)>,
     stamps: Vec<u64>,
+    /// Of every finger that was put down: the edge that a swipe home starts from, if it landed there.
+    homes: Vec<Option<PanelEdge>>,
     /// How long each write takes.
     latency: Duration,
     /// Writes that fail. They are still recorded, as attempts.
@@ -111,6 +113,10 @@ impl Phone for Connection {
     async fn touch(&mut self, contact: bool, at: PanelPoint, stamp: u64) -> Result<(), String> {
         self.0.with(|script| script.stamps.push(stamp));
         self.0.write(Touch(contact, at)).await
+    }
+    async fn down(&mut self, at: PanelPoint, stamp: u64, aim: Aim) -> Result<bool, String> {
+        self.0.with(|script| script.homes.push(aim.home));
+        self.touch(true, at, stamp).await.map(|()| true)
     }
     async fn key(&mut self, usage: u16, down: bool) -> Result<(), String> {
         self.0.write(Key(usage, down)).await
@@ -521,7 +527,8 @@ async fn an_agent_finger_moves_aside_before_it_is_taken_away() {
         ((0.5, 0.03), &[], (0.5, 0.0)),
         // Not even 10 points are left there.
         ((0.5, 0.01), &[], (0.46, 0.01)),
-        ((0.0, 0.99), &[], (0.04, 0.99)),
+        // Along the home bar is the way to another app.
+        ((0.0, 0.99), &[], (0.0, 0.99)),
     ];
     for (from, way, to) in cases {
         let rig = Rig::new().await;
@@ -546,7 +553,7 @@ async fn an_agent_finger_moves_aside_before_it_is_taken_away() {
         ((0.5, 0.95), (0.5, 0.91)),
         ((0.5, 0.03), (0.46, 0.03)),
         ((0.3, 0.02), (0.34, 0.02)),
-        ((0.3, 0.98), (0.34, 0.98)),
+        ((0.3, 0.965), (0.34, 0.965)),
     ] {
         let rig = landscape_rig(Orientation::Left).await;
         rig.input.agent_touch(Down, 0.5, 0.5).await.unwrap_err();
@@ -568,6 +575,73 @@ async fn an_agent_finger_moves_aside_before_it_is_taken_away() {
     rig.input.agent_touch(Up, 0.5, 0.5).await.unwrap();
     let tap = [Touch(true, at(0.5, 0.5)), Touch(false, at(0.5, 0.5))];
     assert_eq!(rig.phone.writes(), [&tap[..], &tap[..]].concat());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_finger_that_lands_on_the_home_bar_is_told_apart() {
+    let rig = Rig::new().await;
+    // Only where it lands counts, not where it goes.
+    for (y, home) in [
+        (0.0, None),
+        (0.5, None),
+        (0.969, None),
+        (0.97, Some(PanelEdge::Bottom)),
+        (1.0, Some(PanelEdge::Bottom)),
+    ] {
+        rig.input.touch(Down, 0.5, y);
+        rig.input.touch(Move, 0.5, 1.0);
+        rig.input.touch(Up, 0.5, 0.5);
+        settle().await;
+        let last = rig.phone.with(|script| script.homes.last().copied());
+        assert_eq!(last, Some(home), "{y}");
+    }
+    rig.input.grant_agent();
+    rig.input.agent_touch(Down, 0.5, 1.0).await.unwrap();
+    let agent = rig.phone.with(|script| script.homes.last().copied());
+    assert_eq!(agent, Some(Some(PanelEdge::Bottom)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_home_bar_follows_the_picture_in_landscape() {
+    for (side, edge) in [
+        (Orientation::Left, PanelEdge::Left),
+        (Orientation::Right, PanelEdge::Right),
+    ] {
+        let rig = landscape_rig(side).await;
+        rig.input.touch(Down, 0.5, 1.0);
+        rig.input.touch(Up, 0.5, 0.5);
+        // The bottom of the panel is a side of the picture now.
+        rig.input.touch(Down, 0.0, 0.5);
+        rig.input.touch(Down, 1.0, 0.5);
+        settle().await;
+        let homes = rig.phone.with(|script| script.homes.clone());
+        assert_eq!(homes, [Some(edge), None, None], "{side:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_swipe_home_that_is_broken_off_is_lifted_where_it_is() {
+    // By the human who takes over, by the caller, and by the end of the session.
+    let ends: [Act; 2] = [
+        |input| input.touch(Down, 0.1, 0.1),
+        |input| input.revoke_agent(),
+    ];
+    for end in ends {
+        let rig = Rig::new().await;
+        rig.input.grant_agent();
+        rig.input.agent_touch(Down, 0.5, 1.0).await.unwrap();
+        rig.input.agent_touch(Move, 0.5, 0.7).await.unwrap();
+        end(&rig.input);
+        settle().await;
+        assert_eq!(rig.phone.writes()[2], Touch(false, at(0.5, 0.7)));
+    }
+    let rig = Rig::new().await;
+    rig.input.touch(Down, 0.5, 1.0);
+    rig.input.touch(Move, 0.5, 0.7);
+    settle().await;
+    let phone = rig.phone.clone();
+    rig.session.close().await;
+    assert_eq!(phone.writes()[2..], [Touch(false, at(0.5, 0.7))]);
 }
 
 #[tokio::test(start_paused = true)]

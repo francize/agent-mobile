@@ -20,6 +20,26 @@ pub(crate) enum Orientation {
     Right,
 }
 
+/// An edge of the panel, named as in portrait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PanelEdge {
+    Top,
+    Left,
+    Bottom,
+    Right,
+}
+
+impl PanelEdge {
+    pub fn nearest(self, (x, y): PanelPoint) -> PanelPoint {
+        match self {
+            Self::Top => (x, 0),
+            Self::Left => (0, y),
+            Self::Bottom => (x, u16::MAX),
+            Self::Right => (u16::MAX, y),
+        }
+    }
+}
+
 impl Orientation {
     /// `x` and `y` must be within 0..=1.
     pub fn to_panel(self, x: f64, y: f64) -> PanelPoint {
@@ -31,6 +51,16 @@ impl Orientation {
         };
         let scale = |v: f64| (v * f64::from(u16::MAX)).round() as u16;
         (scale(px), scale(py))
+    }
+
+    /// Where the bottom of the visible frame is.
+    pub fn bottom(self) -> PanelEdge {
+        match self {
+            Self::Up => PanelEdge::Bottom,
+            Self::Down => PanelEdge::Top,
+            Self::Left => PanelEdge::Left,
+            Self::Right => PanelEdge::Right,
+        }
     }
 
     pub fn is_landscape(self) -> bool {
@@ -91,6 +121,25 @@ mod tests {
         assert_eq!(at(Orientation::Down), (part(0.75), part(0.9)));
         assert_eq!(at(Orientation::Left), (part(0.9), part(0.25)));
         assert_eq!(at(Orientation::Right), (part(0.1), part(0.75)));
+    }
+
+    #[test]
+    fn the_bottom_edge_is_where_the_bottom_of_the_frame_lands() {
+        for orientation in [
+            Orientation::Up,
+            Orientation::Down,
+            Orientation::Left,
+            Orientation::Right,
+        ] {
+            let edge = orientation.bottom();
+            for x in [0.0, 0.25, 1.0] {
+                let low = orientation.to_panel(x, 1.0);
+                assert_eq!(edge.nearest(low), low, "{orientation:?}");
+                // Straight down from inside.
+                let above = orientation.to_panel(x, 0.9);
+                assert_eq!(edge.nearest(above), low, "{orientation:?}");
+            }
+        }
     }
 
     #[test]
