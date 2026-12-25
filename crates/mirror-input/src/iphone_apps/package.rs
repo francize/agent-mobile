@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::fs::Metadata;
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 use idevice::IdeviceService;
 use idevice::installation_proxy::InstallationProxyClient;
@@ -13,22 +12,16 @@ use idevice::utils::installation::install_package;
 use plist::{Dictionary, Value};
 use tokio::fs::{self, File};
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::Command;
 use tokio::time::timeout;
 
 use super::catalog::Installed;
+use super::ipa::{names_in, unpacked};
 use super::{CAME_WITH_PHONE, LIMIT, catalog, refused};
 use crate::apps::{AppsError, Package};
 
 const INFO: &str = "Info.plist";
 /// Every signed app has it.
 const SIGNATURE: &str = "_CodeSignature/CodeResources";
-/// The one of macOS reads zip files.
-#[cfg(not(windows))]
-const TAR: &str = "/usr/bin/tar";
-/// The same program. Windows has it since 2018.
-#[cfg(windows)]
-const TAR: &str = r"C:\Windows\System32\tar.exe";
 /// More than either of the two files ever has.
 const MAX_FILE: u64 = 16 << 20;
 
@@ -122,21 +115,6 @@ async fn content(file: &Path) -> Vec<u8> {
     }
 }
 
-/// Of everything in an `.ipa`, a line for each. Empty if it cannot be read to its end.
-async fn names_in(ipa: &Path) -> String {
-    let tar = Command::new(TAR)
-        .arg("-tf")
-        .arg(ipa)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    match tar.await {
-        Ok(tar) if tar.status.success() => String::from_utf8_lossy(&tar.stdout).into_owned(),
-        _ => String::new(),
-    }
-}
-
 /// The library that sends the file takes it for whatever its first folder is, for example for the
 /// settings of a mobile network in a `.bundle`.
 fn has_one_app(names: &str) -> Result<(), AppsError> {
@@ -158,28 +136,7 @@ fn has_one_app(names: &str) -> Result<(), AppsError> {
     }
 }
 
-/// One file from the app in an `.ipa`. Empty if it is not there.
-async fn unpacked(ipa: &Path, name: &str) -> Vec<u8> {
-    let tar = Command::new(TAR)
-        .arg("-xOf")
-        .arg(ipa)
-        // An app for the watch or an extension inside has files of the same name.
-        .args(["--exclude", &format!("Payload/*/*/{name}")])
-        .arg(format!("Payload/*.app/{name}"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn();
-    if let Ok(mut tar) = tar
-        && let Some(output) = tar.stdout.take()
-    {
-        return start_of(output).await;
-    }
-    Vec::new()
-}
-
-async fn start_of(file: impl AsyncRead + Unpin) -> Vec<u8> {
+pub(super) async fn start_of(file: impl AsyncRead + Unpin) -> Vec<u8> {
     let mut content = Vec::new();
     let _ = file.take(MAX_FILE).read_to_end(&mut content).await;
     content

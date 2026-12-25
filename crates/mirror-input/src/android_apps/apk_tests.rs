@@ -14,7 +14,7 @@ const TWICE: &[u8] = include_bytes!("samples/twice.apk");
 fn unpacked(apk: &[u8], name: &str) -> Vec<u8> {
     let mut file = Cursor::new(apk);
     let entries = directory(&mut file).unwrap();
-    part(&mut file, &entries, name).unwrap()
+    part(&mut file, &entries, name.as_bytes()).unwrap()
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn what_is_there_twice_is_not_read() {
     let mut file = Cursor::new(NOTES);
     let mut entries = directory(&mut file).unwrap();
     entries.extend(directory(&mut file).unwrap());
-    assert!(part(&mut file, &entries, "AndroidManifest.xml").is_none());
+    assert!(part(&mut file, &entries, b"AndroidManifest.xml").is_none());
 }
 
 #[test]

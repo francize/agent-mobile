@@ -29,6 +29,7 @@ mod tunnel;
 mod types;
 mod unsupported;
 mod watch;
+mod zip;
 
 pub use agent_mobile_core::device::{is_runner_app, typing_time};
 pub use android::{AndroidFailure, AndroidLink};

@@ -42,18 +42,56 @@ impl Scratch {
     /// With everything in `Payload`.
     fn ipa(&self, name: &str) -> PathBuf {
         let ipa = self.0.join(name);
-        let (program, words) = match cfg!(windows) {
-            true => (TAR, ["--format=zip", "-cf"].as_slice()),
-            false => ("/usr/bin/zip", ["-qr"].as_slice()),
-        };
-        let zip = Run::new(program)
-            .args(words)
-            .args([name, "Payload"])
+        if cfg!(windows) {
+            fs::write(&ipa, zip(&self.0)).unwrap();
+            return ipa;
+        }
+        let zip = Run::new("/usr/bin/zip")
+            .args(["-qr", name, "Payload"])
             .current_dir(&self.0)
             .status();
         assert!(zip.unwrap().success());
         ipa
     }
+}
+
+/// What is in its `Payload`, not compressed. No program of Windows packs every name.
+fn zip(folder: &Path) -> Vec<u8> {
+    const UTF8: u16 = 1 << 11;
+    let (mut files, mut list, mut count) = (Vec::new(), Vec::new(), 0_u16);
+    let mut left = vec![folder.join("Payload")];
+    while let Some(path) = left.pop() {
+        if path.is_dir() {
+            left.extend(
+                fs::read_dir(&path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+            continue;
+        }
+        let content = fs::read(&path).unwrap();
+        let name = path.strip_prefix(folder).unwrap().to_str().unwrap();
+        let name = name.replace('\\', "/");
+        let mut sum = agent_mobile_core::flate2::Crc::new();
+        sum.update(&content);
+        let size = u32::try_from(content.len()).unwrap();
+        // Version, flags, method and time.
+        let mut about = [20, UTF8, 0, 0, 0x21].map(u16::to_le_bytes).concat();
+        about.extend([sum.sum(), size, size].map(u32::to_le_bytes).concat());
+        about.extend([name.len() as u16, 0].map(u16::to_le_bytes).concat());
+        let at = u32::try_from(files.len()).unwrap();
+        files.extend([b"PK\x03\x04", &about[..], name.as_bytes(), &content].concat());
+        let rest = [&[0; 10][..], &at.to_le_bytes(), name.as_bytes()].concat();
+        list.extend([b"PK\x01\x02\x14\0", &about[..], &rest].concat());
+        count += 1;
+    }
+    let (size, at) = (list.len() as u32, files.len() as u32);
+    files.extend(list);
+    files.extend(b"PK\x05\x06\0\0\0\0");
+    files.extend([count, count].map(u16::to_le_bytes).concat());
+    files.extend([size, at].map(u32::to_le_bytes).concat());
+    files.extend([0; 2]);
+    files
 }
 
 impl Drop for Scratch {
@@ -124,7 +162,9 @@ async fn an_ipa_says_what_the_outer_app_is() {
     let unsigned = why(inspect(&scratch.ipa("unsigned.ipa")).await);
     assert!(unsigned.contains("not signed"), "{unsigned}");
     scratch.write(&format!("{app}/_CodeSignature/CodeResources"), b"x");
-    assert_eq!(inspect(&scratch.ipa("Signed (1).IPA")).await, Ok(basil()));
+    for name in ["Signed (1).IPA", "罗勒.ipa"] {
+        assert_eq!(inspect(&scratch.ipa(name)).await, Ok(basil()), "{name}");
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -145,7 +185,7 @@ async fn an_ipa_may_be_packed_with_ditto() {
     run("/usr/bin/xattr", &note);
     let pack = ["-c", "-k", "--keepParent", "Payload", "basil.ipa"];
     run("/usr/bin/ditto", &pack);
-    let names = run(TAR, &["-tf", "basil.ipa"]);
+    let names = run(super::super::ipa::TAR, &["-tf", "basil.ipa"]);
     assert!(names.contains("Payload/._Basil.app\n"), "{names}");
     assert_eq!(inspect(&scratch.0.join("basil.ipa")).await, Ok(basil()));
 }
@@ -208,6 +248,8 @@ async fn a_pipe_is_refused_without_waiting_for_its_other_end() {
 }
 
 /// Time only passes while the test has nothing to do, so it is over at the first pause of `tar`.
+/// On Windows another thread reads the file, and for that the time waits.
+#[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_slow_file_is_not_blamed_on_the_phone() {
     let scratch = Scratch::new("slow");

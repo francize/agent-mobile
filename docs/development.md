@@ -225,6 +225,7 @@ gh workflow run ci.yml --ref 分支名 -f system=Windows   # 没有 Windows 电�
 | 每台手机一把的锁 | `%LOCALAPPDATA%\AgentMobile\locks` |
 | 登录文件 | `%USERPROFILE%\.sky4iphone\auth.json`，权限沿用用户目录的。别的程序正在读它时，保存会重试半秒 |
 | 外部 agent 交来的文件路径 | 打开后核对真实位置，经过链接的一律拒绝，见 [folder_windows.rs](../crates/mirror-input/src/android_apps/folder_windows.rs) |
+| 读 `.ipa` | 自己解压，见 [ipa_windows.rs](../crates/mirror-input/src/iphone_apps/ipa_windows.rs)。系统的 `tar.exe` 会跳过系统语言写不出来的文件名，例如英文 Windows 上的中文 App 名 |
 | 停止 helper | 只有关闭 stdin 和 Ctrl+C，没有 SIGTERM |
 
 假的 Android 手机要用本机的 shell，所以 `android_apps` 的那组测试只在 Unix 上运行。

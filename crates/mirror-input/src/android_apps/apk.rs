@@ -2,13 +2,10 @@
 //! Android's binary form. The file can come from anywhere, so nothing in it is trusted:
 //! whatever does not fit ends in `None`. So does what could show us one id and Android another.
 
-use std::io::{Read, Seek, SeekFrom};
-
-use agent_mobile_core::flate2::read::DeflateDecoder;
+use std::io::{Read, Seek};
 
 use crate::apps::Package;
-
-const LARGEST_PART: u64 = 128 * 1024 * 1024;
+use crate::zip::{directory, only, part, u16_at, u32_at};
 
 const STRINGS: u16 = 0x0001;
 const TABLE: u16 = 0x0002;
@@ -24,9 +21,9 @@ const VERSION_CODE: u32 = 0x0101_021B;
 
 pub fn read(mut file: impl Read + Seek) -> Option<Package> {
     let entries = directory(&mut file)?;
-    let manifest = part(&mut file, &entries, "AndroidManifest.xml")?;
+    let manifest = part(&mut file, &entries, b"AndroidManifest.xml")?;
     let manifest = Manifest::read(&manifest)?;
-    let table = part(&mut file, &entries, "resources.arsc");
+    let table = part(&mut file, &entries, b"resources.arsc");
     let text = |value: Option<Value>| {
         let text = match value? {
             Value::Text(text) => text,
@@ -41,92 +38,6 @@ pub fn read(mut file: impl Read + Seek) -> Option<Package> {
         version: text(manifest.version_name).or_else(|| text(manifest.version_code)),
         id,
     })
-}
-
-/// Of two, Android could take the other one.
-fn only<T>(mut found: impl Iterator<Item = T>) -> Option<T> {
-    let one = found.next()?;
-    found.next().is_none().then_some(one)
-}
-
-// The zip file.
-
-struct Entry {
-    name: Vec<u8>,
-    method: u16,
-    packed: u64,
-    size: u64,
-    at: u64,
-}
-
-/// Its end says where the list of its parts is.
-fn directory(file: &mut (impl Read + Seek)) -> Option<Vec<Entry>> {
-    const END: usize = 22;
-    let length = file.seek(SeekFrom::End(0)).ok()?;
-    let tail = length.min(END as u64 + 0xFFFF);
-    let tail = slice_of(file, length - tail, tail)?;
-    let end = (0..=tail.len().checked_sub(END)?)
-        .rev()
-        .find(|&at| tail[at..].starts_with(b"PK\x05\x06"))?;
-    let size = u32_at(&tail, end + 12)?;
-    let start = u32_at(&tail, end + 16)?;
-    if u64::from(size) > length {
-        return None;
-    }
-    let list = slice_of(file, start.into(), size.into())?;
-    let mut entries = Vec::new();
-    let mut rest = &list[..];
-    while rest.starts_with(b"PK\x01\x02") {
-        let name = usize::from(u16_at(rest, 28)?);
-        let others = usize::from(u16_at(rest, 30)?) + usize::from(u16_at(rest, 32)?);
-        entries.push(Entry {
-            name: rest.get(46..46 + name)?.into(),
-            method: u16_at(rest, 10)?,
-            packed: u32_at(rest, 20)?.into(),
-            size: u32_at(rest, 24)?.into(),
-            at: u32_at(rest, 42)?.into(),
-        });
-        rest = rest.get(46 + name + others..)?;
-    }
-    Some(entries)
-}
-
-fn part(file: &mut (impl Read + Seek), entries: &[Entry], name: &str) -> Option<Vec<u8>> {
-    const STORED: u16 = 0;
-    const DEFLATED: u16 = 8;
-    let entry = only(entries.iter().filter(|entry| entry.name == name.as_bytes()))?;
-    if entry.size.max(entry.packed) > LARGEST_PART {
-        return None;
-    }
-    let head = slice_of(file, entry.at, 30)?;
-    let skip = 30 + u64::from(u16_at(&head, 26)?) + u64::from(u16_at(&head, 28)?);
-    let packed = slice_of(file, entry.at + skip, entry.packed)?;
-    match entry.method {
-        STORED => return Some(packed),
-        DEFLATED => {}
-        _ => return None,
-    }
-    let mut data = Vec::new();
-    let mut unpacked = DeflateDecoder::new(&packed[..]).take(LARGEST_PART);
-    unpacked.read_to_end(&mut data).ok()?;
-    Some(data)
-}
-
-fn slice_of(file: &mut (impl Read + Seek), at: u64, length: u64) -> Option<Vec<u8>> {
-    file.seek(SeekFrom::Start(at)).ok()?;
-    let mut data = Vec::new();
-    file.take(length).read_to_end(&mut data).ok()?;
-    (data.len() as u64 == length).then_some(data)
-}
-
-fn u16_at(data: &[u8], at: usize) -> Option<u16> {
-    let bytes = data.get(at..at.checked_add(2)?)?;
-    Some(u16::from_le_bytes(bytes.try_into().ok()?))
-}
-
-fn u32_at(data: &[u8], at: usize) -> Option<u32> {
-    let bytes = data.get(at..at.checked_add(4)?)?;
-    Some(u32::from_le_bytes(bytes.try_into().ok()?))
 }
 
 fn usize_at(data: &[u8], at: usize) -> Option<usize> {
@@ -216,8 +127,10 @@ fn utf16(text: &[u8]) -> Option<String> {
     }
     let bytes = text.get(at..at + length * 2)?;
     let units = bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+        .as_chunks()
+        .0
+        .iter()
+        .map(|&pair| u16::from_le_bytes(pair));
     Some(
         char::decode_utf16(units)
             .map(|c| c.unwrap_or('\u{FFFD}'))
@@ -385,8 +298,8 @@ fn entry<'a>(texts: &Chunk<'a>, index: u32) -> Option<&'a [u8]> {
     let count = u32_at(texts.data, 12)?;
     let list = texts.body();
     let offset = if flags & SPARSE != 0 {
-        let pairs = list.chunks_exact(4).take(count as usize);
-        let pair = { pairs }.find(|pair| u16_at(pair, 0).map(u32::from) == Some(index))?;
+        let pairs = list.as_chunks::<4>().0.iter().take(count as usize);
+        let pair = { pairs }.find(|pair| u16_at(&pair[..], 0).map(u32::from) == Some(index))?;
         usize::from(u16_at(pair, 2)?) * 4
     } else if index >= count {
         return None;

@@ -427,7 +427,9 @@ mod tests {
         let began = Instant::now();
         let failure = create_session(&url, &account(), "offer").await.unwrap_err();
         assert_eq!(failure.code, ErrorCode::Network);
-        assert!((RETRY_DELAY..RETRY_DELAY * 2).contains(&began.elapsed()));
+        assert!(began.elapsed() >= RETRY_DELAY);
+        // Windows knocks for two seconds before it takes a closed port for closed.
+        assert!(cfg!(windows) || began.elapsed() < RETRY_DELAY * 2);
 
         let server = async {
             sleep(RETRY_DELAY / 2).await;
