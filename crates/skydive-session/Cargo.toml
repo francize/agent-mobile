@@ -1,0 +1,28 @@
+[package]
+name = "skydive-session"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+description = "Realtime Skydive session: phone video and optional microphone up, computer commands down"
+
+[dependencies]
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true }
+base64 = { workspace = true }
+tempfile = { workspace = true }
+uuid = { workspace = true }
+sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["http2", "json", "rustls-tls"] }
+webrtc = "0.17.4"
+cpal = "0.18"
+opus = "0.3"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }

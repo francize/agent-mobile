@@ -1,0 +1,28 @@
+package agentmobile;
+
+import java.nio.charset.StandardCharsets;
+
+/** What the host asks of the phone. Points are fractions of the picture. */
+final class DeviceMessage extends BaseMessage {
+    /** "x_y_finger_turn". Answered. */
+    static final byte TOUCH_DOWN = 1;
+    static final byte TOUCH_UP = 2;
+    static final byte TOUCH_MOVE = 3;
+    static final byte KEYCODE = 6;
+    static final byte TOUCH_CANCEL = 19;
+    /** Answered. */
+    static final byte PASTE_TEXT = 20;
+
+    private DeviceMessage(byte event, int seq, byte[] body) {
+        super(DEVICE, event, seq, body);
+    }
+
+    /** One byte: 1 when it was done, 0 when nothing was done. */
+    static DeviceMessage answer(BaseMessage request, boolean done) {
+        return new DeviceMessage(request.event, request.seq, new byte[] {(byte) (done ? 1 : 0)});
+    }
+
+    static String text(BaseMessage message) {
+        return new String(message.body, StandardCharsets.UTF_8);
+    }
+}

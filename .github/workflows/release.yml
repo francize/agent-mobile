@@ -1,0 +1,54 @@
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            binary: agent-mobile.exe
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            binary: agent-mobile
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            binary: agent-mobile
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust target
+        run: rustup target add ${{ matrix.target }}
+      - name: Build hardened release
+        shell: bash
+        run: ./scripts/build-release.sh "${{ matrix.target }}"
+      - name: Stage verified archive
+        shell: bash
+        run: |
+          mkdir -p dist/stage
+          staged="dist/stage/${{ matrix.binary }}"
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "$staged"
+          if [[ "${{ matrix.binary }}" != *.exe ]]; then
+            chmod +x "$staged"
+          fi
+          cp LICENSE dist/stage/LICENSE
+          python3 scripts/third-party-licenses.py agent-mobile-cli "${{ matrix.target }}" \
+            > dist/stage/THIRD-PARTY-LICENSES.txt
+          tar -czf "dist/agent-mobile-${{ matrix.target }}.tar.gz" -C dist/stage \
+            "${{ matrix.binary }}" LICENSE THIRD-PARTY-LICENSES.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agent-mobile-${{ matrix.target }}
+          path: dist/agent-mobile-${{ matrix.target }}.tar.gz
+          if-no-files-found: error

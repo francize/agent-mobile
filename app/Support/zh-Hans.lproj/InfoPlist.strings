@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "macOS 把 USB iPhone 的画面归入相机权限。AgentMobile 只用它显示手机画面，不会使用 Mac 的摄像头。";
+"NSMicrophoneUsageDescription" = "只有你在 Skydive 控制条中打开麦克风时才会使用。声音会发送给 OpenAI，用于当次会话。";
+"NSLocalNetworkUsageDescription" = "Skydive 会话建立连接时会查找可用的网络路径。投屏和触控走 USB 数据线，不需要此权限。";

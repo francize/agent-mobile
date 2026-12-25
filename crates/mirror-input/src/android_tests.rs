@@ -1,0 +1,471 @@
+use tokio::io::{AsyncReadExt, DuplexStream};
+use tokio::net::TcpListener;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use super::*;
+use crate::packet::CONNECT;
+use crate::session::{ControlEvent, ControlSession, InputHandle};
+use crate::types::InputError;
+use crate::types::TouchPhase::*;
+
+/// The program on the phone, played by the test.
+struct Rig {
+    phone: DuplexStream,
+    link: AndroidLink,
+    session: ControlSession,
+    input: InputHandle,
+    events: UnboundedReceiver<ControlEvent>,
+}
+
+impl Rig {
+    async fn new() -> Self {
+        let (phone, near) = tokio::io::duplex(1 << 20);
+        let link = AndroidLink::over(near);
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let session = ControlSession::android(link.clone(), tx);
+        assert_eq!(events.recv().await, Some(ControlEvent::Connecting));
+        assert_eq!(events.recv().await, Some(ControlEvent::Ready));
+        let input = session.input();
+        input.set_frame(720, 1600);
+        input.set_turn(7);
+        input.set_agent_turn(8);
+        Self {
+            phone,
+            link,
+            session,
+            input,
+            events,
+        }
+    }
+
+    /// The next message, pings aside.
+    async fn heard(&mut self) -> Packet {
+        loop {
+            let packet = Packet::read(&mut self.phone).await.expect("connected");
+            if packet.kind != CONNECT {
+                return packet;
+            }
+        }
+    }
+
+    async fn heard_text(&mut self) -> (u8, String) {
+        let packet = self.heard().await;
+        assert_eq!(packet.kind, DEVICE);
+        (
+            packet.event,
+            String::from_utf8(packet.body.to_vec()).unwrap(),
+        )
+    }
+
+    async fn say(&mut self, kind: u8, event: u8, seq: u32, body: &[u8]) {
+        let packet = Packet::new(kind, event, seq, body.to_vec());
+        self.phone.write_all(&packet.encode()).await.unwrap();
+    }
+
+    async fn answer(&mut self, request: &Packet, done: bool) {
+        self.say(DEVICE, request.event, request.seq, &[done as u8])
+            .await;
+    }
+
+    async fn silent(&mut self) {
+        let heard = timeout(Duration::from_secs(2), self.heard()).await;
+        assert!(heard.is_err(), "{heard:?}");
+    }
+}
+
+fn place(event: u8, text: &str) -> (u8, String) {
+    (event, text.into())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_human_finger_does_not_wait_for_the_phone() {
+    let mut rig = Rig::new().await;
+    rig.input.touch(Down, 0.0, 1.0);
+    rig.input.touch(Up, 0.5, 0.25);
+    let down = place(device::TOUCH_DOWN, "0.00000_1.00000_0_7");
+    assert_eq!(rig.heard_text().await, down);
+    let up = place(device::TOUCH_UP, "0.50001_0.25000_0");
+    assert_eq!(rig.heard_text().await, up);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_landscape_picture_needs_no_direction() {
+    let mut rig = Rig::new().await;
+    rig.input.set_frame(1600, 720);
+    rig.input.set_turn(9);
+    rig.input.touch(Down, 1.0, 0.0);
+    rig.input.touch(Move, 0.0, 1.0);
+    let down = place(device::TOUCH_DOWN, "1.00000_0.00000_0_9");
+    assert_eq!(rig.heard_text().await, down);
+    let moved = place(device::TOUCH_MOVE, "0.00000_1.00000_0");
+    assert_eq!(rig.heard_text().await, moved);
+    // Nothing asks which way the phone is turned, however long the finger stays.
+    rig.silent().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_picture_of_another_turn_cancels_the_finger() {
+    let mut rig = Rig::new().await;
+    rig.input.touch(Down, 0.0, 0.0);
+    assert_eq!(rig.heard_text().await.0, device::TOUCH_DOWN);
+    // The same size, so only the turn tells.
+    rig.input.set_turn(7);
+    rig.input.set_turn(8);
+    assert_eq!(rig.heard_text().await, place(device::TOUCH_CANCEL, ""));
+    rig.input.touch(Move, 0.5, 0.5);
+    rig.silent().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_agent_learns_that_its_touch_was_refused() {
+    let mut rig = Rig::new().await;
+    rig.input.grant_agent();
+    for pressed in [false, true] {
+        let input = rig.input.clone();
+        let touch = tokio::spawn(async move { input.agent_touch(Down, 0.0, 0.0).await });
+        let asked = rig.heard().await;
+        assert_eq!(&asked.body[..], b"0.00000_0.00000_0_8", "its own turn");
+        assert!(!touch.is_finished(), "waits for the phone");
+        rig.answer(&asked, pressed).await;
+        let expected = match pressed {
+            true => Ok(()),
+            false => Err(InputError::Refused("the screen has turned")),
+        };
+        assert_eq!(touch.await.unwrap(), expected);
+    }
+    assert_eq!(rig.input.agent_touch(Cancel, 0.0, 0.0).await, Ok(()));
+    assert_eq!(rig.heard_text().await, place(device::TOUCH_CANCEL, ""));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_never_comes_ends_the_session() {
+    let mut rig = Rig::new().await;
+    rig.input.grant_agent();
+    let touch = rig.input.agent_touch(Down, 0.0, 0.0).await;
+    assert_eq!(touch, Err(InputError::Timeout));
+    assert_eq!(rig.events.recv().await, Some(ControlEvent::Closed));
+    assert_eq!(rig.heard_text().await.0, device::TOUCH_DOWN);
+    assert_eq!(rig.heard_text().await, place(device::TOUCH_CANCEL, ""));
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_button_is_pressed_once() {
+    let mut rig = Rig::new().await;
+    rig.input.grant_agent();
+    for (button, code) in [
+        (Button::Back, "4"),
+        (Button::Home, "3"),
+        (Button::AppSwitcher, "187"),
+        (Button::Lock, "223"),
+        (Button::VolumeUp, "24"),
+        (Button::VolumeDown, "25"),
+    ] {
+        assert_eq!(rig.input.agent_button(button).await, Ok(()));
+        assert_eq!(rig.heard_text().await, place(device::KEYCODE, code));
+    }
+    let siri = rig.input.agent_button(Button::Siri).await;
+    assert_eq!(
+        siri,
+        Err(InputError::Refused("the phone has no such button"))
+    );
+    rig.silent().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn nine_keys_are_known_and_the_others_refused() {
+    let mut rig = Rig::new().await;
+    rig.input.grant_agent();
+    for (usage, code) in [
+        (0x28, "66"),
+        (0x29, "4"),
+        (0x2A, "67"),
+        (0x2B, "61"),
+        (0x2C, "62"),
+        (0x4F, "22"),
+        (0x50, "21"),
+        (0x51, "20"),
+        (0x52, "19"),
+    ] {
+        assert_eq!(rig.input.agent_key(usage).await, Ok(()));
+        assert_eq!(rig.heard_text().await, place(device::KEYCODE, code));
+    }
+    let letter = rig.input.agent_key(0x04).await;
+    assert_eq!(
+        letter,
+        Err(InputError::Refused("the phone has no such key"))
+    );
+    let nothing = rig.input.agent_key(0).await;
+    assert_eq!(nothing, Err(InputError::Refused("not a keyboard key")));
+    rig.silent().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_paste_is_told_to_whoever_asked() {
+    let mut rig = Rig::new().await;
+    rig.input.text("你好 👋\n".into());
+    let asked = rig.heard().await;
+    assert_eq!(asked.event, device::PASTE_TEXT);
+    assert_eq!(&asked.body[..], "你好 👋\n".as_bytes());
+    rig.answer(&asked, true).await;
+    rig.input.text("again".into());
+    let asked = rig.heard().await;
+    rig.answer(&asked, false).await;
+    assert_eq!(rig.events.recv().await, Some(ControlEvent::PasteRefused));
+
+    rig.input.grant_agent();
+    let input = rig.input.clone();
+    let paste = tokio::spawn(async move { input.agent_text("search".into()).await });
+    let asked = rig.heard().await;
+    rig.answer(&asked, false).await;
+    let refused = Err(InputError::Refused("the phone refused the text"));
+    assert_eq!(paste.await.unwrap(), refused);
+    rig.input.touch(Down, 0.0, 0.0);
+    assert_eq!(rig.heard_text().await.0, device::TOUCH_DOWN, "goes on");
+}
+
+#[tokio::test(start_paused = true)]
+async fn closing_cancels_the_finger_and_ends_the_program_with_the_last_link() {
+    let mut rig = Rig::new().await;
+    rig.input.touch(Down, 0.0, 0.0);
+    assert_eq!(rig.heard_text().await.0, device::TOUCH_DOWN);
+    rig.session.close().await;
+    let mut phone = rig.phone;
+    let cancelled = loop {
+        let packet = Packet::read(&mut phone).await.unwrap();
+        if packet.kind == DEVICE {
+            break packet;
+        }
+    };
+    assert_eq!(cancelled.event, device::TOUCH_CANCEL);
+    drop(rig.link);
+    let mut rest = Vec::new();
+    let ended = timeout(Duration::from_secs(1), phone.read_to_end(&mut rest)).await;
+    assert!(ended.is_ok(), "the connection is closed");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dead_program_closes_the_session() {
+    let mut rig = Rig::new().await;
+    assert!(!rig.link.left_a_finger());
+    rig.input.touch(Down, 0.0, 0.0);
+    assert_eq!(rig.heard_text().await.0, device::TOUCH_DOWN);
+    drop(rig.phone);
+    rig.link.lost().await;
+    assert!(rig.link.left_a_finger());
+    assert_eq!(rig.events.recv().await, Some(ControlEvent::Closed));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lift_counts_once_it_had_time_to_arrive() {
+    let mut rig = Rig::new().await;
+    rig.input.touch(Down, 0.0, 0.0);
+    rig.input.touch(Up, 0.0, 0.0);
+    assert_eq!(rig.heard_text().await.0, device::TOUCH_DOWN);
+    assert_eq!(rig.heard_text().await.0, device::TOUCH_UP);
+    sleep(Duration::from_millis(100)).await;
+    assert!(rig.link.left_a_finger());
+    sleep(ARRIVAL).await;
+    assert!(!rig.link.left_a_finger());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_phone_hears_from_us_four_times_a_second() {
+    let mut rig = Rig::new().await;
+    let start = Instant::now();
+    let mut pings = 0;
+    while start.elapsed() < Duration::from_secs(2) {
+        let packet = Packet::read(&mut rig.phone).await.unwrap();
+        pings += u32::from(packet.kind == CONNECT);
+    }
+    assert!((8..=10).contains(&pings), "{pings}");
+}
+
+const FORMAT: [u8; 32] = {
+    let mut body = [0; 32];
+    body[5] = 3;
+    (body[9], body[10]) = (0xE0, 1);
+    (body[11], body[12]) = (0x20, 4);
+    body
+};
+
+fn frame(key: bool) -> Vec<u8> {
+    [&[key as u8][..], &[0; 8], b"data"].concat()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_two_pictures_do_not_disturb_each_other() {
+    let mut rig = Rig::new().await;
+    let mut window = rig.link.window();
+    let packet = rig.heard().await;
+    assert_eq!((packet.kind, packet.event), (SCREEN, screen::KEY_FRAME));
+    let mut agent = rig.link.start_agent();
+    let packet = rig.heard().await;
+    assert_eq!((packet.kind, packet.event), (AGENT_SCREEN, screen::START));
+
+    for kind in [SCREEN, AGENT_SCREEN] {
+        rig.say(kind, screen::FORMAT, 0, &FORMAT).await;
+        rig.say(kind, screen::FRAME, 0, &frame(true)).await;
+    }
+    for pictures in [&mut window, &mut agent] {
+        let picture = pictures.recv().await.unwrap();
+        let format = picture.format;
+        assert_eq!((format.width, format.height, format.turn), (480, 1056, 3));
+        assert!(picture.key);
+    }
+
+    // Skydive falls behind. The window, and the answers to touches, still arrive.
+    for _ in 0..50 {
+        rig.say(AGENT_SCREEN, screen::FRAME, 0, &frame(false)).await;
+    }
+    let packet = rig.heard().await;
+    let asked = (packet.kind, packet.event);
+    assert_eq!(asked, (AGENT_SCREEN, screen::KEY_FRAME), "asked once");
+    rig.say(SCREEN, screen::FRAME, 0, &frame(false)).await;
+    assert!(window.recv().await.is_some());
+
+    // The phone cannot encode the second picture. Only that one ends.
+    rig.say(AGENT_SCREEN, screen::ERROR, 0, b"no encoder").await;
+    while agent.recv().await.is_some() {}
+    rig.say(SCREEN, screen::FRAME, 0, &frame(false)).await;
+    assert!(window.recv().await.is_some());
+    rig.link.stop_agent();
+    let packet = rig.heard().await;
+    assert_eq!((packet.kind, packet.event), (AGENT_SCREEN, screen::STOP));
+
+    drop(rig.phone);
+    assert_eq!(window.recv().await, None);
+}
+
+/// A server on this machine. Each connection first picks the phone, then asks for one service.
+async fn fake_adb(answer: fn(&str) -> Result<String, &'static str>) -> (u16, Services) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut picked = String::new();
+            for step in 0..2 {
+                let service = service(&mut stream).await;
+                if step == 1 {
+                    tx.send(service.clone()).unwrap();
+                }
+                match answer(&service) {
+                    Ok(body) => {
+                        let text = format!("OKAY{body}");
+                        stream.write_all(text.as_bytes()).await.unwrap();
+                        picked = service;
+                    }
+                    Err(why) => {
+                        let text = format!("FAIL{:04x}{why}", why.len());
+                        stream.write_all(text.as_bytes()).await.unwrap();
+                        break;
+                    }
+                }
+            }
+            if picked == "sync:" {
+                let mut file = Vec::new();
+                while !file.ends_with(b"DONE\0\0\0\0") {
+                    stream.read_buf(&mut file).await.unwrap();
+                }
+                stream.write_all(b"OKAY").await.unwrap();
+            }
+        }
+    });
+    (port, rx)
+}
+
+type Services = UnboundedReceiver<String>;
+
+async fn service(stream: &mut TcpStream) -> String {
+    let mut length = [0; 4];
+    stream.read_exact(&mut length).await.unwrap();
+    let length = usize::from_str_radix(std::str::from_utf8(&length).unwrap(), 16).unwrap();
+    let mut body = vec![0; length];
+    stream.read_exact(&mut body).await.unwrap();
+    String::from_utf8(body).unwrap()
+}
+
+async fn started(answer: fn(&str) -> Result<String, &'static str>, stale: bool) -> Vec<String> {
+    let (port, mut services) = fake_adb(answer).await;
+    let adb = Adb {
+        server: ("127.0.0.1", port),
+        serial: "DEMO-1",
+    };
+    start(&adb, stale).await.unwrap();
+    std::iter::from_fn(|| services.try_recv().ok()).collect()
+}
+
+#[tokio::test]
+async fn the_program_is_pushed_once_per_version() {
+    let services = started(|_| Ok(String::new()), false).await;
+    assert!(services[0].starts_with("exec:stat"));
+    assert_eq!(services[1], "sync:");
+    let run = &services[2];
+    assert!(run.contains("setsid app_process / agentmobile.Agent agent-mobile-"));
+    // Without this about half of the starts are killed on a real phone.
+    assert!(run.contains("trap '' HUP; CLASSPATH="));
+    assert!(!run.contains("stale"));
+    let socket = services[3].strip_prefix("localabstract:").unwrap();
+    assert!(run.contains(socket));
+    assert!(!run.contains("DEMO-1"));
+}
+
+#[tokio::test]
+async fn a_dead_finger_is_cancelled_by_the_next_program() {
+    let services = started(|_| Ok(String::new()), true).await;
+    assert!(services.iter().any(|service| service.contains(" stale ")));
+}
+
+#[test]
+fn failures_say_what_to_do_and_never_name_the_phone() {
+    use std::io::{Error, ErrorKind};
+    for (text, reason, transient) in [
+        ("device 'X' not found", Unavailable::DeviceGone, true),
+        ("device offline", Unavailable::DeviceGone, true),
+        ("device unauthorized.", Unavailable::Untrusted, false),
+        ("closed", Unavailable::Error, true),
+    ] {
+        let failure = failure(&Error::other(text));
+        assert_eq!((failure.reason, failure.transient), (reason, transient));
+    }
+    let nobody = failure(&Error::from(ErrorKind::ConnectionRefused));
+    assert!(!nobody.transient, "the server is not started from here");
+}
+
+#[tokio::test]
+async fn the_servers_words_lose_the_serial() {
+    let (port, _services) = fake_adb(|_| Err("device 'DEMO-1' not found")).await;
+    let adb = Adb {
+        server: ("127.0.0.1", port),
+        serial: "DEMO-1",
+    };
+    let error = adb.exec("true").await.unwrap_err();
+    assert_eq!(error.to_string(), "device 'X' not found");
+}
+
+#[tokio::test]
+async fn a_phone_that_is_gone_is_not_waited_for() {
+    let (port, _services) = fake_adb(|service| match service {
+        _ if service.starts_with("localabstract:") => Err("device offline"),
+        _ => Ok(String::new()),
+    })
+    .await;
+    let adb = Adb {
+        server: ("127.0.0.1", port),
+        serial: "DEMO-1",
+    };
+    let started = tokio::time::timeout(Duration::from_secs(2), start(&adb, false)).await;
+    let error = started.expect("at once").unwrap_err();
+    assert_eq!(failure(&error).reason, Unavailable::DeviceGone);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_takes_nothing_ends_too() {
+    let (_phone, near) = tokio::io::duplex(8);
+    let link = AndroidLink::over(near);
+    let lost = link.lost();
+    drop(link);
+    let limit = STUCK + LINGER * 2;
+    assert!(tokio::time::timeout(limit, lost).await.is_ok());
+}

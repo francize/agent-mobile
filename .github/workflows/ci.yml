@@ -1,0 +1,40 @@
+name: ci
+
+# Started by hand, because macOS runners use up the Actions quota. `make lint test app` does the same locally.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Tests and app
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install opus
+        run: brew install opus pkgconf
+      - name: Lints
+        run: make lint
+      - name: Rust tests
+        run: make test-rust
+      - name: Swift tests
+        run: make test-swift
+      - name: Build the app
+        run: make app
+      # upload-artifact drops the executable bit, so zip first.
+      - name: Zip the ad-hoc signed app
+        run: ditto -c -k --keepParent dist/AgentMobile.app dist/AgentMobile.zip
+      # The artifact is built like a release, with the SDK of macOS 15.
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'macos-15'
+        with:
+          name: AgentMobile-adhoc-arm64
+          path: dist/AgentMobile.zip
+          if-no-files-found: error

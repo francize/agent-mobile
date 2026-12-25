@@ -1,0 +1,17 @@
+# Build output
+/target/
+/dist/
+.build/
+.swiftpm/
+xcuserdata/
+
+# Local state. Never commit credentials, captures or device logs.
+.agent-mobile/
+auth.json
+.env
+*.log
+*.mov
+*.p12
+*.mobileprovision
+
+.DS_Store

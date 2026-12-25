@@ -1,0 +1,98 @@
+//! Sidecar of the AgentMobile app. docs/protocol.md describes its stdio.
+
+mod app;
+mod backend;
+mod control;
+mod login;
+mod phone;
+mod phone_video;
+mod protocol;
+#[cfg(test)]
+mod protocol_samples;
+mod reader;
+mod screen;
+mod skydive;
+mod video;
+mod writer;
+
+use std::process::exit;
+
+use backend::Backend;
+use tracing_subscriber::EnvFilter;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const USAGE: &str = "usage: mirror-helper [--simulate | probe | --version]";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        [] => run(app::serve(Backend::live())),
+        ["--simulate"] => run(app::serve(Backend::simulated())),
+        ["probe"] => run(probe()),
+        ["--version"] => println!("mirror-helper {VERSION}"),
+        _ => {
+            eprintln!("{USAGE}");
+            exit(2);
+        }
+    }
+}
+
+fn run(work: impl Future<Output = i32>) -> ! {
+    // A release build ends at a panic. Cargo ignores that setting for tests, which would then miss one.
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        report(panic);
+        std::process::abort();
+    }));
+    let filter = log_filter(std::env::var("RUST_LOG").ok().as_deref());
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::new(filter))
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        // It would report a broken stderr on stderr, and that panics. After the app was killed this
+        // must not keep the helper from lifting the finger.
+        .log_internal_errors(false)
+        .init();
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let code = runtime.block_on(work);
+    // Without waiting for the stdin thread, which may still sit in a read.
+    exit(code)
+}
+
+/// What the connected phones offer, for a person at a terminal. Changes nothing on them.
+async fn probe() -> i32 {
+    match mirror_input::probe_report().await {
+        Ok(report) => {
+            print!("{report}");
+            0
+        }
+        Err(error) => {
+            eprintln!("{error:#}");
+            1
+        }
+    }
+}
+
+/// idevice logs payloads below `warn`, so it stays quiet unless RUST_LOG names it.
+/// webrtc warns about every network interface, addresses included.
+fn log_filter(rust_log: Option<&str>) -> String {
+    match rust_log.filter(|v| !v.is_empty()) {
+        None => "warn,idevice=warn,webrtc=error".into(),
+        Some(v) if v.contains("idevice") => v.into(),
+        Some(v) => format!("{v},idevice=warn"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::log_filter;
+
+    #[test]
+    fn idevice_stays_at_warn_unless_named() {
+        assert_eq!(log_filter(None), "warn,idevice=warn,webrtc=error");
+        assert_eq!(log_filter(Some("")), "warn,idevice=warn,webrtc=error");
+        assert_eq!(log_filter(Some("debug")), "debug,idevice=warn");
+        assert_eq!(log_filter(Some("idevice=trace")), "idevice=trace");
+    }
+}

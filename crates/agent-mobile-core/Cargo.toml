@@ -1,0 +1,43 @@
+[package]
+name = "agent-mobile-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core library for agent-mobile: ADB wire, driver protocols, device trait, serve daemon"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tokio = { workspace = true }
+bytes = { workspace = true }
+tracing = { workspace = true }
+axum = { workspace = true }
+futures-util = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+base64 = { workspace = true }
+tungstenite = { version = "0.26", default-features = true, features = ["handshake"] }
+parking_lot = { workspace = true }
+once_cell = { workspace = true }
+hex = { workspace = true }
+byteorder = { workspace = true }
+async-trait = { workspace = true }
+http = { workspace = true }
+dirs = { workspace = true }
+tempfile = { workspace = true }
+flate2 = { workspace = true }
+shell-words = { workspace = true }
+fs2 = { workspace = true }
+plist = "1"
+idevice = { version = "=0.1.65", default-features = false, features = ["ring", "usbmuxd", "pair", "amfi", "installation_proxy", "xctest", "misagent", "obfuscate"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation-sys = "0.8"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }

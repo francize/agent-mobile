@@ -1,0 +1,26 @@
+[package]
+name = "mirror-helper"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+description = "Sidecar process of the AgentMobile app: JSON lines on stdio, device input and Skydive"
+
+[[bin]]
+name = "mirror-helper"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tokio = { workspace = true }
+mirror-input = { path = "../mirror-input" }
+skydive-session = { path = "../skydive-session" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }

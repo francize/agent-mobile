@@ -1,0 +1,3 @@
+"NSCameraUsageDescription" = "macOS treats the screen of a USB iPhone as a camera. AgentMobile uses this access only to show that screen. It never uses the camera of your Mac.";
+"NSMicrophoneUsageDescription" = "AgentMobile uses the microphone only while you turn it on in the Skydive bar. The audio goes to OpenAI for that session.";
+"NSLocalNetworkUsageDescription" = "A Skydive session looks for a network route when it connects. Mirroring and touch use the USB cable and do not need this.";

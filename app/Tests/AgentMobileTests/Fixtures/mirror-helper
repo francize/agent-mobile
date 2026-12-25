@@ -1,0 +1,87 @@
+#!/usr/bin/python3 -I
+"""Scripted helper for UI work. Speaks docs/protocol.md; knows no device."""
+import json, os, sys, threading, time
+E = os.environ.get
+out = sys.stdout.buffer
+lock = threading.Lock()
+log = open(E("FAKE_LOG"), "a", buffering=1) if E("FAKE_LOG") else None
+def emit(**k):
+    with lock:
+        out.write((json.dumps(k) + "\n").encode()); out.flush()
+def later(delay, fn):
+    t = threading.Timer(delay, fn); t.daemon = True; t.start()
+def seq(steps):
+    def run():
+        for wait, ev in steps:
+            time.sleep(wait); emit(**ev)
+    threading.Thread(target=run, daemon=True).start()
+def device(id, platform, name, model, pt, osv, support, trust):
+    return dict(id=id, platform=platform, name=name, model=model, product_type=pt, os_version=osv, support=support, trust=trust)
+trust = E("FAKE_TRUST", "trusted")
+devs = [device("DEMO-0001", "ios", "Demo iPhone", "iPhone 14 Plus", "iPhone14,8", E("FAKE_IOS", "27.3"), E("FAKE_SUPPORT", "supported"), trust)]
+if E("FAKE_MORE"): devs += [device("DEMO-0002","ios","Second iPhone","iPhone 14","iPhone14,7","17.6","unverified","untrusted"), device("emu-1", "android", "Demo Android", "Pixel 9", "", "16", "planned", "unknown")]
+droid = device("DROID-0001", "android", "Demo Android", "Example Phone", "", "13", E("FAKE_SUPPORT", "supported"), trust)
+if E("FAKE_ANDROID"): devs = {"alone": [droid], "none": []}.get(E("FAKE_ANDROID"), [droid] + devs)
+if E("FAKE_NODEV"): devs = []
+if E("FAKE_LOG_PROXY"): log.write(json.dumps(dict(t="proxy", value=E("HTTPS_PROXY", "none"))) + "\n")
+emit(t="hello", protocol=int(E("FAKE_PROTOCOL", "1")), version="fake")
+emit(t="skydive.account", signed_in=E("FAKE_ACCOUNT", "1") == "1", email="demo@example.com", plan=E("FAKE_PLAN", "pro"))
+emit(t="devices", devices=devs)
+control = E("FAKE_CONTROL", "ready")
+agent = E("FAKE_AGENT", "ready")
+def act(name): return dict(t="skydive.action", name=name, status="started")
+def scroll():
+    steps = [(0.5, act("scroll_down")), (0, dict(t="skydive.touch", phase="down", x=.5, y=.7))]
+    steps += [(0.03, dict(t="skydive.touch", phase="move", x=.5, y=.7 - i * .01)) for i in range(1, 30)]
+    return steps
+n = 0
+stdin = sys.stdin.buffer
+while True:
+    line = stdin.readline()
+    if not line: break
+    c = json.loads(line); t = c["t"]
+    if t == "video":
+        stdin.read(c["len"]); n += 1
+        if log and n in (1, 30): log.write(json.dumps(dict(c, n=n)) + "\n")
+        continue
+    if log: log.write(json.dumps(dict(c, at=round(time.time(), 3))) + "\n")
+    if t == "connect":
+        emit(t="control", state="connecting")
+        if control == "ready": later(float(E("FAKE_READY_AFTER", "0.4")), lambda: emit(t="control", state="ready"))
+        elif control == "closed": later(0.1, lambda: emit(t="control", state="closed"))
+        elif control != "connecting": later(0.2, lambda: emit(t="control", state="unavailable", reason=control, detail="fake"))
+    elif t == "disconnect": emit(t="control", state="closed")
+    elif t == "pair":
+        devs[0]["trust"] = "pending"; emit(t="devices", devices=devs)
+        if E("FAKE_PAIR"):
+            def done(): devs[0]["trust"] = E("FAKE_PAIR"); emit(t="devices", devices=devs)
+            later(0.5, done)
+    elif t == "skydive.limits":
+        # "18000:36,604800:88" is seconds:used, "fail" cannot be read
+        spec = E("FAKE_LIMITS", "604800:18")
+        windows = [dict(seconds=int(s), used=float(u), resets_at=int(time.time()) + int(s) // 2) for s, u in (w.split(":") for w in spec.split(",") if w and spec != "fail")]
+        emit(t="skydive.limits", windows=None if spec == "fail" else windows)
+    elif t == "skydive.login": emit(t="skydive.login", state="failed", error="fake") if E("FAKE_LOGIN") == "fail" else later(0.3, lambda: emit(t="skydive.login", state="done"))
+    elif t == "skydive.start":
+        emit(t="skydive.session", state="connecting")
+        if agent == "connecting": continue
+        if agent == "streaming": seq([(0.1, dict(t="skydive.session", state="streaming"))]); continue
+        if agent.startswith("error:"):
+            seq([(0.2, dict(t="skydive.session", state="closed", code=agent[6:], error="HTTP 000"))]); continue
+        steps = [(0.1, dict(t="skydive.session", state="streaming")), (0.2, dict(t="skydive.session", state="ready"))]
+        if agent == "acting": steps += scroll()
+        if agent == "safety": steps += [(0.3, dict(t="skydive.safety", active=True))]
+        if agent == "paused": steps += [(0.3, dict(t="skydive.session", state="paused"))]
+        if agent == "listening": steps += [(0.2, dict(t="skydive.mic", on=True))] + [(0.05, dict(t="skydive.level", rms=[.2,.9,.6,.4,.8][i % 5])) for i in range(400)]
+        if agent == "done": steps += [(0.3, act("tap")), (0.2, dict(t="skydive.action", name="tap", status="done")), (0.1, dict(t="skydive.action", name="stop", status="done"))]
+        seq(steps)
+    elif t == "skydive.stop": emit(t="skydive.session", state="closed")
+    elif t == "skydive.text":
+        emit(t="skydive.accepted")
+        if agent == "ready": seq(scroll() + [(0.05, dict(t="skydive.touch", phase="up", x=.5, y=.4)), (0, dict(t="skydive.action", name="scroll_down", status="done")), (0.1, dict(t="skydive.action", name="stop", status="done"))])
+    elif t == "skydive.mic": emit(t="skydive.mic", on=False, error="could not be opened") if E("FAKE_MIC") == "missing" and c["on"] else emit(t="skydive.mic", on=c["on"])
+    elif t == "skydive.pause": emit(t="skydive.session", state="paused")
+    elif t == "skydive.resume": emit(t="skydive.session", state="ready")
+    elif t == "text" and c["text"] == "refuse me": emit(t="paste.refused")
+    elif t == "crash": os._exit(3)
+if log: log.write('{"t":"EOF"}\n')

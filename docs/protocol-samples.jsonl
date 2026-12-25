@@ -1,0 +1,49 @@
+{"dir":"command","json":{"t":"connect","udid":"X"}}
+{"dir":"command","json":{"t":"disconnect"}}
+{"dir":"command","json":{"t":"pair","udid":"X"}}
+{"dir":"command","json":{"t":"geometry","w":1284,"h":2778}}
+{"dir":"command","json":{"t":"touch","phase":"down","x":0.5,"y":0.25}}
+{"dir":"command","json":{"t":"key","usage":4,"down":true}}
+{"dir":"command","json":{"t":"button","name":"app_switcher"}}
+{"dir":"command","json":{"t":"text","text":"你好 👋"}}
+{"dir":"command","json":{"t":"skydive.login"}}
+{"dir":"command","json":{"t":"skydive.login_cancel"}}
+{"dir":"command","json":{"t":"skydive.logout"}}
+{"dir":"command","json":{"t":"skydive.limits"}}
+{"dir":"command","json":{"t":"skydive.start","w":488,"h":1056}}
+{"dir":"command","json":{"t":"skydive.stop"}}
+{"dir":"command","json":{"t":"skydive.text","text":"open Settings"}}
+{"dir":"command","json":{"t":"skydive.mic","on":true}}
+{"dir":"command","json":{"t":"skydive.halt"}}
+{"dir":"command","json":{"t":"skydive.pause"}}
+{"dir":"command","json":{"t":"skydive.resume"}}
+{"dir":"command","json":{"t":"skydive.resize","w":1056,"h":488}}
+{"dir":"command","json":{"t":"video","ts":1000000000,"key":true,"len":5}}
+{"dir":"event","json":{"t":"hello","protocol":1,"version":"0.1.0"}}
+{"dir":"event","json":{"t":"devices","devices":[{"id":"X","platform":"ios","name":"Demo iPhone","model":"iPhone 14 Plus","product_type":"iPhone14,8","os_version":"27.3","support":"supported","trust":"trusted"}]}}
+{"dir":"event","json":{"t":"control","state":"connecting"}}
+{"dir":"event","json":{"t":"control","state":"ready"}}
+{"dir":"event","json":{"t":"control","state":"unavailable","reason":"ddi_missing","detail":"no HID service"}}
+{"dir":"event","json":{"t":"skydive.account","signed_in":true,"email":"a@example.com","plan":"pro"}}
+{"dir":"event","json":{"t":"skydive.account","signed_in":false,"email":null,"plan":null}}
+{"dir":"event","json":{"t":"skydive.limits","windows":[{"seconds":18000,"used":36.5,"resets_at":1800000000},{"seconds":604800,"used":88.0,"resets_at":null}]}}
+{"dir":"event","json":{"t":"skydive.limits","windows":null}}
+{"dir":"event","json":{"t":"skydive.login","state":"waiting","url":"https://example.com/auth"}}
+{"dir":"event","json":{"t":"skydive.session","state":"streaming"}}
+{"dir":"event","json":{"t":"skydive.session","state":"ready"}}
+{"dir":"event","json":{"t":"skydive.session","state":"closed","code":"not_allowed","error":"HTTP 403"}}
+{"dir":"event","json":{"t":"skydive.accepted"}}
+{"dir":"event","json":{"t":"skydive.action","name":"scroll_down","status":"started"}}
+{"dir":"event","json":{"t":"skydive.safety","active":true}}
+{"dir":"event","json":{"t":"skydive.touch","phase":"move","x":0.5,"y":0.5}}
+{"dir":"event","json":{"t":"skydive.keyframe"}}
+{"dir":"event","json":{"t":"skydive.mic","on":false,"error":"no input device"}}
+{"dir":"event","json":{"t":"skydive.level","rms":0.5}}
+{"dir":"command","json":{"t":"screen.start","id":"X"}}
+{"dir":"command","json":{"t":"screen.stop"}}
+{"dir":"command","json":{"t":"screen.geometry","w":720,"h":1600,"turn":3}}
+{"dir":"command","json":{"t":"button","name":"back"}}
+{"dir":"event","json":{"t":"screen","state":"connecting"}}
+{"dir":"event","json":{"t":"screen","state":"ready","socket":"/tmp/example/screen"}}
+{"dir":"event","json":{"t":"screen","state":"unavailable","reason":"device_gone","detail":"device offline"}}
+{"dir":"event","json":{"t":"paste.refused"}}

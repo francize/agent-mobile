@@ -1,0 +1,28 @@
+[package]
+name = "mirror-input"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+description = "Phone discovery and finger-following input over USB: iPhone through CoreDevice, Android through adb"
+
+[dependencies]
+anyhow = { workspace = true }
+bytes = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true }
+futures-util = { workspace = true }
+plist = "1"
+agent-mobile-core = { path = "../agent-mobile-core" }
+# `hid` lives behind `display_stream` in idevice 0.1.65.
+idevice = { version = "=0.1.65", default-features = false, features = [
+    "ring", "usbmuxd", "pair", "amfi", "mobile_image_mounter", "springboardservices",
+    "core_device_proxy", "tunnel_tcp_stack", "rsd", "display_stream",
+] }
+# 0.1.6 can desync the tunnel when a write is cancelled and ticks every 1 ms.
+jktcp = "0.1.8"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }
