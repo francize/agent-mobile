@@ -1,7 +1,5 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::process::Command as Run;
-use std::time::{Duration, Instant};
 
 use idevice::usbmuxd::UsbmuxdAddr;
 
@@ -25,6 +23,7 @@ impl Scratch {
         file
     }
 
+    #[cfg(unix)]
     /// Opening it waits for somebody at its other end, who only comes after five seconds.
     fn pipe(&self, path: &str) -> PathBuf {
         let pipe = self.write(path, b"");
@@ -33,7 +32,7 @@ impl Scratch {
         assert!(made.unwrap().success());
         let late = pipe.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(5));
+            std::thread::sleep(std::time::Duration::from_secs(5));
             // For both directions, because that does not wait itself.
             let _ = fs::File::options().read(true).write(true).open(late);
         });
@@ -43,8 +42,13 @@ impl Scratch {
     /// With everything in `Payload`.
     fn ipa(&self, name: &str) -> PathBuf {
         let ipa = self.0.join(name);
-        let zip = Run::new("/usr/bin/zip")
-            .args(["-qr", name, "Payload"])
+        let (program, words) = match cfg!(windows) {
+            true => (TAR, ["--format=zip", "-cf"].as_slice()),
+            false => ("/usr/bin/zip", ["-qr"].as_slice()),
+        };
+        let zip = Run::new(program)
+            .args(words)
+            .args([name, "Payload"])
             .current_dir(&self.0)
             .status();
         assert!(zip.unwrap().success());
@@ -123,6 +127,7 @@ async fn an_ipa_says_what_the_outer_app_is() {
     assert_eq!(inspect(&scratch.ipa("Signed (1).IPA")).await, Ok(basil()));
 }
 
+#[cfg(target_os = "macos")]
 /// As many do on a Mac. It keeps what macOS notes about a folder in a file next to it, `._Basil.app`.
 #[tokio::test]
 async fn an_ipa_may_be_packed_with_ditto() {
@@ -188,8 +193,10 @@ async fn files_that_are_no_iphone_packages_are_refused() {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_pipe_is_refused_without_waiting_for_its_other_end() {
+    use std::time::Instant;
     let scratch = Scratch::new("pipe");
     let begun = Instant::now();
     let whole = why(inspect(&scratch.pipe("basil.ipa")).await);
@@ -197,7 +204,7 @@ async fn a_pipe_is_refused_without_waiting_for_its_other_end() {
     let inside = scratch.pipe("Basil.app/Info.plist");
     let inside = why(inspect(inside.parent().unwrap()).await);
     assert!(inside.contains("Info.plist"), "{inside}");
-    assert!(begun.elapsed() < Duration::from_secs(4));
+    assert!(begun.elapsed() < std::time::Duration::from_secs(4));
 }
 
 /// Time only passes while the test has nothing to do, so it is over at the first pause of `tar`.
@@ -210,8 +217,10 @@ async fn a_slow_file_is_not_blamed_on_the_phone() {
     assert!(slow.contains("macOS"), "{slow}");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_file_that_may_not_be_read_is_not_called_missing() {
+    use std::os::unix::fs::PermissionsExt;
     let scratch = Scratch::new("closed");
     let file = scratch.write("closed.ipa", b"PK");
     fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
@@ -223,7 +232,8 @@ async fn a_file_that_may_not_be_read_is_not_called_missing() {
 #[tokio::test]
 async fn only_what_somebody_installed_is_removed() {
     let phone = UsbmuxdProvider {
-        addr: UsbmuxdAddr::UnixSocket("/nowhere/usbmuxd".into()),
+        // Nobody can listen on port 0.
+        addr: UsbmuxdAddr::TcpSocket(([127, 0, 0, 1], 0).into()),
         tag: 0,
         udid: String::new(),
         device_id: 0,

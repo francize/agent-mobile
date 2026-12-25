@@ -206,9 +206,32 @@ ad-hoc 签名没有固定身份，每次编译后系统都会重新询问相机�
 - `opus` 静态链接。`audiopus_sys` 通过 `pkg-config` 找到它，找不到时会改用 CMake 编译内置源码，常见的报错就来自这里。先运行 `make doctor`。
 - `idevice` 固定为 0.1.68，`jktcp` 不低于 0.1.8。更早的 `jktcp` 在写入被取消时可能让通道错位。0.1.68 安装镜像时把 `persistence` 填错了，上游已修但还没有发布，所以 `cryptex.rs` 自己发这个请求。升级到更新的版本后可以删掉它。
 
+## Windows
+
+只有 helper 能在 Windows 上编译和测试，配合模拟的手机。没有 Windows 版的界面，也没有接过真机。
+
+```bash
+cargo test --locked -p mirror-input -p skydive-session -p mirror-helper
+gh workflow run ci.yml --ref 分支名 -f system=Windows   # 没有 Windows 电脑时
+```
+
+需要 Visual Studio Build Tools 的 C++ 部分和 CMake，后者用来编译 `audiopus_sys` 自带的 Opus。CMake 4 要先设置环境变量 `CMAKE_POLICY_VERSION_MINIMUM=3.5`。
+
+与 macOS 不同的地方：
+
+| 项目 | Windows |
+| --- | --- |
+| Android 画面的本机通道 | 命名管道，只给当前用户，见 [door.rs](../crates/mirror-helper/src/door.rs) |
+| 每台手机一把的锁 | `%LOCALAPPDATA%\AgentMobile\locks` |
+| 登录文件 | `%USERPROFILE%\.sky4iphone\auth.json`，权限沿用用户目录的。别的程序正在读它时，保存会重试半秒 |
+| 外部 agent 交来的文件路径 | 打开后核对真实位置，经过链接的一律拒绝，见 [folder_windows.rs](../crates/mirror-input/src/android_apps/folder_windows.rs) |
+| 停止 helper | 只有关闭 stdin 和 Ctrl+C，没有 SIGTERM |
+
+假的 Android 手机要用本机的 shell，所以 `android_apps` 的那组测试只在 Unix 上运行。
+
 ## CI
 
 | 工作流 | 内容 |
 | --- | --- |
-| `ci.yml` | 只能手动触发，以节省额度。平时在本机执行 `make lint test app`。在 macOS 15 和 26 上运行 lint、全部测试并打包，上传 macOS 15 上编译的 ad-hoc 签名应用 |
+| `ci.yml` | 只能手动触发，以节省额度。平时在本机执行 `make lint test app`。在 macOS 15 和 26 上运行 lint、全部测试并打包，上传 macOS 15 上编译的 ad-hoc 签名应用。在 Windows 上只检查 helper。用 `system` 选其中一个系统 |
 | `release.yml` | 打标签时编译 `agent-mobile` 命令行工具，作为工作流产物上传，不会创建 GitHub Release。`release_contract.rs` 会检查它的内容 |

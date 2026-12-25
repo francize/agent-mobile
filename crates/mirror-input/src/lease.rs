@@ -38,9 +38,17 @@ impl Lease {
 }
 
 /// Not the temporary directory: macOS cleans it while a lock may still be held.
+#[cfg(not(windows))]
 fn directory() -> PathBuf {
     std::env::home_dir()
         .map(|home| home.join("Library/Application Support/AgentMobile/locks"))
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+#[cfg(windows)]
+fn directory() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|local| PathBuf::from(local).join(r"AgentMobile\locks"))
         .unwrap_or_else(std::env::temp_dir)
 }
 

@@ -27,6 +27,9 @@ idevice = { version = "=0.1.68", default-features = false, features = [
 # 0.1.6 can desync the tunnel when a write is cancelled and ticks every 1 ms.
 jktcp = "0.1.8"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 agent-mobile-core = { path = "../agent-mobile-core", features = ["testing"] }
 tempfile = { workspace = true }

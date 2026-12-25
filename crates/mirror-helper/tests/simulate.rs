@@ -362,6 +362,7 @@ fn end_of_stdin_with_a_human_finger_down_and_a_cut_payload() {
     assert_phone_released(&helper.assert_clean_exit());
 }
 
+#[cfg(unix)]
 #[test]
 fn signals_exit_cleanly() {
     for name in ["-TERM", "-INT"] {

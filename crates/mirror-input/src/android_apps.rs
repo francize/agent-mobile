@@ -4,6 +4,7 @@
 mod apk;
 mod crashes;
 mod files;
+#[cfg_attr(windows, path = "android_apps/folder_windows.rs")]
 mod folder;
 mod install;
 mod launch;
@@ -354,9 +355,10 @@ fn words(said: &str) -> String {
     }
 }
 
-#[cfg(test)]
+// Its phone runs on the shell of this computer.
+#[cfg(all(test, unix))]
 mod fake;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod pty;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

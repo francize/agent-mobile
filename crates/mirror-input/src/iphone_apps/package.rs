@@ -24,7 +24,11 @@ const INFO: &str = "Info.plist";
 /// Every signed app has it.
 const SIGNATURE: &str = "_CodeSignature/CodeResources";
 /// The one of macOS reads zip files.
+#[cfg(not(windows))]
 const TAR: &str = "/usr/bin/tar";
+/// The same program. Windows has it since 2018.
+#[cfg(windows)]
+const TAR: &str = r"C:\Windows\System32\tar.exe";
 /// More than either of the two files ever has.
 const MAX_FILE: u64 = 16 << 20;
 
@@ -91,7 +95,11 @@ async fn existing(file: &Path) -> Result<(PathBuf, Metadata), AppsError> {
         return Err(refused(NOT_FOR_IPHONE));
     }
     // macOS may keep us out of folders such as Downloads.
-    File::open(&path).await.map_err(unreadable)?;
+    // Windows opens only files like this, not folders.
+    match kind.is_dir() {
+        true => drop(fs::read_dir(&path).await.map_err(unreadable)?),
+        false => drop(File::open(&path).await.map_err(unreadable)?),
+    }
     Ok((path, kind))
 }
 

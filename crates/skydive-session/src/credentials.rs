@@ -4,18 +4,21 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    fmt,
-    fs::{self, Permissions},
+    fmt, fs,
     io::{ErrorKind, Write},
-    os::unix::fs::PermissionsExt,
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use tempfile::NamedTempFile;
 
 /// A token this close to its end is renewed first.
 const EXPIRY_MARGIN: i64 = 60;
 /// For a token that does not say how long it lives.
 const DEFAULT_LIFETIME: i64 = 3600;
+/// Windows cannot replace a file while another program, such as a virus scanner, reads it. That
+/// takes a moment, and a lost refresh token means signing in again.
+const TRIES: u32 = if cfg!(windows) { 20 } else { 1 };
+const PAUSE: Duration = Duration::from_millis(25);
 
 #[derive(Clone, PartialEq, Serialize)]
 pub(crate) struct Credentials {
@@ -166,15 +169,32 @@ impl Credentials {
     fn write(&self, file: &Path) -> Result<()> {
         let directory = file.parent().context("a file needs a directory")?;
         fs::create_dir_all(directory)?;
-        let _ = fs::set_permissions(directory, Permissions::from_mode(0o700));
+        // On Windows the profile folder already lets in only its owner and administrators.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(directory, fs::Permissions::from_mode(0o700));
+        }
         // Created with mode 0600.
-        let mut new = tempfile::NamedTempFile::new_in(directory)?;
+        let mut new = NamedTempFile::new_in(directory)?;
         serde_json::to_writer_pretty(&mut new, self)?;
         new.write_all(b"\n")?;
         new.as_file().sync_all()?;
-        new.persist(file)?;
-        Ok(())
+        replace(new, file)
     }
+}
+
+/// The old file stays if this fails.
+fn replace(mut new: NamedTempFile, file: &Path) -> Result<()> {
+    for tries_left in (0..TRIES).rev() {
+        match new.persist(file) {
+            Ok(_) => break,
+            Err(failed) if tries_left == 0 => return Err(failed.error.into()),
+            Err(failed) => new = failed.file,
+        }
+        std::thread::sleep(PAUSE);
+    }
+    Ok(())
 }
 
 /// Already gone is fine.
@@ -244,8 +264,10 @@ mod tests {
         assert_eq!(raw, expected);
     }
 
+    #[cfg(unix)]
     #[test]
     fn only_the_owner_can_read_it_and_nothing_else_is_left_behind() {
+        use std::{fs::Permissions, os::unix::fs::PermissionsExt};
         let directory = tempfile::tempdir().unwrap();
         let home = directory.path().join("home");
         fs::create_dir(&home).unwrap();
@@ -256,6 +278,46 @@ mod tests {
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!((mode(&home), mode(&file)), (0o700, 0o600));
         assert_eq!(fs::read_dir(&home).unwrap().count(), 1);
+    }
+
+    /// As a program does that did not think of others.
+    #[cfg(windows)]
+    fn read_alone(file: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let mut options = fs::File::options();
+        options.read(true).share_mode(FILE_SHARE_READ);
+        options.open(file).unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_that_reads_the_old_file_only_delays_a_save() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("auth.json");
+        fs::write(&file, "old").unwrap();
+        let reader = read_alone(&file);
+        let done = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(reader);
+        });
+        stored().save(&file).unwrap();
+        done.join().unwrap();
+        assert_eq!(Credentials::load(&file), Some(stored()));
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_save_gives_up_on_a_file_that_stays_open_and_keeps_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("auth.json");
+        fs::write(&file, "old").unwrap();
+        let reader = read_alone(&file);
+        assert!(stored().save(&file).is_err());
+        drop(reader);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "old");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 
     #[test]

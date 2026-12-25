@@ -4,6 +4,7 @@ mod agent;
 mod app;
 mod backend;
 mod control;
+mod door;
 mod login;
 mod phone;
 mod phone_video;
