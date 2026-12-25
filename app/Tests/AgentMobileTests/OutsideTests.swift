@@ -30,9 +30,12 @@ final class OutsideTests: AppTestCase {
 
     /// Lets the agent in, and swallows the answer of the call that asked.
     private func admit(_ level: AgentLevel = .act) async throws {
+        if level == .view { model.wasStopped() }
         agent.call("observe")
-        try await until("card") { self.model.outside.state == .asking }
-        model.tellOutside(.allow(level))
+        if level == .view {
+            try await until("card") { self.model.outside.state == .asking }
+            model.tellOutside(.allow(level))
+        }
         let answer = try await agent.next()
         XCTAssertNotNil(answer["ok"])
     }
@@ -88,7 +91,7 @@ final class OutsideTests: AppTestCase {
         XCTAssertEqual(list["text"], .string("Demo iPhone (iPhone 14 Plus, iOS 27.3): mirrored, ready\nDemo Android (Example Phone, Android 13): not mirrored"))
         let status = try await answer("phone_status")
         XCTAssertEqual(status["ok"]?["ready"], true)
-        XCTAssertEqual(status["ok"]?["access"], "none")
+        XCTAssertEqual(status["ok"]?["access"], "act")
         for answer in [list, status] {
             let text = String(decoding: try JSONEncoder().encode(answer), as: UTF8.self)
             XCTAssertFalse(text.contains("DEMO-0001") || text.contains("DROID-0001"), text)
@@ -158,12 +161,13 @@ final class OutsideTests: AppTestCase {
     func testAnAndroidPhoneNeedsNoRunner() async throws {
         set("FAKE_ANDROID", "alone"); set("FAKE_RUNNER", "UNSUPPORTED")
         try await start()
-        agent.call("observe")
-        try await until("card") { self.model.outside.state == .asking }
+        let look = try await answer("observe")
+        XCTAssertNotNil(look["ok"])
     }
 
     func testAllowingGivesThePictureAndTheControls() async throws {
         try await start()
+        model.wasStopped()
         agent.call("observe", #"{"image":true}"#)
         try await until("card") { self.model.outside.state == .asking }
         XCTAssertEqual(model.outside.client?.name, "claude-code")
@@ -195,6 +199,7 @@ final class OutsideTests: AppTestCase {
 
     func testNobodyAnswersFor50SecondsAndThenSomebodyDoes() async throws {
         try await start()
+        model.wasStopped()
         agent.call("tap")
         try await until("card") { self.model.outside.state == .asking }
         passes(51)
@@ -212,6 +217,7 @@ final class OutsideTests: AppTestCase {
     /// The client gives up on both after the same 60 seconds.
     func testASecondCallInLineDoesNotWaitAnother50Seconds() async throws {
         try await start()
+        model.wasStopped()
         agent.call("tap"); agent.call("observe")
         try await until("card") { self.model.outside.state == .asking }
         _ = try await connect("codex")   // by now the socket has read both
@@ -235,6 +241,7 @@ final class OutsideTests: AppTestCase {
 
     func testRefusingHoldsForThisConnectionAndNotForTheNext() async throws {
         try await start()
+        model.wasStopped()
         agent.call("observe")
         try await until("card") { self.model.outside.state == .asking }
         model.tellOutside(.refuse)
@@ -245,8 +252,8 @@ final class OutsideTests: AppTestCase {
         XCTAssertEqual(model.outside.state, .none)
         agent.hangUp()
         agent = try await connect("claude-code")
-        agent.call("observe")
-        try await until("card") { self.model.outside.state == .asking }
+        let next = try await answer("observe")
+        XCTAssertNotNil(next["ok"])
     }
 
     private func esc(in window: NSWindow, isHeld: Bool = false) -> NSEvent {
@@ -264,6 +271,7 @@ final class OutsideTests: AppTestCase {
             XCTAssertEqual(model.focus == .phone, isPhone)
             XCTAssertFalse(keys.swallows(esc(in: window)), "without a card it belongs to the phone")
             if !isPhone { agent.hangUp(); agent = try await connect("codex") }
+            model.wasStopped()
             agent.call("observe")
             try await until("card") { self.model.outside.state == .asking }
             // Whoever has the keyboard on the phone may have read the card only after a moment.
@@ -283,6 +291,7 @@ final class OutsideTests: AppTestCase {
         let keys = KeyMonitor(model: model)
         try await until("window") { self.model.screen?.window != nil && self.model.window != nil }
         model.focusPhone()
+        model.wasStopped()
         agent.call("observe")
         try await until("card") { self.model.outside.state == .asking }
         XCTAssertFalse(keys.swallows(esc(in: window)), "just pressed")
@@ -315,8 +324,9 @@ final class OutsideTests: AppTestCase {
         first.hangUp()
         try await until("left") { self.model.outside.state == .none }
         XCTAssertEqual(agentCommands().last, "agent.stop")
-        agent.call("observe")
-        try await until("card") { self.model.outside.client?.name == "codex" && self.model.outside.state == .asking }
+        let look = try await answer("observe")
+        XCTAssertNotNil(look["ok"])
+        XCTAssertEqual(model.outside.client?.name, "codex")
         XCTAssertEqual(model.agentClients.count, 1)
     }
 
@@ -350,8 +360,8 @@ final class OutsideTests: AppTestCase {
         XCTAssertLessThan(c.lastIndex(of: "agent.stop")!, c.lastIndex(of: "disconnect")!)
         model.connect("DEMO-0001")
         try await until("back") { self.model.control == .ready }
-        agent.call("observe")
-        try await until("card") { self.model.outside.state == .asking }
+        let look = try await answer("observe")
+        XCTAssertNotNil(look["ok"])
     }
 
     /// "The connection is coming back" would make the agent try again and again.
@@ -377,17 +387,14 @@ final class OutsideTests: AppTestCase {
         XCTAssertTrue(refusal["error"]?["message"]?.string?.contains("No phone is mirrored") == true, "\(refusal)")
     }
 
-    func testAnotherPhoneNeedsAnotherYes() async throws {
+    func testAnotherPhoneIsStartedAnew() async throws {
         set("FAKE_ANDROID", "both")
         try await start()
         try await admit()
         model.connect("DROID-0001")
         XCTAssertEqual(model.outside.state, .none)
         try await until("other phone") { self.model.control == .ready && self.model.isAndroid }
-        agent.call("observe")
-        try await until("card") { self.model.outside.state == .asking }
-        model.tellOutside(.allow(.view))
-        let look = try await agent.next()
+        let look = try await answer("observe")
         XCTAssertNotNil(look["ok"])
     }
 

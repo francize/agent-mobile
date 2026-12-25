@@ -20,7 +20,7 @@ private struct Stage {
         send(.phone(id: "A", problem: nil))
         guard admitted else { return }
         call("observe")
-        send(.checked(nil), .allow(.act), .finished(1, grant: 1, AgentAnswer(.done([:], text: ""))))
+        send(.checked(nil), .finished(1, grant: 1, AgentAnswer(.done([:], text: ""))))
     }
 
     @discardableResult
@@ -348,7 +348,7 @@ private func ends(_ effects: [Effect]) -> [OutsideAgent.Ask.End] {
     /// It says nothing about the screen, and nobody else can say it.
     @Test func howItEndedIsToldWhoeverHasThePhoneBySince() {
         let others: [[OutsideAgent.Input]] = [
-            [.stop, .call(Call(id: 90, client: codex, tool: "observe"), at: 0), .checked(nil), .allow(.act), .humanInput],
+            [.stop, .call(Call(id: 90, client: codex, tool: "observe"), at: 0), .checked(nil), .humanInput],
             [.skydive(isOpen: true)], [.phone(id: "B", problem: nil)], [.phone(id: nil, problem: "away")],
         ]
         for events in others {

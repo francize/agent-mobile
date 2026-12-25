@@ -1,4 +1,4 @@
-/// The tools of docs/mcp.md that need the consent of a person. The others, `list_phones` and `phone_status`, say
+/// The tools of docs/mcp.md that use the phone. The others, `list_phones` and `phone_status`, say
 /// nothing about what is on the phone.
 public enum AgentTool: String, CaseIterable, Sendable {
     case observe, tap, scroll, swipe, draw, press, batch, shell

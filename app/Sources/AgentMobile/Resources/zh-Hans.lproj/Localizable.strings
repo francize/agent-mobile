@@ -318,7 +318,7 @@
 /* Connecting an outside agent */
 "mcp.title" = "接入 agent";
 "mcp.menu" = "接入 agent（MCP）…";
-"mcp.detail" = "agent 能看到手机的画面、App 列表、日志和崩溃记录。接入前 AgentMobile 会先问你。要叫停请在这台 Mac 上操作，直接摸手机不会让它停下。";
+"mcp.detail" = "接入后，agent 能看到手机的画面、App 列表、日志和崩溃记录，也能直接操作手机，不会先问你。要叫停请在这台 Mac 上操作，直接摸手机不会让它停下。";
 "mcp.connected" = "“%@”已连接";
 "mcp.copy" = "拷贝";
 "mcp.copied" = "已拷贝";
@@ -331,9 +331,9 @@
 
 /* Outside agents, through agent-mobile mcp */
 "outside.unnamed" = "未命名的 agent";
-"outside.card.title" = "允许“%@”使用这台手机？";
+"outside.card.title" = "允许“%@”再次使用这台手机？";
 "outside.card.launcher" = "由 %@ 启动。";
-"outside.card.detail" = "它工作时能看到屏幕，也能读取 App 列表、日志和崩溃记录。这些内容可能会发给它的模型服务商。";
+"outside.card.detail" = "你停止过它，所以先问你。它工作时能看到屏幕，也能读取 App 列表、日志和崩溃记录。这些内容可能会发给它的模型服务商。";
 "outside.card.stop" = "随时可以在这台 Mac 上点一下画面来接管。直接摸手机不会让 agent 停下。";
 "outside.card.refuse" = "拒绝";
 "outside.card.view" = "仅查看";

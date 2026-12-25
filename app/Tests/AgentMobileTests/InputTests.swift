@@ -62,6 +62,7 @@ final class InputTests: AppTestCase {
     func testTheCardOfAnAgentTakesTheClicksAndThePausedPillLetsThemThrough() async throws {
         try await start()
         let client = OutsideAgent.Client(id: 1, name: "claude-code", launcher: "Terminal")
+        model.wasStopped(1)
         model.tellOutside(.call(OutsideAgent.Call(id: 500, client: client, tool: "observe"), at: uptime()))
         model.tellOutside(.checked(nil))
         try await Task.sleep(for: .milliseconds(400))

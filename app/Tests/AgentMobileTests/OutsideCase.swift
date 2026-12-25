@@ -3,6 +3,13 @@ import XCTest
 @testable import AgentMobile
 @testable import MirrorKit
 
+extension AppModel {
+    /// As if the person had stopped every agent that is connected, or this one: only then does the card come up.
+    func wasStopped(_ id: Int? = nil) {
+        for id in id.map({ [$0] }) ?? Array(agentClients.keys) { outside.stops[id] = 0 }
+    }
+}
+
 /// An agent at the real socket, the real app model, and a scripted helper. For the tools that need more of the person
 /// than the first consent.
 class OutsideCase: AppTestCase {
@@ -37,9 +44,12 @@ class OutsideCase: AppTestCase {
         agent = try XCTUnwrap(found)
         agent.hello("claude-code")
         _ = try await agent.next()
+        if level == .view { model.wasStopped() }
         agent.call("observe")
-        try await until("card") { self.model.outside.state == .asking }
-        model.tellOutside(.allow(level))
+        if level == .view {
+            try await until("card") { self.model.outside.state == .asking }
+            model.tellOutside(.allow(level))
+        }
         let answer = try await agent.next()
         XCTAssertNotNil(answer["ok"])
     }

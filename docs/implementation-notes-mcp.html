@@ -16,9 +16,10 @@
   <li><b>agent 只读到文字和图片。</b>MCP 进程不发 <code>structuredContent</code>，也不声明输出结构。客户端拿到结构化结果时会把整段 JSON 交给模型，规格要求节省上下文。</li>
   <li><b>给 agent 的文字用英文。</b>规格里的例句是中文，但工具说明和错误都是英文，混用会让结果难读。手机上的文字保持原样。</li>
   <li><b>取消也是一次 <code>agent.call</code>。</b>工具名是 <code>cancel</code>，这样 helper 协议仍然只有规格写的三条命令。</li>
-  <li><b>先问 helper 能不能用，再弹授权卡片。</b>应用用不需要授权的 <code>ready</code> 调用询问，它不读屏。没装 Runner 的 iPhone 因此不会弹卡片。</li>
+  <li><b>先问 helper 能不能用，再开始。</b>应用用不需要授权的 <code>ready</code> 调用询问，它不读屏。没装 Runner 的 iPhone 因此直接得到原因，不会启动什么，也不会弹卡片。</li>
+  <li><b>agent 连上就能用，不再先问人。</b>规格写的是每次连接都弹授权卡片，试用后改掉了。卡片只留给人停止过的连接，否则它的下一次调用就会让“停止”失效。重新启动 agent 后是新连接，不再问。代价是以同一个账号运行的任何程序，连上就能看到并操作正在投屏的手机，README 的隐私一节写明了这一点。</li>
   <li><b>多了四个错误代码。</b><code>VERSION_MISMATCH</code>、<code>INVALID_ARGUMENT</code>、<code>TIMEOUT</code>、<code>UNKNOWN_OUTCOME</code>。规格写的是“至少包括”。</li>
-  <li><b>随应用打包的是一个单独的小程序。</b>它只有 <code>mcp</code> 一个子命令。完整的命令行工具可以直接点手机，agent 看到 <code>--help</code> 后就能绕开授权，所以不放进应用。</li>
+  <li><b>随应用打包的是一个单独的小程序。</b>它只有 <code>mcp</code> 一个子命令。完整的命令行工具可以直接点手机，agent 看到 <code>--help</code> 后就能绕开接管和停止，所以不放进应用。</li>
   <li><b>agent 停在“已暂停”时，只有人点“继续”才恢复。</b>“停止”不同：正在等的那次调用得到 <code>HUMAN_TAKEOVER</code>，之后再调用会重新出授权卡片。</li>
   <li><b>授权卡片没有默认按钮。</b>人正在打字时按回车，不会误点成允许。</li>
   <li><b>一次点击里包含两次读屏。</b>点之前读一次，用来找目标；画面稳定后再读一次，两次的差别就是“变了什么”。自己会变的内容（秒表）写进结果并注明，不算变化。</li>

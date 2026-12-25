@@ -47,7 +47,7 @@ public struct OutsideAgent: Equatable, Sendable {
         case none
         /// The helper is asked whether it can work with this phone at all. The person sees nothing yet.
         case checking
-        /// The card of consent is on the stage.
+        /// The card is on the stage that asks whether it may use the phone again. Only after the person stopped it.
         case asking
         case active
         /// Quiet for a while. It may not look, and goes on by itself if the person left the picture alone. `touched` also
@@ -194,7 +194,8 @@ public struct OutsideAgent: Equatable, Sendable {
     var refused: Set<Int> = []
     /// What connections still have to hear that a person stopped.
     var untold: [Int: AgentAnswer] = [:]
-    /// When that was. Calls from before it do not ask for a new card.
+    /// When that was. Calls from before it do not ask for a new card, and those after it do, as long as the connection
+    /// lasts.
     var stops: [Int: TimeInterval] = [:]
     /// When the person let it go on after they had, or may have had, the phone. An action from before that was meant for
     /// another screen.
@@ -225,7 +226,7 @@ public struct OutsideAgent: Equatable, Sendable {
         return acting == nil ? 0.4 : 0.9
     }
 
-    /// A person said yes, and the agent is still there.
+    /// It was let in, and is still there.
     public var isAdmitted: Bool {
         switch state {
         case .none, .checking, .asking: false
@@ -447,16 +448,23 @@ extension OutsideAgent {
 // MARK: - Consent
 
 extension OutsideAgent {
+    /// Whoever connects may use the phone. An agent that the person stopped has to ask, or Stop would only hold until its
+    /// next call.
     private mutating func checked(_ error: ToolError?, _ now: TimeInterval) -> [Effect] {
         guard state == .checking else { return [] }
         if let error { return settle(AgentAnswer(.failed(error))) + end() }
-        guard pending != nil else { return end() }
+        guard pending != nil, let client else { return end() }
+        guard stops[client.id] != nil else { return letIn(.act, now) }
         enter(.asking, until: now + Timing.card)
         return [.callPerson]
     }
 
     private mutating func allow(_ level: AgentLevel, _ now: TimeInterval) -> [Effect] {
         guard state == .asking else { return [] }
+        return letIn(level, now)
+    }
+
+    private mutating func letIn(_ level: AgentLevel, _ now: TimeInterval) -> [Effect] {
         self.level = level
         return log(.connected(level)) + goOnWith(now)
     }
@@ -481,7 +489,7 @@ extension OutsideAgent {
         return begun + proceed(pending.call, since: pending.since, turn: pending.since, now)
     }
 
-    /// The agent hears it once. If it asks again after that, the person decides again. Before anybody was let in, only
+    /// The agent hears it once. If it calls again after that, the person decides. Before anybody was let in, only
     /// quitting the app gets here.
     private mutating func stopped(_ now: TimeInterval) -> [Effect] {
         guard let client else { return [] }

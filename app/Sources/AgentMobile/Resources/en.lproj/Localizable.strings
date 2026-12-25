@@ -318,7 +318,7 @@
 /* Connecting an outside agent */
 "mcp.title" = "Connect an agent";
 "mcp.menu" = "Connect an Agent (MCP)…";
-"mcp.detail" = "An agent can see the screen of the phone, the list of apps, logs and crash reports. AgentMobile asks you before it lets one in, and you stop it here on the Mac, not by touching the phone.";
+"mcp.detail" = "An agent that you connect can see the screen of the phone, the list of apps, logs and crash reports, and can use the phone without asking you first. You stop it here on the Mac, not by touching the phone.";
 "mcp.connected" = "“%@” is connected";
 "mcp.copy" = "Copy";
 "mcp.copied" = "Copied";
@@ -331,9 +331,9 @@
 
 /* Outside agents, through agent-mobile mcp */
 "outside.unnamed" = "An agent";
-"outside.card.title" = "Let “%@” use this phone?";
+"outside.card.title" = "Let “%@” use this phone again?";
 "outside.card.launcher" = "Started by %@.";
-"outside.card.detail" = "It sees the screen while it works, and can read the list of apps, logs and crash reports. All of this may be sent to the provider of its AI model.";
+"outside.card.detail" = "You stopped it before. It sees the screen while it works, and can read the list of apps, logs and crash reports. All of this may be sent to the provider of its AI model.";
 "outside.card.stop" = "Click the picture on this Mac at any time to take over. Touching the phone itself does not stop an agent.";
 "outside.card.refuse" = "Refuse";
 "outside.card.view" = "View Only";

@@ -4,11 +4,11 @@ extension AgentAnswer {
     static func phoneNotReady(_ problem: String) -> AgentAnswer { failed("PHONE_NOT_READY", problem) }
 
     static let phoneGone = phoneNotReady(
-        "The person ended mirroring or went to another phone. Whatever you were allowed ended with it. "
+        "The person ended mirroring or went to another phone. "
             + "Call phone_status to see what is there now.")
 
     static let phoneGoneBeforeHelp = phoneNotReady(
-        "The person ended mirroring or went to another phone. \(helpUnanswered) Whatever you were allowed ended with it. "
+        "The person ended mirroring or went to another phone. \(helpUnanswered) "
             + "Call phone_status to see what is there now.")
 
     /// The helper let go of the phone for a moment. The next call takes it again.
@@ -106,8 +106,8 @@ extension AgentAnswer {
                    + (action.map { " during \($0). \(reached($0, step))" } ?? (isHelping ? "." : ". Nothing was done for this call."))
                    + (isHelping ? " \(helpUnanswered)" : "")
                    + (other.map { " This also ended \($0), which may or may not have reached the phone." } ?? "")
-                   + " Do not retry. End your turn and tell them which step you had reached. Another call asks them for "
-                   + "permission from the start.")
+                   + " Do not retry. End your turn and tell them which step you had reached. Another call asks them "
+                   + "whether you may use the phone again.")
     }
 
     /// It stood in line behind the call that quitting ended.
@@ -184,7 +184,7 @@ extension OutsideAgent {
 
         public func sentence(_ buttons: Buttons) -> String {
             switch self {
-            case .none: "You have not been allowed to use it yet. The first other call asks the person."
+            case .none: "The person stopped you. The next other call asks them whether you may use it again."
             case .asking: "AgentMobile is asking the person whether you may use it."
             case .view: "You may look at it, not act."
             case .act: "You may look at it and act."
@@ -203,8 +203,9 @@ extension OutsideAgent {
         if refused.contains(client.id) { return .refused }
         if skydiveIsOpen || self.client.map({ $0.id != client.id }) == true { return .busy }
         switch state {
-        case .none: return .none
-        case .checking, .asking: return .asking
+        case .none: return stops[client.id] == nil ? .act : .none
+        case .checking: return stops[client.id] == nil ? .act : .asking
+        case .asking: return .asking
         case .standby(touched: true): return .asksAgain
         case .active, .standby: return level == .act ? .act : .view
         case .paused: return .paused

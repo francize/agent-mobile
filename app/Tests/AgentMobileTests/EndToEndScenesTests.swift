@@ -13,7 +13,7 @@ final class EndToEndScenesTests: EndToEndCase {
     private func drawAPicture(_ phone: Phone) async throws {
         try await openApp(phone)
         try show()
-        let agent = try await letIn()
+        let agent = try await admitted()
         try await inDemo(agent)
         expect(try await agent.call("tap_text", ["text": "Drawing"]), says: "“Show strokes” appeared")
         let page = try await agent.call("observe", ["image": true])
@@ -58,7 +58,7 @@ final class EndToEndScenesTests: EndToEndCase {
     /// The requests are seen on the Mac. The phone has to say which tap has caused which one.
     private func causeRequests(_ phone: Phone) async throws {
         try await openApp(phone)
-        let agent = try await letIn()
+        let agent = try await admitted()
         try await inDemo(agent)
         expect(try await agent.call("tap_text", ["text": "Load"]), says: "Tapped “Load” (button)", "“Loaded: 1” appeared")
         expect(try await agent.call("tap_text", ["text": "Count"]), says: "“Count: 0” became “Count: 1”")
@@ -79,7 +79,7 @@ final class EndToEndScenesTests: EndToEndCase {
 
     private func installABuild(_ phone: Phone) async throws {
         try await openApp(phone)
-        let agent = try await letIn()
+        let agent = try await admitted()
         let path = try build("1.2", for: phone)
         let first = agent.begin("install_app", ["path": path])
         try await until("card") { self.words().contains("Install “Basil” on the phone?") }
@@ -123,7 +123,7 @@ final class EndToEndScenesTests: EndToEndCase {
 
     private func signUp(_ phone: Phone) async throws {
         try await openApp(phone)
-        let agent = try await letIn()
+        let agent = try await admitted()
         try await inDemo(agent)
         expect(try await agent.call("tap_text", ["text": "Sign up"]), says: "“Email” appeared", "“New password” appeared")
         expect(try await agent.call("type_text", ["text": "ada@example.com", "into": "Email"]), says: "exactly this text")
@@ -158,7 +158,7 @@ final class EndToEndScenesTests: EndToEndCase {
 
     private func findACrash(_ phone: Phone) async throws {
         try await openApp(phone)
-        let agent = try await letIn()
+        let agent = try await admitted()
         expect(try await agent.call("crash_logs", ["app": "Shop"]), says: "“Shop” has no crash report")
         expect(try await agent.call("tap_text", ["text": "Shop"]), says: "Shop opened")
         expect(try await agent.call("tap_text", ["text": "Crash"]), says: "Shop is not in front any more")
@@ -179,7 +179,7 @@ final class EndToEndScenesTests: EndToEndCase {
 
     private func comment(_ phone: Phone) async throws {
         try await openApp(phone)
-        let agent = try await letIn()
+        let agent = try await admitted()
         try await inDemo(agent)
         expect(try await agent.call("tap_text", ["text": "List"]), says: "“Row 9” appeared")
         expect(try await agent.call("scroll", ["show": "below", "until": "Row 17"]), says: "“Row 17” (cell) is on the screen")

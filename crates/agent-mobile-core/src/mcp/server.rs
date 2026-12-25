@@ -37,7 +37,7 @@ const INSTRUCTIONS: &str = "\
 These tools let you see and use the phone that AgentMobile mirrors on this Mac. The person watches, and can take the phone back at any moment.
 
 How to work:
-- Start with phone_status. If the app is not running, call it with launch: true. The first call of another tool asks the person for permission.
+- Start with phone_status. If the app is not running, call it with launch: true.
 - Read the screen with observe. Ask for an image only when the text is not enough.
 - Act by text: tap_text needs no observe before it. Use a ref or a position only when there is no text, and only from the latest observation. Any change on the screen makes old refs invalid.
 - Every action answers with what changed. Trust it, and do not observe again just to check. If nothing changed, do not repeat it blindly.

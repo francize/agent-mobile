@@ -12,7 +12,7 @@ final class EndToEndTests: EndToEndCase {
         let list = try await agent.call("list_phones")
         expect(list, says: "Demo iPhone", "mirrored, ready")
         let status = try await agent.call("phone_status")
-        expect(status, says: "mirrored, ready", "You have not been allowed to use it yet")
+        expect(status, says: "mirrored, ready", "You may look at it and act")
         for text in [list.text, status.text] { XCTAssertFalse(text.contains(try XCTUnwrap(model.selectedID)), text) }
         XCTAssertEqual(words(), "", "no card")
     }
@@ -31,9 +31,18 @@ final class EndToEndTests: EndToEndCase {
 
     // MARK: Consent
 
+    func testAnAgentThatConnectsNeedsNobodyToAgree() async throws {
+        try await openApp()
+        let agent = try await agent()
+        expect(try await agent.call("tap_text", ["text": "Demo"]), says: "Tapped “Demo” (button)", "Demo opened")
+        XCTAssertTrue(words().contains("claude-code"), "the window says who has the phone")
+        XCTAssertEqual(model.outside.glow, 0.4)
+    }
+
     func testViewOnlyLooksAndDoesNotAct() async throws {
         try await openApp()
         let agent = try await agent()
+        try await stopped(agent)
         let look = agent.begin("observe")
         try await until("card") { self.words().contains("“claude-code”") }
         XCTAssertTrue(words().contains(L("outside.card.detail")))
@@ -60,21 +69,21 @@ final class EndToEndTests: EndToEndCase {
     func testRefusingHoldsForThisConnectionOnly() async throws {
         try await openApp()
         let first = try await agent()
+        try await stopped(first)
         let look = first.begin("observe")
         try await press(.refuse)
         expect(try await first.answer(to: look), "CONSENT_DENIED")
         expect(try await first.call("tap_text", ["text": "Demo"]), "CONSENT_DENIED")
         XCTAssertEqual(words(), "", "no second card")
         let second = try await agent()
-        let again = second.begin("observe")
-        try await press(.act)
-        expect(try await second.answer(to: again), says: "Observation t")
+        expect(try await second.call("observe"), says: "Observation t")
     }
 
     /// The client gives up after 60 seconds, so nobody lets it wait that long.
     func testAnAgentAsksAgainUntilThePersonAnswers() async throws {
         try await openApp()
         let agent = try await agent()
+        try await stopped(agent)
         let first = agent.begin("tap_text", ["text": "Demo"])
         try await until("card") { !self.words().isEmpty }
         pass(51)
@@ -147,7 +156,7 @@ final class EndToEndTests: EndToEndCase {
         touch()
         try await press(.disconnect)
         try await until("ended") { self.words().isEmpty }
-        expect(try await agent.call("observe"), "HUMAN_TAKEOVER", says: "asks them for permission from the start")
+        expect(try await agent.call("observe"), "HUMAN_TAKEOVER", says: "asks them whether you may use the phone again")
         XCTAssertEqual(words(), "", "no card for the call that only hears of it")
     }
 
@@ -253,10 +262,8 @@ final class EndToEndTests: EndToEndCase {
         XCTAssertTrue(words().contains("claude-code"))
         await first.quit()
         try await until("left") { self.words().isEmpty }
-        let look = second.begin("observe")
-        try await until("card") { self.words().contains("“codex”") }
-        try await press(.viewOnly)
-        expect(try await second.answer(to: look), says: "Observation t")
+        expect(try await second.call("observe"), says: "Observation t")
+        XCTAssertTrue(words().contains("codex"))
     }
 
     // MARK: When one of them ends
@@ -277,6 +284,7 @@ final class EndToEndTests: EndToEndCase {
     func testTheCardGoesWithTheAgent() async throws {
         try await openApp()
         let agent = try await agent()
+        try await stopped(agent)
         _ = agent.begin("observe")
         try await until("card") { !self.words().isEmpty }
         await agent.quit()
@@ -295,10 +303,8 @@ final class EndToEndTests: EndToEndCase {
         }
 
         try await openApp()
-        expect(try await agent.call("phone_status"), says: "mirrored, ready", "not been allowed")
-        let look = agent.begin("observe")
-        try await press(.act)
-        expect(try await agent.answer(to: look), says: "Observation t")
+        expect(try await agent.call("phone_status"), says: "mirrored, ready", "You may look at it and act")
+        expect(try await agent.call("observe"), says: "Observation t")
     }
 
     func testTheAppStartsWhenTheAgentAsks() async throws {
@@ -339,7 +345,7 @@ final class EndToEndTests: EndToEndCase {
 
     // MARK: Trouble with the phone
 
-    func testAPhoneThatThePersonDisconnectsNeedsANewConsent() async throws {
+    func testAPhoneThatThePersonDisconnectsCanBeUsedAgainOnceItIsBack() async throws {
         try await openApp()
         let agent = try await admitted()
         try await inDemo(agent)
@@ -349,14 +355,12 @@ final class EndToEndTests: EndToEndCase {
         try await until("lifted") { !self.agentTouches }
         expect(try await agent.answer(to: hold), "UNKNOWN_OUTCOME", says: "Look at the screen")
         expect(try await agent.call("observe"), "PHONE_NOT_READY", says: "No phone is mirrored", "click Connect")
-        expect(try await agent.call("phone_status"), says: "No phone is mirrored", "not been allowed")
+        expect(try await agent.call("phone_status"), says: "No phone is mirrored")
         XCTAssertEqual(words(), "", "no card")
 
         model.connect(phone)
         try await until("back") { self.model.control == .ready }
-        let look = agent.begin("observe")
-        try await press(.viewOnly)
-        expect(try await agent.answer(to: look), says: "Observation t")
+        expect(try await agent.call("observe"), says: "Observation t")
     }
 
     func testAnIPhoneWithoutTheRunnerGetsNoCard() async throws {
@@ -385,8 +389,6 @@ final class EndToEndTests: EndToEndCase {
     func testAControlTreeThatAnotherProgramHoldsIsNamed() async throws {
         try await openApp("platform=android,tree=busy")
         let agent = try await agent()
-        let look = agent.begin("observe")
-        try await press(.viewOnly)
-        expect(try await agent.answer(to: look), says: "words recognized in the picture, because the controls could not be read (TREE_BUSY:")
+        expect(try await agent.call("observe"), says: "words recognized in the picture, because the controls could not be read (TREE_BUSY:")
     }
 }

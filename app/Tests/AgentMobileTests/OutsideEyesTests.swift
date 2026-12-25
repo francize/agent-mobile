@@ -27,9 +27,12 @@ class OutsideEyesTestCase: AppTestCase {
         agent = try XCTUnwrap(found)
         agent.hello()
         _ = try await agent.next()
+        if level == .view { model.wasStopped() }
         agent.call("list_apps")
-        try await until("card") { self.model.outside.state == .asking }
-        model.tellOutside(.allow(level))
+        if level == .view {
+            try await until("card") { self.model.outside.state == .asking }
+            model.tellOutside(.allow(level))
+        }
         _ = try await agent.next()
     }
 
@@ -1019,6 +1022,7 @@ final class OutsideChangeTests: OutsideEyesTestCase {
         try await until("socket") { found = try? AgentClient(self.door); return found != nil }
         agent = try XCTUnwrap(found)
         agent.hello(); _ = try await agent.next()
+        model.wasStopped()
         agent.call("press", Self.press)
         try await until("card") { self.model.outside.state == .asking }
         try await rest()

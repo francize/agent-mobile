@@ -9,7 +9,7 @@ final class EndToEndToolsTests: EndToEndCase {
 
     func testTheButtonsOfAnIPhone() async throws {
         try await openApp(.iPhone)
-        let agent = try await letIn()
+        let agent = try await admitted()
         try await inDemo(agent)
         expect(try await agent.call("press", ["key": "back"]), "UNSUPPORTED", says: "no Back button", "Tap the back button on the screen")
         let switcher = try await agent.call("press", ["key": "app_switcher"])
@@ -23,7 +23,7 @@ final class EndToEndToolsTests: EndToEndCase {
 
     func testTheButtonsOfAnAndroidPhone() async throws {
         try await openApp(.android)
-        let agent = try await letIn()
+        let agent = try await admitted()
         try await inDemo(agent, "List")
         expect(try await agent.call("press", ["key": "back"]), says: "Pressed back", "“Count” appeared")
         expect(try await agent.call("press", ["key": "back"]), says: "Pressed back")
@@ -38,7 +38,7 @@ final class EndToEndToolsTests: EndToEndCase {
 
     private func turn(_ phone: Phone) async throws {
         try await openApp(phone)
-        let agent = try await letIn()
+        let agent = try await admitted()
         try await inDemo(agent)
         let upright = try await agent.call("observe")
         let count = try upright.place(of: "Count")
@@ -66,7 +66,7 @@ final class EndToEndToolsTests: EndToEndCase {
 
     func testThingsAreTappedTwiceHeldAndDragged() async throws {
         try await openApp(.iPhone)
-        let agent = try await letIn()
+        let agent = try await admitted()
         try await inDemo(agent, "Gestures")
         let page = try await agent.call("observe")
         let photo: JSON = ["at": try page.ref("image", "“Photo”")]
@@ -83,7 +83,7 @@ final class EndToEndToolsTests: EndToEndCase {
     /// The picture shows a word where the phone has its button.
     func testABatchBeginsWithAWordInThePicture() async throws {
         try await openApp(.iPhone)
-        let agent = try await letIn()
+        let agent = try await admitted()
         try await inDemo(agent)
         try await words("Count", at: agent.call("observe").place(of: "Count"))
         let seen = try await agent.call("observe", ["source": "ocr"])
@@ -114,7 +114,7 @@ final class EndToEndToolsTests: EndToEndCase {
 
     func testABatchStopsWhereItFailsAndSaysWhatIsDone() async throws {
         try await openApp(.android)
-        let agent = try await letIn()
+        let agent = try await admitted()
         try await inDemo(agent)
         let failed = try await agent.call("batch", ["steps": [
             ["tool": "tap_text", "args": ["text": "Count"]],
@@ -130,7 +130,7 @@ final class EndToEndToolsTests: EndToEndCase {
 
     func testAFieldThatTakesNoSuchTextSaysSo() async throws {
         try await openApp(.android)
-        let agent = try await letIn()
+        let agent = try await admitted()
         try await inDemo(agent, "Fields")
         expect(try await agent.call("type_text", ["text": "twelve", "into": "Amount"]), "FIELD_REFUSED", says: "only takes digits")
         expect(try await agent.call("type_text", ["text": "Ada", "into": "Account"]), "FIELD_REFUSED", says: "disabled")
@@ -141,7 +141,7 @@ final class EndToEndToolsTests: EndToEndCase {
     /// The agent picked a field that everybody can read, or the app shows what was typed.
     func testASecretStaysOneWhereTheAppShowsIt() async throws {
         try await openApp(.iPhone)
-        let agent = try await letIn()
+        let agent = try await admitted()
         try await inDemo(agent, "Fields")
         let secret = "opensesame9"
         expect(try await agent.call("type_text", ["text": .string(secret), "into": "Name", "secret": true]), says: "Typed into “Name”")
@@ -158,7 +158,7 @@ final class EndToEndToolsTests: EndToEndCase {
     func testALinkOpensInAnApp() async throws {
         for phone in [Phone.iPhone, .android] {
             try await openApp(phone)
-            let agent = try await letIn()
+            let agent = try await admitted()
             var link: JSON = ["url": "shop://basket/7"]
             if phone == .iPhone {
                 expect(try await agent.call("open_url", link), "INVALID_ARGUMENT", says: "Call open_url again with `app`")
@@ -175,7 +175,7 @@ final class EndToEndToolsTests: EndToEndCase {
 
     func testAnAppIsRemovedWhenThePersonAgrees() async throws {
         try await openApp(.iPhone)
-        let agent = try await letIn()
+        let agent = try await admitted()
         expect(try await agent.call("uninstall_app", ["name": "Settings"]), "INVALID_ARGUMENT", says: "came with the phone")
         XCTAssertEqual(model.outside.ask?.id, nil, "nobody is asked for that")
         expect(try await agent.call("uninstall_app", ["name": "shop"]), "NOT_FOUND", says: "\"name\":\"Shop\"")
@@ -192,7 +192,7 @@ final class EndToEndToolsTests: EndToEndCase {
     /// The phone asks too, and whoever answers there in the picture takes over.
     func testThePhoneAsksAsWellBeforeItInstalls() async throws {
         try await openApp(.android, "install=ask")
-        let agent = try await letIn()
+        let agent = try await admitted()
         let path = JSON.string(try package("Basil", "name=Basil\nid=com.example.basil", for: .android))
         let install = agent.begin("install_app", ["path": path])
         try await press(.install)
@@ -213,7 +213,7 @@ final class EndToEndToolsTests: EndToEndCase {
 
     func testARecordingIsAFileOnThisMac() async throws {
         try await openApp(.iPhone)
-        let agent = try await letIn()
+        let agent = try await admitted()
         let video = playVideo()
         defer { video.cancel() }
         expect(try await agent.call("record_screen", ["on": true]), says: "Recording.")
@@ -231,7 +231,7 @@ final class EndToEndToolsTests: EndToEndCase {
 
     func testFilesAndShellFollowTheSwitchesOfThePerson() async throws {
         try await openApp(.android)
-        let agent = try await letIn()
+        let agent = try await admitted()
         let push: JSON = ["from": "notes.txt", "to": "/sdcard/notes.txt"], pull: JSON = ["from": "/sdcard/notes.txt", "to": "back.txt"]
         for (tool, args) in [("push_file", push), ("pull_file", pull), ("shell", ["command": "echo hi"])] as [(String, JSON)] {
             expect(try await agent.call(tool, args), "NOT_PERMITTED", says: "Only they can", "Android > \(L("menu.agents"))")
@@ -265,7 +265,7 @@ final class EndToEndToolsTests: EndToEndCase {
 
     func testAnIPhoneHasNoFilesAndNoShell() async throws {
         try await openApp(.iPhone)
-        let agent = try await letIn()
+        let agent = try await admitted()
         model.allowShell(true)
         for (tool, args) in [("push_file", ["from": "a", "to": "/a"]), ("pull_file", ["from": "/a", "to": "a"]), ("shell", ["command": "echo hi"])] as [(String, JSON)] {
             expect(try await agent.call(tool, args), "UNSUPPORTED", says: "only with Android phones")

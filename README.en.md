@@ -70,12 +70,13 @@ claude mcp add --scope user agent-mobile -- /Applications/AgentMobile.app/Conten
 codex mcp add agent-mobile -- /Applications/AgentMobile.app/Contents/Helpers/agent-mobile mcp
 ```
 
-3. When the agent uses the phone for the first time, the app lets you choose Refuse, View Only or Allow Control.
+3. Tell the agent what to do. Once connected, it can use the phone without asking you first.
 
 On Android, mirroring and touch are all it needs. An iPhone also needs the [Runner](docs/runner.md) (Chinese), signed with your own certificate. Without it, mirroring and touch still work.
 
 - **To stop it**, click the phone's screen on your computer, or click Stop. Touching the phone itself does not stop the agent.
-- **Permission** covers this connection and this phone only. After 3 minutes without a call, the agent stands by and no longer sees the screen. Its next call continues by itself, unless you used the picture in the meantime.
+- **After you stop it**, it has to ask before it uses the phone again, and you choose Refuse, View Only or Allow Control. Once the agent is restarted, it no longer asks.
+- After 3 minutes without a call, the agent stands by and no longer sees the screen. Its next call continues by itself, unless you used the picture in the meantime.
 - Copy the command again after you move the app. If you added an `agent-mobile` before, [remove it first](docs/mcp.md#接入) (Chinese).
 
 ## Privacy and risks
@@ -84,7 +85,7 @@ On Android, mirroring and touch are all it needs. An iPhone also needs the [Runn
 - **Signing in to Skydive** happens on OpenAI's page in your browser. The credentials are stored in `~/.sky4iphone/auth.json`, readable only by you. While you are signed in, the app periodically sends your credentials and account ID to ChatGPT to check your remaining allowance, without screen content or instructions. This stops when you sign out.
 - **During a Skydive session**, the phone's screen, your instructions and the results of actions are sent to OpenAI. While the blue glow around the screen is lit, the picture is being sent, or an outside agent can see it. The microphone is off by default. Once you turn it on, sound is sent as well.
 - **Click the phone's screen on your computer to take over.** The AI stops at once, and picture and sound are no longer uploaded. Touching the phone itself does not stop the AI. Resuming turns the microphone back on if it was on before. The Stop button only stops the action and turns off the microphone, while the picture is still sent. Close the control bar to end the session.
-- **Once you allow an outside agent**, even with View Only, it can get the picture of the phone, the text on the screen, the list of apps, logs and crash reports, and usually sends them to the provider of its model. The app hands them only to the agent on this Mac, and the glow around the screen is lit then too. Before that, it gets only the phone's name, model and system version.
+- **An outside agent can use the phone as soon as it connects, without asking you first.** It can operate the phone and get its picture, the text on the screen, the list of apps, logs and crash reports, and usually sends them to the provider of its model. This is open to every program that runs under your account on this Mac, not only to the agents you added. While an agent can see the screen, the glow around it is lit and the agent's name is shown below. To keep agents out, quit the app or disconnect the phone.
 - **Actions run directly, without asking you to confirm each step.** This is true of Skydive and of outside agents. Only installing and removing apps is confirmed each time. Do not let them handle payments, passwords or messages, and turn off notification previews first.
 - **You bear the risk to your account.** Skydive is reached through an undocumented ChatGPT interface, with the client ID of OpenAI's Codex command line tool. OpenAI neither offers nor endorses this use. It may stop working at any time and may not comply with the terms of service.
 - **Allowance and network**: On plans such as Pro, Skydive shares its allowance with Codex and ChatGPT Work. Acting and listening both use it, even when nobody speaks. Picture and sound do not go through the system proxy, so the network must reach OpenAI directly.

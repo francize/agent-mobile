@@ -133,6 +133,7 @@ final class VisualTests: AppTestCase {
             XCTAssertEqual(model.screen!.convert(model.screen!.bounds, to: nil), place, "\(name) moved the phone")
             try save(window.contentView!.superview!, "agent-\(name)")
         }
+        model.wasStopped(1)
         call("wait_for")
         model.tellOutside(.checked(nil))
         try await shoot("consent")
@@ -194,7 +195,7 @@ final class VisualTests: AppTestCase {
             try save(window.contentView!.superview!, "ask-\(name)")
         }
         call("observe")
-        model.tellOutside(.checked(nil)); model.tellOutside(.allow(.act))
+        model.tellOutside(.checked(nil))
         try await until("looked") { self.model.outside.running?.id == id }
         model.tellOutside(.finished(id, grant: 1, AgentAnswer(.done([:], text: ""))))
         try await install("Basil-1.2-release.apk")

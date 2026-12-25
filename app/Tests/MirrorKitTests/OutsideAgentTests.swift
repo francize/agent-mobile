@@ -17,8 +17,10 @@ private struct Stage {
     var now: TimeInterval = 1000
     var lastID: UInt64 = 0
 
-    init(ready: Bool = true) {
+    /// `stopped`: a person did that to both connections before, so they have to ask.
+    init(ready: Bool = true, stopped: Bool = false) {
         if ready { send(.phone(id: "A", problem: nil)) }
+        if stopped { machine.stops = [claude.id: 0, codex.id: 0] }
     }
 
     var state: State { machine.state }
@@ -60,7 +62,9 @@ private struct Stage {
         send(.finished(lastID, grant: grant, AgentAnswer(.failed(ToolError(code: code, message: "")))))
     }
 
+    /// Only the card, which comes after a stop, has a choice of what the agent may do.
     mutating func admit(_ level: AgentLevel = .act) {
+        if level == .view { machine.stops[claude.id] = 0 }
         call()
         send(.checked(nil), .allow(level))
         finish()
@@ -126,8 +130,70 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
 }
 
 @Suite struct OutsideAgentConsentTests {
-    @Test func theCardComesOnlyAfterTheHelperSaidThatThePhoneCanBeUsed() {
+    @Test func aNewAgentIsLetInWithoutAQuestion() {
         var stage = Stage()
+        #expect(stage.call("tap_text", ["text": "OK"]) == [.check])
+        #expect(stage.state == .checking)
+        #expect(stage.machine.glow == 0)
+        let effects = stage.send(.checked(nil))
+        #expect(!effects.contains(.callPerson))
+        #expect(starts(effects) == [1])
+        #expect(runs(effects) == [1])
+        #expect(notes(effects) == [.connected(.act)])
+        #expect(stage.machine.level == .act)
+        #expect(stage.machine.glow == 0.9)
+        #expect(stage.finish() == [.answer(1, done)])
+        #expect(stage.machine.glow == 0.4)
+    }
+
+    @Test func aPersonWhoUsesThePhoneTakesItFromAnAgentThatJustCame() {
+        var stage = Stage()
+        stage.call("tap")
+        stage.send(.checked(nil))
+        #expect(answers(stage.send(.humanInput)) == ["HUMAN_TAKEOVER"])
+        #expect(stage.state == .paused(asked: false))
+        #expect(answers(stage.call()) == ["HUMAN_TAKEOVER"], "calling again does not get around it")
+    }
+
+    /// Stop would not stop anything if the next call went through.
+    @Test(arguments: [true, false]) func onlyAnAgentThatWasStoppedHasToAsk(_ runs: Bool) {
+        var stage = Stage()
+        stage.admit()
+        if runs { stage.call("tap") }
+        var told = answers(stage.send(.stop))
+        if !runs { told = answers(stage.call()) }
+        #expect(told == ["HUMAN_TAKEOVER"])
+        #expect(stage.call("tap") == [.check])
+        #expect(stage.send(.checked(nil)) == [.callPerson])
+        #expect(stage.state == .asking)
+        // Whatever else happens to the phone. An agent that may only look must not get more by that.
+        stage.send(.allow(.view))
+        #expect(stage.machine.level == .view)
+        stage.send(.phone(id: "B", problem: nil))
+        #expect(stage.call("tap") == [.check])
+        #expect(stage.send(.checked(nil)) == [.callPerson])
+        // Another connection has nothing to do with it, and neither has a new one of the same agent.
+        stage.send(.left(claude.id))
+        for client in [codex, claude] {
+            #expect(stage.call("tap", by: client) == [.check])
+            #expect(!stage.send(.checked(nil)).contains(.callPerson))
+            #expect(stage.state == .active)
+            stage.send(.left(client.id))
+        }
+    }
+
+    @Test func anotherPhoneNeedsNoQuestion() {
+        var stage = Stage()
+        stage.admit()
+        stage.send(.phone(id: "B", problem: nil))
+        #expect(stage.state == .none)
+        #expect(stage.call() == [.check])
+        stage.send(.checked(nil))
+        #expect(stage.state == .active)
+    }
+
+    @Test func theCardComesOnlyAfterTheHelperSaidThatThePhoneCanBeUsed() {
+        var stage = Stage(stopped: true)
         #expect(stage.call() == [.check])
         #expect(stage.state == .checking)
         #expect(stage.send(.checked(nil)) == [.callPerson])
@@ -138,7 +204,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test func withoutTheRunnerThereIsNoCard() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         stage.call()
         let error = ToolError(code: "RUNNER_REQUIRED", message: "")
         #expect(answers(stage.send(.checked(error))) == ["RUNNER_REQUIRED"])
@@ -147,7 +213,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test func withoutAPhoneThereIsNoCard() {
-        var stage = Stage(ready: false)
+        var stage = Stage(ready: false, stopped: true)
         #expect(answers(stage.call()) == ["PHONE_NOT_READY"])
         stage.send(.phone(id: "A", problem: away))
         #expect(stage.call() == [.answer(2, .phoneNotReady(away))])
@@ -155,7 +221,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test func allowingRunsTheCallThatWaited() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         stage.call("tap_text", ["text": "OK"])
         stage.send(.checked(nil))
         let effects = stage.send(.allow(.act))
@@ -168,7 +234,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test func aCallWaits50SecondsAndTheNextOneWaitsAtTheSameCard() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         stage.call()
         stage.wait(2)
         stage.send(.checked(nil))
@@ -180,7 +246,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test func theWaitForAPersonCountsFromWhenACallArrived() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         stage.call()
         stage.send(.checked(nil))
         #expect(answers(stage.wait(50)) == ["CONSENT_PENDING"])
@@ -209,7 +275,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     ] as [(String, JSON, Double, Bool)])
     func aCallThatIsAllowedLateRunsOnlyIfItCanEndInTime(_ tool: String, _ args: JSON, _ waited: Double, _ hasTime: Bool) {
         for isAgain in [false, true] {
-            var stage = Stage()
+            var stage = Stage(stopped: true)
             if isAgain {
                 stage.admit()
                 stage.wait(200)
@@ -235,7 +301,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
                       (100_000, false, 4, true), (2, true, 40, false), (2, true, 4, true)])
     func aTextIsStartedOnlyIfItCanBeTypedToItsEnd(_ letters: Int, _ clear: Bool, _ waited: Double, _ hasTime: Bool) {
         for isAndroid in [false, true] {
-            var stage = Stage(ready: false)
+            var stage = Stage(ready: false, stopped: true)
             stage.send(.phone(id: "A", problem: nil, isAndroid: isAndroid))
             let args: JSON = ["text": .string(String(repeating: "x", count: letters)), "clear": .bool(clear)]
             stage.call("type_text", args)
@@ -251,7 +317,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
 
     @Test(arguments: [("observe", 40.0, 60.0), ("tap", 0, 60), ("batch", 0, 60), ("push_file", 40, 610), ("pull_file", 0, 610)])
     func whateverRunsEndsBeforeTheAgentStopsToWait(_ tool: String, _ waited: Double, _ limit: Double) {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         stage.call(tool)
         stage.send(.checked(nil))
         stage.wait(waited)
@@ -262,7 +328,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
 
     @Test func quittingAtTheCardSaysThatNothingWasDone() {
         for isAsking in [false, true] {
-            var stage = Stage()
+            var stage = Stage(stopped: true)
             stage.call("tap_text")
             if isAsking { stage.send(.checked(nil)) }
             let effects = stage.send(.quit)
@@ -273,7 +339,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test func consentGivenWhileNoCallWaitsHoldsForTheNextOne() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         stage.call()
         stage.send(.checked(nil))
         stage.wait(60)
@@ -283,7 +349,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test func theCardLives10Minutes() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         stage.call()
         stage.send(.checked(nil))
         stage.wait(595)
@@ -295,7 +361,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test func aRefusalHoldsForTheConnectionOnly() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         stage.call()
         stage.send(.checked(nil))
         let effects = stage.send(.refuse)
@@ -318,14 +384,14 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test func anAgentThatGaveUpDuringTheCheckGetsNoCard() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         stage.call()
         #expect(stage.send(.cancelled(1), .checked(nil)).isEmpty)
         #expect(stage.state == .none)
     }
 
     @Test func anAgentThatGaveUpAtTheCardFindsItAgain() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         stage.call()
         stage.send(.checked(nil), .cancelled(1))
         #expect(stage.state == .asking)
@@ -334,7 +400,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test func leavingTakesTheCardAway() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         stage.call()
         stage.send(.checked(nil))
         #expect(stage.send(.left(claude.id)).isEmpty, "it was never let in, so there is nothing to stop or to log")
@@ -360,7 +426,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test func aToolThatNeedsMoreThanThePersonGaveIsNotRunAfterTheCard() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         stage.call("tap")
         stage.send(.checked(nil))
         let effects = stage.send(.allow(.view))
@@ -408,7 +474,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
 
 @Suite struct OutsideAgentOthersTests {
     @Test func onlyOneAgentHasThePhone() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         for step in ["checking", "asking", "active", "standby", "paused"] {
             switch step {
             case "checking": stage.call()
@@ -454,12 +520,12 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
         #expect(answers(effects) == [tool == "tap" ? "UNKNOWN_OUTCOME" : "PHONE_NOT_READY"])
         #expect(effects.contains(.stop))
         #expect(stage.state == .none)
-        #expect(stage.call() == [.check], "asks for the new phone")
+        #expect(stage.call() == [.check], "it has to be asked of the new phone")
     }
 
     @Test(arguments: ["asking", "active", "standby", "paused", "handedOver"])
     func theEndOfMirroringEndsTheGrant(_ from: String) {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         if from == "asking" { stage.call(); stage.send(.checked(nil)) } else { stage.admit() }
         if from == "standby" { stage.wait(200) }
         if from == "paused" { stage.send(.humanInput) }
@@ -494,7 +560,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test(arguments: ["asking", "standby", "paused", "handedOver"]) func nobodyWhoHasNoNumberGivesOneBack(_ from: String) {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         if from == "asking" { stage.call(); stage.send(.checked(nil)) } else { stage.admit() }
         if from == "standby" { stage.wait(200) }
         if from == "paused" { stage.send(.humanInput) }
@@ -832,7 +898,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test func touchesMeanNothingBeforeAnybodyWasLetIn() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         #expect(stage.send(.humanInput).isEmpty)
         stage.call()
         stage.send(.checked(nil))
@@ -1006,7 +1072,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test func skydiveComesBeforeTheCard() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         stage.send(.skydive(isOpen: true))
         #expect(answers(stage.call()) == ["DEVICE_BUSY"])
         stage.send(.skydive(isOpen: false))
@@ -1192,7 +1258,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
     }
 
     @Test func askingForHelpFirstNeedsConsent() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         stage.call("ask_human", ["reason": "Unlock it"])
         stage.send(.checked(nil))
         stage.wait(30)
@@ -1220,7 +1286,7 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
 
 @Suite struct OutsideAgentStatusTests {
     @Test func everyAgentHearsWhatItMayDo() {
-        var stage = Stage()
+        var stage = Stage(stopped: true)
         #expect(stage.machine.access(of: claude) == .none)
         stage.call()
         #expect(stage.machine.access(of: claude) == .asking)
@@ -1238,6 +1304,18 @@ private func runs(_ effects: [Effect]) -> [UInt64] {
         #expect(stage.machine.access(of: codex) == .refused)
         stage.send(.skydive(isOpen: true))
         #expect(stage.machine.access(of: claude) == .busy)
+    }
+
+    @Test func whoeverWasNotStoppedMayActFromTheStart() {
+        var stage = Stage()
+        #expect(stage.machine.access(of: claude) == .act)
+        stage.call()
+        #expect(stage.machine.access(of: claude) == .act)
+        stage.send(.checked(nil), .stop)
+        #expect(stage.machine.access(of: claude) == .none)
+        #expect(stage.machine.access(of: codex) == .act)
+        let next = stage.machine.access(of: claude).sentence(stage.machine.buttons)
+        #expect(next.contains("The next other call asks them"))
     }
 
     @Test func afterATouchInStandbyTheStatusSaysThatThePersonIsAsked() {

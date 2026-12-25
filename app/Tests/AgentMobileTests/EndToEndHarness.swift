@@ -111,23 +111,22 @@ class EndToEndCase: AppTestCase {
         return agent
     }
 
-    /// The person let it in.
+    /// It has the phone. With `viewOnly` the person stopped it before, and now lets it look.
     func admitted(_ choice: Choice = .act, _ name: String = "claude-code") async throws -> McpAgent {
         let agent = try await agent(name)
+        if choice != .act { try await stopped(agent) }
         let first = agent.begin("observe")
-        try await press(choice)
+        if choice != .act { try await press(choice) }
         expect(try await agent.answer(to: first), says: "Observation")
         return agent
     }
 
-    /// The same without the card, for tests of what comes after it: its buttons count only after a moment.
-    func letIn() async throws -> McpAgent {
-        let agent = try await agent()
-        let first = agent.begin("observe")
-        try await until("asked") { self.model.outside.state == .asking }
-        model.tellOutside(.allow(.act))
-        expect(try await agent.answer(to: first), says: "Observation")
-        return agent
+    /// The person stopped it, and it has heard of that: its next call brings up the card.
+    func stopped(_ agent: McpAgent) async throws {
+        expect(try await agent.call("observe"), says: "Observation")
+        try await press(.stop)
+        expect(try await agent.call("observe"), "HUMAN_TAKEOVER", says: "pressed Stop")
+        XCTAssertEqual(words(), "", "no card for the call that only hears of it")
     }
 
     /// Opens the app "Demo" on the phone, and there one of its pages.

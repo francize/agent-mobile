@@ -1,9 +1,9 @@
 import Foundation
 import MirrorKit
 
-/// `list_phones` and `phone_status`: what any agent may know without asking. No device ID, nothing from the screen.
+/// `list_phones` and `phone_status`: what any agent may know, whoever has the phone. No device ID, nothing from the screen.
 extension AppModel {
-    /// Nil: another tool, which needs consent.
+    /// Nil: another tool, which needs the phone.
     func answerAboutPhones(_ tool: String, to client: OutsideAgent.Client) -> AgentAnswer? {
         switch tool {
         case "list_phones": return listPhones()
@@ -23,7 +23,7 @@ extension AppModel {
         guard hasVideo, let device = selectedDevice else {
             let problem = outsideProblem ?? ""
             return AgentAnswer(.done(["ready": false, "problem": .string(problem), "access": .string(access.rawValue)],
-                                     text: "\(problem)\n\(access.sentence(outside.buttons))"))
+                                     text: access == .act ? problem : "\(problem)\n\(access.sentence(outside.buttons))"))
         }
         var status = fields(device)
         status["access"] = .string(access.rawValue)

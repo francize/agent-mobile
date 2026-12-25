@@ -34,8 +34,8 @@ struct OutsideCards: View {
     private var transition: AnyTransition { reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)) }
 }
 
-/// Who asks, what it gets, and three answers. None of them is the default, because the card may come while the
-/// person is typing.
+/// For an agent that the person stopped and that calls again: who asks, what it gets, and three answers. None of them is
+/// the default, because the card may come while the person is typing.
 struct ConsentCard: View {
     @Environment(AppModel.self) private var model
     let client: OutsideAgent.Client

@@ -612,6 +612,7 @@ final class OutsideAskTests: OutsideCase {
         agent = try AgentClient(door)
         agent.hello("claude-code")
         _ = try await agent.next()
+        model.wasStopped()
         install()
         try await until("card") { self.model.outside.state == .asking }
         let allow = try await button("outside.card.act", in: window)
