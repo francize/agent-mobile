@@ -815,13 +815,13 @@ fn when_the_app_quits_during_a_tap_nobody_knows_whether_it_happened() {
 #[test]
 fn an_app_of_another_version_asks_for_a_restart() {
     let desk = Desk::new();
-    let app = FakeApp::with_version(&desk, "0.0.1");
+    let app = FakeApp::with_version(&desk, "0.0.0-other");
     let mut agent = Agent::at(&desk);
     agent.call(1, "phone_status", json!({"launch": true}));
     let error = agent.error(1);
     assert!(error.starts_with("VERSION_MISMATCH: "), "{error}");
     assert!(
-        error.contains("0.0.1") && error.contains(VERSION),
+        error.contains("0.0.0-other") && error.contains(VERSION),
         "{error}"
     );
     assert!(error.contains("restart"), "{error}");
