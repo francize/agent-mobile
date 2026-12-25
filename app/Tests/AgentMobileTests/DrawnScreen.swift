@@ -1,0 +1,1 @@
+../MirrorKitTests/DrawnScreen.swift

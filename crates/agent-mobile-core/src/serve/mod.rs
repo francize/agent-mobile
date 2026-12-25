@@ -662,10 +662,10 @@ async fn control_ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>)
 fn write_daemon_files(actual: u16, session: &str) {
     let dir = daemon_dir(session);
     let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join("daemon.port"), actual.to_string());
-    let _ = std::fs::write(
-        dir.join("daemon.json"),
-        serde_json::to_string(&json!({
+    let _ = publish(&dir.join("daemon.port"), &actual.to_string());
+    let _ = publish(
+        &dir.join("daemon.json"),
+        &serde_json::to_string(&json!({
             "port": actual,
             "pid": std::process::id(),
             "url": format!("http://127.0.0.1:{actual}/"),
@@ -675,6 +675,13 @@ fn write_daemon_files(actual: u16, session: &str) {
         }))
         .unwrap_or_default(),
     );
+}
+
+/// Others wait for the file and read it as soon as it is there, so it has to appear complete.
+fn publish(path: &Path, text: &str) -> std::io::Result<()> {
+    let draft = path.with_extension("draft");
+    std::fs::write(&draft, text)?;
+    std::fs::rename(&draft, path)
 }
 
 fn clear_daemon_files(session: &str, actual: u16) {
@@ -766,7 +773,7 @@ pub async fn run_serve_for_session_with_credentials_and_owner(
     }
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
     validate_sidecar_bind(addr, auth_token.as_deref())?;
-    let _run_lock = acquire_daemon_run_lock(session)?;
+    let _run_lock = acquire_daemon_run_lock(session).await?;
     let state =
         AppState::for_session_with_credentials(port, serial, session, auth_token, video_auth_token);
     let listener = tokio::net::TcpListener::bind(addr).await?;
@@ -827,6 +834,15 @@ fn validate_sidecar_bind(addr: SocketAddr, _auth_token: Option<&str>) -> anyhow:
     Ok(())
 }
 
+/// After its last answer a daemon ends the Runner of an iPhone, which may take ten seconds, and keeps its lock until then.
+const ENDING: Duration = Duration::from_secs(15);
+/// From the lock to the first answer.
+const STARTING: Duration = Duration::from_secs(5);
+/// A command may have to start the Runner of an iPhone first. Each stage of that has its own limit, and together they
+/// allow about two minutes.
+const RPC_LIMIT: Duration = Duration::from_secs(180);
+const STATUS_LIMIT: Duration = Duration::from_secs(10);
+
 struct DaemonRunLock {
     // Keep the open file for the lifetime of the server. The OS releases the
     // advisory lock when this process exits, including SIGKILL/TerminateProcess.
@@ -835,29 +851,31 @@ struct DaemonRunLock {
     _file: std::fs::File,
 }
 
-fn acquire_daemon_run_lock(session: &str) -> anyhow::Result<DaemonRunLock> {
+async fn acquire_daemon_run_lock(session: &str) -> anyhow::Result<DaemonRunLock> {
     let dir = daemon_dir(session);
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("daemon.run.lock");
-    match try_acquire_daemon_run_lock_file(&path)? {
-        Some(mut file) => {
+    let deadline = Instant::now() + ENDING;
+    loop {
+        if let Some(mut file) = try_acquire_lock_file(&path)? {
             use std::io::{Seek, Write};
             file.set_len(0)?;
             file.rewind()?;
             writeln!(file, "{}", std::process::id())?;
             file.sync_data()?;
-            Ok(DaemonRunLock { _file: file })
+            return Ok(DaemonRunLock { _file: file });
         }
-        None => {
-            if daemon_is_alive(session) {
-                anyhow::bail!("session {session} already has a running daemon");
-            }
-            anyhow::bail!("session {session} daemon is already starting");
+        if daemon_is_alive(session) {
+            anyhow::bail!("session {session} already has a running daemon");
         }
+        if Instant::now() >= deadline {
+            anyhow::bail!("session {session} has a daemon that is still starting or ending");
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
-fn try_acquire_daemon_run_lock_file(path: &Path) -> std::io::Result<Option<std::fs::File>> {
+fn try_acquire_lock_file(path: &Path) -> std::io::Result<Option<std::fs::File>> {
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -873,7 +891,7 @@ fn try_acquire_daemon_run_lock_file(path: &Path) -> std::io::Result<Option<std::
 
 fn daemon_run_lock_is_available(session: &str) -> bool {
     let path = daemon_dir(session).join("daemon.run.lock");
-    try_acquire_daemon_run_lock_file(&path).is_ok_and(|lock| lock.is_some())
+    try_acquire_lock_file(&path).is_ok_and(|lock| lock.is_some())
 }
 
 /// Bind on port 0 (ephemeral).
@@ -910,25 +928,39 @@ pub fn write_port_file_for_test(root: &PathBuf, port: u16) {
 
 /// Minimal blocking HTTP GET returning body after headers.
 pub fn http_get_json(url: &str) -> Result<serde_json::Value, String> {
-    let body = http_request("GET", url, None)?;
+    let body = http_request("GET", url, None, STATUS_LIMIT)?;
     serde_json::from_str(&body).map_err(|e| e.to_string())
 }
 
-/// Minimal blocking HTTP POST JSON.
+/// Minimal blocking HTTP POST JSON, for commands to the daemon.
 pub fn http_post_json(url: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
+    post_json(url, body, RPC_LIMIT)
+}
+
+fn post_json(
+    url: &str,
+    body: &serde_json::Value,
+    limit: Duration,
+) -> Result<serde_json::Value, String> {
     let payload = serde_json::to_string(body).map_err(|e| e.to_string())?;
-    let resp = http_request("POST", url, Some(&payload))?;
+    let resp = http_request("POST", url, Some(&payload), limit)?;
     serde_json::from_str(&resp).map_err(|e| e.to_string())
 }
 
-fn http_request(method: &str, url: &str, body: Option<&str>) -> Result<String, String> {
+/// `limit`: how long the daemon may take to answer.
+fn http_request(
+    method: &str,
+    url: &str,
+    body: Option<&str>,
+    limit: Duration,
+) -> Result<String, String> {
     let parsed = parse_http_url(url)?;
     let mut stream =
         std::net::TcpStream::connect(format!("{}:{}", parsed.host, parsed.port.unwrap_or(80)))
             .map_err(|e| e.to_string())?;
-    stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
+    stream.set_read_timeout(Some(limit)).ok();
     stream.set_write_timeout(Some(Duration::from_secs(10))).ok();
-    use std::io::{Read, Write};
+    use std::io::{ErrorKind, Read, Write};
     let mut req = format!(
         "{method} {} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\n",
         parsed.path,
@@ -947,7 +979,15 @@ fn http_request(method: &str, url: &str, body: Option<&str>) -> Result<String, S
         .write_all(req.as_bytes())
         .map_err(|e| e.to_string())?;
     let mut buf = String::new();
-    stream.read_to_string(&mut buf).map_err(|e| e.to_string())?;
+    stream
+        .read_to_string(&mut buf)
+        .map_err(|error| match error.kind() {
+            ErrorKind::WouldBlock | ErrorKind::TimedOut => format!(
+                "the daemon did not answer within {} s and may still be working on it",
+                limit.as_secs()
+            ),
+            _ => error.to_string(),
+        })?;
     if let Some(idx) = buf.find("\r\n\r\n") {
         Ok(buf[idx + 4..].to_string())
     } else {
@@ -986,41 +1026,24 @@ pub fn ensure_daemon(serial: Option<&str>, session: &str) -> Result<String, Stri
     let dir = daemon_dir(session);
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let lock_path = dir.join("daemon.start.lock");
-    let start_lock = loop {
-        match std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&lock_path)
-        {
-            Ok(mut file) => {
-                use std::io::Write;
-                let _ = writeln!(file, "{}", std::process::id());
-                break DaemonStartLock {
-                    path: lock_path.clone(),
-                };
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                if let Some(url) = active_daemon_url(serial, session)? {
-                    return Ok(url);
-                }
-                let stale = std::fs::metadata(&lock_path)
-                    .and_then(|metadata| metadata.modified())
-                    .ok()
-                    .and_then(|modified| modified.elapsed().ok())
-                    .is_some_and(|elapsed| elapsed > Duration::from_secs(10));
-                if stale {
-                    let _ = std::fs::remove_file(&lock_path);
-                    continue;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(error) => return Err(format!("create daemon start lock: {error}")),
+    let deadline = Instant::now() + 2 * (ENDING + STARTING);
+    // The system releases it when this process ends, however it ends.
+    let _start_lock = loop {
+        let lock = try_acquire_lock_file(&lock_path);
+        if let Some(lock) = lock.map_err(|error| format!("lock the daemon start: {error}"))? {
+            break lock;
         }
+        if let Some(url) = active_daemon_url(serial, session)? {
+            return Ok(url);
+        }
+        if Instant::now() >= deadline {
+            return Err("another command is still starting the daemon".into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
     };
 
     // Another client may have completed startup just before we acquired the lock.
     if let Some(url) = active_daemon_url(serial, session)? {
-        drop(start_lock);
         return Ok(url);
     }
     // Auto-start
@@ -1051,26 +1074,35 @@ pub fn ensure_daemon(serial: Option<&str>, session: &str) -> Result<String, Stri
             cmd.env(key, v);
         }
     }
-    cmd.spawn()
+    #[cfg(target_os = "macos")]
+    keep_open_files_from_children();
+    let mut daemon = cmd
+        .spawn()
         .map_err(|e| format!("spawn serve failed: {e}"))?;
 
-    for _ in 0..100 {
+    let deadline = Instant::now() + ENDING + STARTING;
+    let mut has_ended = false;
+    while !has_ended && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
+        has_ended = !matches!(daemon.try_wait(), Ok(None));
         if let Some(url) = active_daemon_url(serial, session)? {
-            drop(start_lock);
             return Ok(url);
         }
     }
     Err("daemon did not become ready".into())
 }
 
-struct DaemonStartLock {
-    path: PathBuf,
-}
-
-impl Drop for DaemonStartLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+/// The daemon outlives this command. Whoever ran the command may have left it a pipe of its own by accident, and would
+/// wait for the end of that pipe as long as the daemon has it.
+#[cfg(target_os = "macos")]
+fn keep_open_files_from_children() {
+    let Ok(open) = std::fs::read_dir("/dev/fd") else {
+        return;
+    };
+    let numbers = open.filter_map(|file| file.ok()?.file_name().to_str()?.parse::<i32>().ok());
+    for number in numbers.filter(|number| *number > 2) {
+        // SAFETY: changes one flag of the number. One that is closed by now only gives an error.
+        unsafe { libc::fcntl(number, libc::F_SETFD, libc::FD_CLOEXEC) };
     }
 }
 
@@ -1120,13 +1152,14 @@ fn stop_incompatible_daemon(
     running_binary_id: Option<&str>,
     expected_binary_id: &str,
 ) -> Result<(), String> {
-    let close = http_post_json(
+    let close = post_json(
         &format!("{url}/api/rpc"),
         &serde_json::to_value(RpcRequest {
             verb: "close".into(),
             params: json!({}),
         })
         .map_err(|error| error.to_string())?,
+        STATUS_LIMIT,
     );
     if let Err(error) = close {
         if http_get_json(&format!("{url}/status")).is_err() {
@@ -1137,7 +1170,8 @@ fn stop_incompatible_daemon(
         ));
     }
 
-    for _ in 0..100 {
+    let deadline = Instant::now() + ENDING;
+    while Instant::now() < deadline {
         if daemon_base_url(session).is_none() && daemon_run_lock_is_available(session) {
             return Ok(());
         }
@@ -1211,17 +1245,17 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("daemon.run.lock");
 
-        let first = try_acquire_daemon_run_lock_file(&path)
+        let first = try_acquire_lock_file(&path)
             .unwrap()
             .expect("first owner acquires the run lock");
         assert!(path.exists());
         assert!(
-            try_acquire_daemon_run_lock_file(&path).unwrap().is_none(),
+            try_acquire_lock_file(&path).unwrap().is_none(),
             "a concurrent owner must not acquire the same stable lock file"
         );
 
         drop(first);
-        let replacement = try_acquire_daemon_run_lock_file(&path)
+        let replacement = try_acquire_lock_file(&path)
             .unwrap()
             .expect("closing the owner handle releases the OS lock immediately");
         assert!(
@@ -1229,6 +1263,49 @@ mod tests {
             "the lock path must remain stable instead of being unlinked after unlock"
         );
         drop(replacement);
+    }
+
+    /// Whoever gives up too early does it again, and the phone is tapped twice.
+    #[test]
+    fn a_command_has_the_time_that_starting_the_runner_takes() {
+        use std::io::{Read, Write};
+        let daemon = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/api/rpc", daemon.local_addr().unwrap());
+        std::thread::spawn(move || loop {
+            let mut client = daemon.accept().unwrap().0;
+            let _ = client.read(&mut [0; 1_024]);
+            std::thread::sleep(Duration::from_secs(11));
+            let _ = client.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"success\":true}");
+        });
+        let slow = http_post_json(&url, &json!({"verb": "tap"}));
+        assert_eq!(slow, Ok(json!({"success": true})));
+        let too_slow = post_json(&url, &json!({"verb": "tap"}), Duration::from_secs(1));
+        assert!(too_slow.unwrap_err().contains("may still be working on it"));
+    }
+
+    /// Whoever starts a daemon waits for the file and reads it at once.
+    #[test]
+    fn a_published_file_is_never_seen_half_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("daemon.port");
+        let is_done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let mut seen = Vec::new();
+                while !is_done.load(Ordering::SeqCst) {
+                    seen.extend(std::fs::read_to_string(&path));
+                }
+                seen
+            });
+            for _ in 0..500 {
+                publish(&path, "50123").unwrap();
+                std::fs::remove_file(&path).unwrap();
+            }
+            is_done.store(true, Ordering::SeqCst);
+            let seen = reader.join().unwrap();
+            assert!(seen.iter().all(|text| text == "50123"), "{seen:?}");
+        });
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
     }
 
     #[tokio::test]

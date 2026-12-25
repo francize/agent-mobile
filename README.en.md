@@ -58,13 +58,34 @@ make run      # without a phone, make demo opens a simulated iPhone
 3. For an iPhone, macOS asks for camera access. Allow it. macOS treats the screen of a USB iPhone as a camera. The camera of your Mac is never used.
 4. If the app says that the [developer disk image](#developer-disk-image) is required, click Install.
 
+## Let Claude Code and Codex use the phone
+
+An agent that supports MCP can see and operate the phone you are mirroring: read the controls on the screen, tap, swipe and type, open and install apps, and read logs and crash reports. The command it needs is inside the app.
+
+1. Put AgentMobile into the Applications folder, open it and start mirroring.
+2. Click MCP in the bottom bar and copy the command for your agent. Run it in Terminal, then restart the agent. The commands are:
+
+```bash
+claude mcp add --scope user agent-mobile -- /Applications/AgentMobile.app/Contents/Helpers/agent-mobile mcp
+codex mcp add agent-mobile -- /Applications/AgentMobile.app/Contents/Helpers/agent-mobile mcp
+```
+
+3. When the agent uses the phone for the first time, the app lets you choose Refuse, View Only or Allow Control.
+
+On Android, mirroring and touch are all it needs. An iPhone also needs the [Runner](docs/runner.md) (Chinese), signed with your own certificate. Without it, mirroring and touch still work.
+
+- **To stop it**, click the phone's screen on your computer, or click Stop. Touching the phone itself does not stop the agent.
+- **Permission** covers this connection and this phone only. After 3 minutes without a call, the agent stands by and no longer sees the screen. Its next call continues by itself, unless you used the picture in the meantime.
+- Copy the command again after you move the app. If you added an `agent-mobile` before, [remove it first](docs/mcp.md#接入) (Chinese).
+
 ## Privacy and risks
 
 - **Without Skydive**, the picture and your input only travel over USB. Screenshots and recordings are saved in `~/Pictures/AgentMobile`. The app has no analytics or telemetry, and its logs contain no screen content, clipboard, device identifiers or credentials.
 - **Signing in to Skydive** happens on OpenAI's page in your browser. The credentials are stored in `~/.sky4iphone/auth.json`, readable only by you. While you are signed in, the app periodically sends your credentials and account ID to ChatGPT to check your remaining allowance, without screen content or instructions. This stops when you sign out.
-- **During a Skydive session**, the phone's screen, your instructions and the results of actions are sent to OpenAI. While the blue glow around the screen is lit, the picture is being sent. The microphone is off by default. Once you turn it on, sound is sent as well.
+- **During a Skydive session**, the phone's screen, your instructions and the results of actions are sent to OpenAI. While the blue glow around the screen is lit, the picture is being sent, or an outside agent can see it. The microphone is off by default. Once you turn it on, sound is sent as well.
 - **Click the phone's screen on your computer to take over.** The AI stops at once, and picture and sound are no longer uploaded. Touching the phone itself does not stop the AI. Resuming turns the microphone back on if it was on before. The Stop button only stops the action and turns off the microphone, while the picture is still sent. Close the control bar to end the session.
-- **Actions run directly, without asking you to confirm each step.** Do not let it handle payments, passwords or messages, and turn off notification previews first.
+- **Once you allow an outside agent**, even with View Only, it can get the picture of the phone, the text on the screen, the list of apps, logs and crash reports, and usually sends them to the provider of its model. The app hands them only to the agent on this Mac, and the glow around the screen is lit then too. Before that, it gets only the phone's name, model and system version.
+- **Actions run directly, without asking you to confirm each step.** This is true of Skydive and of outside agents. Only installing and removing apps is confirmed each time. Do not let them handle payments, passwords or messages, and turn off notification previews first.
 - **You bear the risk to your account.** Skydive is reached through an undocumented ChatGPT interface, with the client ID of OpenAI's Codex command line tool. OpenAI neither offers nor endorses this use. It may stop working at any time and may not comply with the terms of service.
 - **Allowance and network**: On plans such as Pro, Skydive shares its allowance with Codex and ChatGPT Work. Acting and listening both use it, even when nobody speaks. Picture and sound do not go through the system proxy, so the network must reach OpenAI directly.
 - Pasting overwrites the phone's clipboard.
@@ -95,6 +116,6 @@ If it does not install, restart the iPhone and try again. If it still fails, [`p
 
 ## More
 
-In Chinese: [architecture](docs/architecture.md) · [interaction design](docs/design.md) · [protocol](docs/protocol.md) · [development](docs/development.md) · [Android](docs/android.md) · [test record](docs/verification.md)
+In Chinese: [architecture](docs/architecture.md) · [interaction design](docs/design.md) · [protocol](docs/protocol.md) · [outside agents (MCP)](docs/mcp.md) · [Runner for iPhone](docs/runner.md) · [development](docs/development.md) · [Android](docs/android.md) · [test record](docs/verification.md)
 
 The code is under the [MIT license](LICENSE). Third-party components are listed in [NOTICE.md](NOTICE.md). This project is not affiliated with OpenAI, Apple or Google.

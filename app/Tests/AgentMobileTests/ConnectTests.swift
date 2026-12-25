@@ -112,6 +112,35 @@ final class ConnectTests: AppTestCase {
         model.answerConnectQuestion(for: first, automatically: false)
         XCTAssertFalse(model.wantsMirror, "a late answer starts nothing")
     }
+    /// The question and the row in the sidebar end with a timer each. The question may be the first.
+    func testAnAnswerThatComesWhileThePhoneIsStillListedStartsNothing() async throws {
+        try await idle()
+        model.connect(first)
+        model.devicesChanged([])
+        model.forget(first)
+        XCTAssertNil(model.connectQuestion)
+        XCTAssertEqual(model.listedDevices.map(\.id), [first])
+        model.answerConnectQuestion(for: first, automatically: false)
+        XCTAssertFalse(model.wantsMirror)
+    }
+    /// The cable came out while capture was still looking for the phone, so the list kept it.
+    func testDisconnectingAlsoTakesAwayAPhoneThatIsGone() async throws {
+        source.autoFrame = nil
+        try await idle()
+        model.connect(first)
+        model.answerConnectQuestion(for: first, automatically: true)
+        try await until("starting") { self.model.capture == .starting }
+        let list = model.devices
+        model.devicesChanged([])
+        try await until("missing", 5) { self.model.missingTooLong && self.model.knownIDs.isEmpty }
+        XCTAssertEqual(model.listedDevices.map(\.id), [first])
+        model.disconnect()
+        XCTAssertEqual(model.listedDevices, [], "nothing to click on that would do nothing")
+        XCTAssertNil(model.selectedID)
+        source.autoFrame = (1170, 2532)
+        model.devicesChanged(list)
+        try await until("ready") { self.model.control == .ready }
+    }
     func testAnUntrustedPhoneIsAskedAboutFirstThenPaired() async throws {
         set("FAKE_TRUST", "untrusted"); set("FAKE_PAIR", "trusted")
         try await idle()

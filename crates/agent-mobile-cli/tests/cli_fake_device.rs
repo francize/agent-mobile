@@ -3,13 +3,31 @@
 use assert_cmd::Command;
 use predicates::prelude::*;
 use serde_json::Value;
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::time::{Duration, Instant};
 
-fn with_home() -> (tempfile::TempDir, std::path::PathBuf) {
+/// Ends the daemons of a test, however it came out. They would run on until their idle time.
+struct Home(tempfile::TempDir);
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let sessions = std::fs::read_dir(self.0.path().join("daemons"));
+        for session in sessions.into_iter().flatten().flatten() {
+            if session.path().join("daemon.port").exists() {
+                let _ = base_cmd(self.0.path())
+                    .arg("--session")
+                    .arg(session.file_name())
+                    .arg("close")
+                    .output();
+            }
+        }
+    }
+}
+
+fn with_home() -> (Home, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_path_buf();
-    (dir, path)
+    (Home(dir), path)
 }
 
 fn base_cmd(home: &std::path::Path) -> Command {
@@ -66,7 +84,7 @@ fn wait_for_child_exit(
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
-            panic!("sidecar did not exit after its owner pipe closed");
+            panic!("sidecar did not exit");
         }
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -246,6 +264,70 @@ fn client_daemon_shares_connection() {
         "shared daemon command_count should be >= 2 after two taps, got {count}"
     );
     close_session(&home, "default");
+}
+
+/// Whoever runs a command reads its output to the end, and may have given it more open files than
+/// it asked for: between two threads that start a process each, a pipe of one ends up with the
+/// other. The daemon outlives the command, so it must not keep any of them open.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_daemon_keeps_no_file_of_whoever_started_it() {
+    let (_dir, home) = with_home();
+    let started = Instant::now();
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"exec "$0" snapshot --json 9>&1"#])
+        .arg(Command::cargo_bin("agent-mobile").unwrap().get_program())
+        .env("AGENT_MOBILE_FAKE_DEVICE", "1")
+        .env("AGENT_MOBILE_HOME", &home)
+        .env("AGENT_MOBILE_IDLE_TIMEOUT_MS", "15000")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the output ended only with the daemon"
+    );
+    assert!(daemon_port_file(&home, "default").exists());
+    close_session(&home, "default");
+}
+
+/// Whoever started `serve` may be gone, or close the pipe that it logs to.
+fn serve_without_a_reader(home: &std::path::Path, idle_ms: &str) -> std::process::Child {
+    let program = Command::cargo_bin("agent-mobile").unwrap();
+    let mut child = std::process::Command::new(program.get_program())
+        .env("AGENT_MOBILE_FAKE_DEVICE", "1")
+        .env("AGENT_MOBILE_HOME", home)
+        .env("AGENT_MOBILE_IDLE_TIMEOUT_MS", idle_ms)
+        .args(["serve", "--port", "0", "--owner-stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let log = child.stderr.take().unwrap();
+    let started = std::io::BufReader::new(log).lines().next();
+    assert!(started.unwrap().unwrap().contains("listening"));
+    child
+}
+
+#[test]
+fn a_daemon_whose_log_nobody_reads_still_ends_when_idle() {
+    let (_dir, home) = with_home();
+    let mut child = serve_without_a_reader(&home, "1000");
+    let _owner = child.stdin.take();
+    let status = wait_for_child_exit(&mut child, Duration::from_secs(8));
+    assert!(status.success(), "{status}");
+    assert!(!daemon_port_file(&home, "default").exists());
+}
+
+#[test]
+fn a_daemon_whose_log_nobody_reads_still_ends_with_its_owner() {
+    let (_dir, home) = with_home();
+    let mut child = serve_without_a_reader(&home, "0");
+    drop(child.stdin.take());
+    let status = wait_for_child_exit(&mut child, Duration::from_secs(8));
+    assert!(status.success(), "{status}");
+    assert!(!daemon_port_file(&home, "default").exists());
 }
 
 /// Idle timeout shuts down the daemon.
@@ -637,6 +719,39 @@ fn rejected_device_rebind_does_not_overwrite_session_metadata() {
         .find(|item| item["name"] == session)
         .unwrap();
     assert_eq!(info["device_serial"], "fake-device-A", "{info}");
+    close_session(&home, session);
+}
+
+/// After `close` the daemon still ends the Runner on the iPhone, which may take seconds, and holds its lock until then.
+#[test]
+fn a_command_waits_for_the_daemon_before_it_to_end() {
+    let (_dir, home) = with_home();
+    let session = "one-after-the-other";
+    run_json(&home, session, &["snapshot"]);
+    close_session(&home, session);
+    let lock = daemon_port_file(&home, session).with_file_name("daemon.run.lock");
+    let lock = std::fs::File::options().write(true).open(lock).unwrap();
+    lock.lock().unwrap();
+    let ending = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(7));
+        lock.unlock().unwrap();
+    });
+    run_json(&home, session, &["snapshot"]);
+    assert!(ending.is_finished(), "nobody else may hold the lock");
+    close_session(&home, session);
+}
+
+/// Ctrl-C during a slow start must not keep the next command from starting it.
+#[test]
+fn a_start_that_was_given_up_does_not_keep_others_waiting() {
+    let (_dir, home) = with_home();
+    let session = "given-up";
+    let left_behind = daemon_port_file(&home, session).with_file_name("daemon.start.lock");
+    std::fs::create_dir_all(left_behind.parent().unwrap()).unwrap();
+    std::fs::write(&left_behind, "1").unwrap();
+    let begun = Instant::now();
+    run_json(&home, session, &["snapshot"]);
+    assert!(begun.elapsed() < Duration::from_secs(5));
     close_session(&home, session);
 }
 
@@ -1039,11 +1154,9 @@ fn every_v1_cli_verb_reaches_the_fake_device_contract() {
 fn removed_plugin_subcommands_are_rejected() {
     // `mcp` returned as the public server in ADR 0009; `skills` stays removed.
     let (_dir, home) = with_home();
-    for subcommand in ["skills"] {
-        base_cmd(&home)
-            .arg(subcommand)
-            .assert()
-            .failure()
-            .stderr(predicate::str::contains("unrecognized subcommand"));
-    }
+    base_cmd(&home)
+        .arg("skills")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("unrecognized subcommand"));
 }

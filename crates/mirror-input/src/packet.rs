@@ -10,12 +10,16 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 /// Type, event and seq.
 const HEAD: usize = 6;
 const LONGEST: usize = 16 * 1024 * 1024;
+/// The phone closes the connection when a body is longer.
+pub(crate) const LONGEST_REQUEST: usize = 64 * 1024 - HEAD;
 
 pub(crate) const CONNECT: u8 = 0;
 pub(crate) const SCREEN: u8 = 1;
 pub(crate) const DEVICE: u8 = 3;
 /// Skydive's own picture. Its events are those of `SCREEN`.
 pub(crate) const AGENT_SCREEN: u8 = 6;
+/// The controls on the screen. Bodies are JSON.
+pub(crate) const TREE: u8 = 7;
 
 pub(crate) mod screen {
     pub const ERROR: u8 = 0;
@@ -33,6 +37,21 @@ pub(crate) mod device {
     pub const KEYCODE: u8 = 6;
     pub const TOUCH_CANCEL: u8 = 19;
     pub const PASTE_TEXT: u8 = 20;
+}
+
+/// Each is answered with its own event, or with `ERROR`. Only `CANCEL` is no question: it has the
+/// seq of one that nobody waits for any more. See TreeMessage.java.
+pub(crate) mod tree {
+    pub const ERROR: u8 = 0;
+    pub const READ: u8 = 1;
+    pub const MARK: u8 = 2;
+    pub const SETTLED: u8 = 3;
+    pub const SET_TEXT: u8 = 4;
+    pub const SUBMIT: u8 = 5;
+    pub const TURN: u8 = 6;
+    pub const REST: u8 = 7;
+    pub const SELECT: u8 = 8;
+    pub const CANCEL: u8 = 9;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

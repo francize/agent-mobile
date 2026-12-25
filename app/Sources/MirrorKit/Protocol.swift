@@ -97,6 +97,26 @@ public struct AgentError: Equatable, Sendable {
     public init(code: AgentErrorCode, message: String) { self.code = code; self.message = message }
 }
 
+/// What a person allowed an outside agent, one that came through `agent-mobile mcp`.
+public enum AgentLevel: String, Codable, Sendable { case view, act }
+
+/// Why a tool did not do it. `code` is one of the list in docs/mcp.md.
+public struct ToolError: Codable, Equatable, Sendable, Error {
+    public var code: String
+    /// For the agent: what happened and what to do next.
+    public var message: String
+    public var data: JSON?
+    public init(code: String, message: String, data: JSON? = nil) {
+        self.code = code; self.message = message; self.data = data
+    }
+}
+
+/// `text` is one line for people.
+public enum ToolResult: Equatable, Sendable {
+    case done(JSON, text: String)
+    case failed(ToolError)
+}
+
 public enum LoginEvent: Equatable, Sendable {
     case waiting(URL)
     case done, cancelled
@@ -137,6 +157,11 @@ public enum HelperCommand: Equatable, Sendable {
     case agentResize(width: Int, height: Int)
     /// Written with its raw payload by `HelperClient.sendVideo`.
     case video(timestamp: UInt64, key: Bool, length: Int)
+    /// An outside agent may use the phone from now on, or again after a person took over.
+    case outsideStart(grant: UInt64, level: AgentLevel)
+    case outsideStop
+    /// One tool. Answered by exactly one `outsideResult` with the same id.
+    case outsideCall(id: UInt64, grant: UInt64, tool: String, args: JSON)
     /// Android: bring the picture. Answered by `screen` events.
     case screenStart(id: String)
     case screenStop
@@ -164,6 +189,11 @@ public enum HelperEvent: Equatable, Sendable {
     case keyframeNeeded
     case mic(on: Bool, error: String?)
     case micLevel(Double)
+    case outsideResult(id: UInt64, grant: UInt64, ToolResult)
+    /// A person took over, or the phone is gone. The grant is worth nothing any more.
+    case outsideRevoked(grant: UInt64)
+    /// With the grant of the call that this finger belongs to.
+    case outsideTouch(grant: UInt64, TouchPhase, x: Double, y: Double)
     case screen(AndroidScreenState)
     /// The phone did not take the text that the user pasted.
     case pasteRefused

@@ -106,6 +106,13 @@ pub enum Unavailable {
     Error,
 }
 
+/// Bytes of the longest text that a phone gets by its clipboard.
+pub const LONGEST_PASTE: usize = 8192;
+
+/// The picture has another shape, and an iPhone is still being asked how it is turned. The next
+/// touch may work.
+pub const TURNING: &str = "the screen is turning";
+
 /// Why something the user asked for was not done on the iPhone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

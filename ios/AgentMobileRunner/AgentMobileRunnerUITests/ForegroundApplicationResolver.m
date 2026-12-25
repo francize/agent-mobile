@@ -74,21 +74,23 @@
   return [processIdentifier isKindOfClass:NSNumber.class] ? processIdentifier : nil;
 }
 
-+ (nullable NSNumber *)onScreenProcessIdentifier
++ (nullable id)daemonProxy
 {
   Class daemonSessionClass = NSClassFromString(@"XCTRunnerDaemonSession");
   id daemonSession = [self resultOfSelectorNamed:@"sharedSession"
                                         onTarget:daemonSessionClass];
-  id daemonProxy = [self resultOfSelectorNamed:@"daemonProxy" onTarget:daemonSession];
+  return [self resultOfSelectorNamed:@"daemonProxy" onTarget:daemonSession];
+}
+
++ (nullable NSNumber *)processIdentifierAtPoint:(CGPoint)detectionPoint
+{
+  id daemonProxy = [self daemonProxy];
   SEL selector = NSSelectorFromString(@"_XCT_requestElementAtPoint:reply:");
   NSMethodSignature *signature = [daemonProxy methodSignatureForSelector:selector];
   if (nil == signature || signature.numberOfArguments < 4) {
     return nil;
   }
 
-  CGSize screenSize = UIScreen.mainScreen.bounds.size;
-  CGFloat pointDistance = MIN(screenSize.width, screenSize.height) * (CGFloat)0.2;
-  CGPoint detectionPoint = CGPointMake(pointDistance, pointDistance);
   dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
   __block NSNumber *detectedProcessIdentifier = nil;
   id reply = [^(id element, NSError *error) {
@@ -112,6 +114,40 @@
   return detectedProcessIdentifier;
 }
 
++ (nullable XCUIApplication *)applicationAtPoint:(CGPoint)point
+                                           among:(NSArray *)activeApplications
+                                         tracker:(id)tracker
+{
+  NSNumber *onScreenProcessIdentifier = [self processIdentifierAtPoint:point];
+  if (nil == onScreenProcessIdentifier) {
+    return nil;
+  }
+  for (id applicationElement in activeApplications) {
+    NSNumber *processIdentifier = [self processIdentifierForElement:applicationElement];
+    if ([processIdentifier isEqualToNumber:onScreenProcessIdentifier]) {
+      return [self applicationForProcessIdentifier:processIdentifier.intValue tracker:tracker];
+    }
+  }
+  return nil;
+}
+
++ (nullable XCUIApplication *)onScreenApplicationAmong:(NSArray *)activeApplications
+                                               tracker:(id)tracker
+{
+  CGSize screenSize = UIScreen.mainScreen.bounds.size;
+  CGFloat distance = MIN(screenSize.width, screenSize.height) * (CGFloat)0.2;
+  XCUIApplication *application = [self applicationAtPoint:CGPointMake(distance, distance)
+                                                    among:activeApplications
+                                                  tracker:tracker];
+  if (![[self bundleIdentifierOfApplication:application] isEqualToString:@"com.apple.springboard"]) {
+    return application;
+  }
+  // SpringBoard also draws the banner of a notification, which covers that point but not this one: at the edge, and
+  // above the keyboard on either side of the screen. The home screen covers both.
+  CGPoint below = CGPointMake(screenSize.width * (CGFloat)0.05, screenSize.height * (CGFloat)0.4);
+  return [self applicationAtPoint:below among:activeApplications tracker:tracker] ?: application;
+}
+
 + (nullable XCUIApplication *)foregroundApplication
 {
   @try {
@@ -125,20 +161,11 @@
       return nil;
     }
 
-    NSNumber *onScreenProcessIdentifier = activeApplications.count > 1
-        ? [self onScreenProcessIdentifier]
+    XCUIApplication *onScreenApplication = activeApplications.count > 1
+        ? [self onScreenApplicationAmong:activeApplications tracker:processTracker]
         : nil;
-    if (nil != onScreenProcessIdentifier) {
-      for (id applicationElement in activeApplications) {
-        NSNumber *processIdentifier = [self processIdentifierForElement:applicationElement];
-        if ([processIdentifier isEqualToNumber:onScreenProcessIdentifier]) {
-          XCUIApplication *application = [self applicationForProcessIdentifier:processIdentifier.intValue
-                                                                        tracker:processTracker];
-          if (nil != application) {
-            return application;
-          }
-        }
-      }
+    if (nil != onScreenApplication) {
+      return onScreenApplication;
     }
 
     // Match WDA's most-recent fallback when the on-screen point is unavailable.
@@ -158,6 +185,49 @@
     // public SpringBoard fallback so a compatibility change stays non-fatal.
   }
   return nil;
+}
+
++ (nullable NSString *)bundleIdentifierOfApplication:(XCUIApplication *)application
+{
+  @try {
+    id identifier = [self resultOfSelectorNamed:@"bundleID" onTarget:application];
+    return [identifier isKindOfClass:NSString.class] ? identifier : nil;
+  } @catch (__unused NSException *exception) {
+    return nil;
+  }
+}
+
++ (nullable NSString *)bundleIdentifierOfProcess:(int)processIdentifier
+{
+  @try {
+    id daemonProxy = [self daemonProxy];
+    SEL selector = NSSelectorFromString(@"_XCT_requestBundleIDForPID:reply:");
+    NSMethodSignature *signature = [daemonProxy methodSignatureForSelector:selector];
+    if (nil == signature || signature.numberOfArguments < 4) {
+      return nil;
+    }
+
+    dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+    __block NSString *found = nil;
+    id reply = [^(NSString *identifier, NSError *error) {
+      if (nil == error && [identifier isKindOfClass:NSString.class]) {
+        found = identifier;
+      }
+      dispatch_semaphore_signal(semaphore);
+    } copy];
+
+    NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+    invocation.target = daemonProxy;
+    invocation.selector = selector;
+    [invocation setArgument:&processIdentifier atIndex:2];
+    [invocation setArgument:&reply atIndex:3];
+    [invocation retainArguments];
+    [invocation invoke];
+    dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)NSEC_PER_SEC));
+    return found;
+  } @catch (__unused NSException *exception) {
+    return nil;
+  }
 }
 
 @end

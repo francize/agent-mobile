@@ -1,6 +1,7 @@
 //! The public face of one control connection.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 use tokio::task::JoinHandle;
@@ -9,6 +10,7 @@ use tokio::time::Instant;
 use crate::android::{AndroidLink, AndroidPhone};
 use crate::owner::{self, Phone};
 use crate::queue::{Action, Item, Queue};
+use crate::sim::{SimOptions, SimPhone};
 use crate::tunnel::{self, Failure};
 use crate::types::{Button, InputError, TouchPhase, Unavailable};
 
@@ -22,8 +24,9 @@ pub enum ControlEvent {
     Unavailable(Unavailable, String),
     /// Closed by the caller, or the connection failed.
     Closed,
-    /// A human touch, key, button or paste took over from an agent that was allowed to act.
-    AgentRevoked,
+    /// A human touch, key, button or paste took over from an agent that was allowed to act. With
+    /// the number of its grant: the next one may have been given by the time this is heard.
+    AgentRevoked(u64),
     /// The phone did not take the text that the human pasted.
     PasteRefused,
 }
@@ -47,9 +50,9 @@ impl ControlSession {
         Self::start(events, async { Ok(AndroidPhone(link)) })
     }
 
-    /// The same arbitration with no phone behind it.
+    /// The same arbitration with a simulated iPhone of its own. See `SimPhone::control`.
     pub fn simulated(events: UnboundedSender<ControlEvent>) -> Self {
-        Self::start(events, async { Ok(demo::DemoPhone) })
+        SimPhone::new(SimOptions::default()).control(events)
     }
 
     pub(crate) fn start<P: Phone>(
@@ -64,6 +67,7 @@ impl ControlSession {
     pub fn input(&self) -> InputHandle {
         InputHandle {
             queue: self.queue.clone(),
+            grant: None,
         }
     }
 
@@ -109,6 +113,8 @@ async fn drive<P: Phone>(
 #[derive(Debug, Clone)]
 pub struct InputHandle {
     queue: Arc<Queue>,
+    /// The only grant of the agent under which this one may act for it. `None`: any.
+    grant: Option<u64>,
 }
 
 impl InputHandle {
@@ -170,8 +176,33 @@ impl InputHandle {
     }
 
     /// The agent may act until the next human input. Not granted at first.
-    pub fn grant_agent(&self) {
-        self.queue.push(Item::Grant);
+    /// The handle that comes back ends with this grant: whoever still holds it when the next
+    /// one is given can do nothing with it.
+    pub fn grant_agent(&self) -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let grant = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+        self.queue.push(Item::Grant(grant));
+        Self {
+            queue: self.queue.clone(),
+            grant: Some(grant),
+        }
+    }
+
+    /// Its number. `None` for the handle of the session.
+    pub fn grant(&self) -> Option<u64> {
+        self.grant
+    }
+
+    /// Lifts the finger and the button of the agent and forgets the presses that are still to
+    /// come. It may go on acting. For whoever dropped one of the futures above half way.
+    pub fn agent_lets_go(&self) {
+        self.queue.push(Item::LetGo { grant: self.grant });
+    }
+
+    /// Whether a human did something since the last grant that ends it. True at once, and `AgentRevoked` follows
+    /// when the phone has heard of it.
+    pub fn is_taken(&self) -> bool {
+        self.queue.is_taken()
     }
 
     /// Lifts the agent's finger and refuses it. No `AgentRevoked`: the caller knows.
@@ -191,42 +222,10 @@ impl InputHandle {
         self.queue.push(Item::Agent {
             action,
             at: Instant::now(),
+            grant: self.grant,
             reply,
         });
         result.await.unwrap_or(Err(InputError::NotConnected))
-    }
-}
-
-mod demo {
-    use futures_util::future::BoxFuture;
-
-    use crate::orientation::{Orientation, PanelPoint};
-    use crate::owner::Phone;
-
-    pub struct DemoPhone;
-
-    impl Phone for DemoPhone {
-        async fn touch(&mut self, _: bool, _: PanelPoint, _: u64) -> Result<(), String> {
-            Ok(())
-        }
-        async fn key(&mut self, _: u16, _: bool) -> Result<(), String> {
-            Ok(())
-        }
-        async fn button(&mut self, _: u16, _: bool) -> Result<(), String> {
-            Ok(())
-        }
-        async fn set_clipboard(&mut self, _: &str) -> Result<(), String> {
-            Ok(())
-        }
-        fn landscape(&self) -> BoxFuture<'static, Orientation> {
-            Box::pin(std::future::ready(Orientation::Left))
-        }
-        fn orientation(&self) -> BoxFuture<'static, Option<Orientation>> {
-            Box::pin(std::future::ready(Some(Orientation::Left)))
-        }
-        fn lost(&self) -> BoxFuture<'static, ()> {
-            Box::pin(std::future::pending())
-        }
     }
 }
 
@@ -242,6 +241,7 @@ mod tests {
         check(crate::probe_report());
         let handle = InputHandle {
             queue: Arc::new(Queue::new()),
+            grant: None,
         };
         check(handle.agent_touch(TouchPhase::Down, 0.5, 0.5));
     }

@@ -36,6 +36,17 @@ final class AgentTests: AppTestCase {
         XCTAssertLessThan(commands().firstIndex(of: "skydive.resume")!, commands().firstIndex { $0.hasPrefix("skydive.resize") }!)
         XCTAssertEqual(commands().filter { $0.hasPrefix("skydive.start") }.count, 1)
     }
+    /// While Skydive works the person often reads something in another app.
+    func testTheFirstClickFromAnotherAppTakesOverWhileTheAIActs() async throws {
+        try await open("acting")
+        let window = openWindow()
+        defer { window.close() }
+        try await until("screen") { (self.model.screen?.bounds.width ?? 0) > 100 && self.model.agentIsBusy }
+        try clickPicture(in: window)
+        XCTAssertEqual(model.bar.state, .paused)
+        let c = try await flush()
+        XCTAssertEqual(c.suffix(3), ["skydive.pause", "touch.down", "touch.up"])
+    }
     func testSubmitSendsTrimmedTextOnceAndLogsIt() async throws {
         try await open()
         model.prompt = "  "
@@ -193,10 +204,10 @@ final class AgentTests: AppTestCase {
         func step(_ dy: Double) { model.scroll(.wheel, dx: 0, dy: dy, anchor: CGPoint(x: 0.5, y: 0.5), viewSize: CGSize(width: 300, height: 650)) }
         for _ in 0..<4 { step(1.6); model.lastWheel -= 2 }
         XCTAssertNotEqual(model.bar.state, .paused, "steps far apart are no scroll")
-        step(1.6); step(1.6)
+        for _ in 0..<4 { step(1.6) }
         XCTAssertNotEqual(model.bar.state, .paused)
         step(1.6)
-        XCTAssertEqual(model.bar.state, .paused, "more than 4 pt")
+        XCTAssertEqual(model.bar.state, .paused, "far enough for a finger")
         for _ in 0..<5 { step(1.6) }
         let c = try await flush()
         XCTAssertLessThan(try XCTUnwrap(c.firstIndex(of: "skydive.pause")), try XCTUnwrap(c.firstIndex(of: "touch.down")), "the list follows")
@@ -206,13 +217,13 @@ final class AgentTests: AppTestCase {
         try await until("acting") { if case .acting = self.model.bar.state { true } else { false } }
         let view = CGSize(width: 300, height: 650), at = CGPoint(x: 0.5, y: 0.5)
         model.scroll(.began, dx: 0, dy: 0, anchor: at, viewSize: view)
-        model.scroll(.changed, dx: 0, dy: 3, anchor: at, viewSize: view)
+        model.scroll(.changed, dx: 0, dy: 7, anchor: at, viewSize: view)
         XCTAssertNotEqual(model.bar.state, .paused)
         model.scroll(.ended, dx: 0, dy: 0, anchor: at, viewSize: view)
         XCTAssertNotEqual(model.bar.state, .paused, "the palm lifts")
         model.scroll(.began, dx: 0, dy: 0, anchor: at, viewSize: view)
-        model.scroll(.changed, dx: 0, dy: 4.5, anchor: at, viewSize: view)
-        XCTAssertEqual(model.bar.state, .paused, "more than 4 pt")
+        model.scroll(.changed, dx: 0, dy: 8, anchor: at, viewSize: view)
+        XCTAssertEqual(model.bar.state, .paused, "far enough for a finger")
         for _ in 0..<5 { model.scroll(.changed, dx: 0, dy: 10, anchor: at, viewSize: view) }
         XCTAssertEqual(model.bar.state, .paused)
         model.scroll(.ended, dx: 0, dy: 0, anchor: at, viewSize: view)

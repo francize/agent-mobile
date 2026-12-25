@@ -8,6 +8,12 @@ struct Toast: Equatable {
     var file: URL?
 }
 
+struct Recording: Equatable {
+    var file: URL
+    /// It ended by itself, and what came after that is missing.
+    var isPartial = false
+}
+
 /// Screenshots, recordings, messages and what the window shows.
 extension AppModel {
     static let toastSeconds: TimeInterval = 5
@@ -38,26 +44,49 @@ extension AppModel {
             Task { await finishRecording() }
             return
         }
+        beginRecording()
+    }
+
+    /// `agent`: the connection of the one that asked for it, if it was not the person.
+    func beginRecording(for agent: Int? = nil) {
         guard isLive else { return }
         do {
             try pipeline.startRecording(to: output.file(extension: "mov"))
+            recordingOwner = agent
+            if agent != nil { agentRecording = nil }
             startRecordingClock()
         } catch {
             showFailure("toast.recording.failed", error)
         }
     }
 
+    /// Returns when the file is complete, also if somebody else has just ended the recording.
     func finishRecording() async {
-        guard isRecording else { return }
+        guard isRecording else { return await recordingEnd?.value ?? () }
         recordingClock?.invalidate()
         recordingClock = nil
         recordingSeconds = nil
+        let owner = recordingOwner
+        recordingOwner = nil
+        let end = Task {
+            let made = await saveRecording()
+            if let owner { agentRecording = AgentRecording(owner: owner, made: made) }
+        }
+        recordingEnd = end
+        await end.value
+    }
+
+    private func saveRecording() async -> Recording? {
         do {
-            show(Toast(message: L("toast.recording"), file: try await pipeline.stopRecording()))
+            let file = try await pipeline.stopRecording()
+            show(Toast(message: L("toast.recording"), file: file))
+            return Recording(file: file)
         } catch ScreenRecorderError.partial(let file) {
             show(Toast(message: L("toast.recording.partial"), isError: true, file: file))
+            return Recording(file: file, isPartial: true)
         } catch {
             showFailure("toast.recording.failed", error)
+            return nil
         }
     }
 

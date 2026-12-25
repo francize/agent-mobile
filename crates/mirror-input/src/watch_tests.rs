@@ -316,15 +316,20 @@ fn unknown_models_have_no_marketing_name() {
 
 #[test]
 fn simulated_list_is_there_at_once() {
-    let list = DeviceWatcher::simulated();
-    assert!(list.has_changed().unwrap(), "the sender must stay alive");
-    let devices = list.borrow();
-    assert_eq!(devices.len(), 1);
-    assert_eq!(devices[0].name, "Demo iPhone");
-    assert_eq!(
-        (devices[0].support, devices[0].trust),
-        (Support::Supported, Trust::Trusted)
-    );
+    for (platform, name) in [
+        (Platform::Ios, "Demo iPhone"),
+        (Platform::Android, "Demo Android"),
+    ] {
+        let list = DeviceWatcher::simulated(platform);
+        assert!(list.has_changed().unwrap(), "the sender must stay alive");
+        let devices = list.borrow();
+        assert_eq!(devices.len(), 1);
+        assert_eq!((devices[0].platform, &*devices[0].name), (platform, name));
+        assert_eq!(
+            (devices[0].support, devices[0].trust),
+            (Support::Supported, Trust::Trusted)
+        );
+    }
 }
 
 /// A server on this machine that answers one request.

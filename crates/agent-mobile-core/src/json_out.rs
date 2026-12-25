@@ -29,12 +29,12 @@ pub fn json_err(message: impl Into<String>) -> Value {
 }
 
 /// Preserve the stable JSON envelope while making platform capability errors
-/// machine-readable for CLI/MCP callers.
+/// machine-readable for callers.
 pub fn json_device_err(error: &DeviceError) -> Value {
     let code = match error {
         DeviceError::Unsupported(_) => "unsupported",
         DeviceError::NotFound(_) => "device_not_found",
-        DeviceError::Message(_) | DeviceError::Other(_) => "device_error",
+        DeviceError::Message(_) | DeviceError::Runner(_) | DeviceError::Other(_) => "device_error",
     };
     json!({
         "success": false,

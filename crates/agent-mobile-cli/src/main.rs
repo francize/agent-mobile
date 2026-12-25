@@ -14,8 +14,10 @@ use agent_mobile_core::serve::{
 };
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
+
+mod mcp;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -149,18 +151,8 @@ enum Commands {
     },
     /// Close this session's daemon
     Close,
-    /// Public MCP server over stdio for external coding agents (ADR 0009)
-    Mcp {
-        /// Capability profile: observe (default) | interact | privileged
-        #[arg(long, default_value = "observe", env = "AGENT_MOBILE_MCP_PROFILE")]
-        profile: String,
-        /// Expose the raw `shell` tool
-        #[arg(long = "allow-shell")]
-        allow_shell: bool,
-        /// Directory that install/push/pull may read and write
-        #[arg(long = "host-root")]
-        host_root: Option<PathBuf>,
-    },
+    /// MCP server on stdio, for agents that use the phone in the AgentMobile app
+    Mcp,
     /// Start local device sidecar (JSON API + WS + shared device)
     Serve {
         #[arg(long, default_value = "127.0.0.1")]
@@ -264,9 +256,15 @@ fn main() {
                 .add_directive("agent_mobile=info".parse().unwrap_or_default()),
         )
         .with_writer(std::io::stderr)
+        // It would report a broken stderr on stderr, and that panics. A daemon whose log nobody
+        // reads any more must still come to its end.
+        .log_internal_errors(false)
         .try_init();
 
     let cli = Cli::parse();
+    if matches!(cli.command, Commands::Mcp) {
+        std::process::exit(mcp::run());
+    }
     let as_json = cli.json;
 
     let code = match run(cli, as_json) {
@@ -281,108 +279,6 @@ fn main() {
         }
     };
     std::process::exit(code);
-}
-
-/// Bind one device, take its lease, and serve MCP on stdio until EOF.
-fn run_mcp(
-    serial: Option<String>,
-    session: Option<String>,
-    profile: &str,
-    allow_shell: bool,
-    host_root: Option<PathBuf>,
-) -> anyhow::Result<i32> {
-    use agent_mobile_core::cli::run_devices_json;
-    use agent_mobile_core::mcp::{
-        run_stdio, DaemonBackend, DeviceLease, Policy, Profile, ToolService,
-    };
-    use agent_mobile_core::serve::daemon_root;
-
-    let profile = Profile::parse(profile).ok_or_else(|| {
-        anyhow::anyhow!("unknown profile {profile}; use observe|interact|privileged")
-    })?;
-    let host_root = match host_root {
-        Some(root) => Some(
-            root.canonicalize()
-                .map_err(|error| anyhow::anyhow!("--host-root {}: {error}", root.display()))?,
-        ),
-        None => None,
-    };
-    let serial = match serial {
-        Some(serial) => serial,
-        None => {
-            let listed = run_devices_json();
-            let devices = listed
-                .get("data")
-                .and_then(|data| data.get("devices"))
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            // Phase 1 binds Android (or the fake device) only; iOS is not a candidate.
-            let serials: Vec<String> = devices
-                .iter()
-                .filter(|device| {
-                    device
-                        .get("state")
-                        .and_then(Value::as_str)
-                        .unwrap_or("device")
-                        == "device"
-                })
-                .filter(|device| {
-                    let platform = device
-                        .get("platform")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    platform == "android" || platform == "fake"
-                })
-                .filter_map(|device| device.get("serial").and_then(Value::as_str))
-                .map(str::to_owned)
-                .collect();
-            match serials.as_slice() {
-                [only] => only.clone(),
-                [] => anyhow::bail!("DEVICE_UNAVAILABLE: no connected device; pass --serial"),
-                many => anyhow::bail!(
-                    "DEVICE_UNAVAILABLE: {} devices connected; pass --serial",
-                    many.len()
-                ),
-            }
-        }
-    };
-    let home = daemon_root();
-    let lease = DeviceLease::acquire(&home, &serial)
-        .map_err(|message| anyhow::anyhow!("DEVICE_BUSY: {message}"))?;
-    let session = session.unwrap_or_else(|| format!("mcp-{serial}"));
-    let policy = Policy {
-        profile,
-        allow_shell,
-        host_root,
-    };
-    tracing::info!(
-        serial = %serial,
-        session = %session,
-        profile = profile.as_str(),
-        allow_shell,
-        lease = %lease.path().display(),
-        "agent-mobile mcp serving on stdio"
-    );
-    let service = ToolService::new(
-        Box::new(DaemonBackend::new(serial.clone(), session.clone())),
-        policy,
-        home.join("mcp-shots"),
-    );
-    // SIGINT/SIGTERM from the client: restore the user's IME, then exit.
-    // SIGKILL cannot be intercepted and leaves the bundled IME active.
-    let ime_slot = service.ime_slot();
-    let handler_backend = DaemonBackend::new(serial, session);
-    let _ = ctrlc::set_handler(move || {
-        if let Some(original) = ime_slot.lock().clone() {
-            agent_mobile_core::mcp::restore_ime_via(&handler_backend, &original);
-        }
-        std::process::exit(130);
-    });
-    run_stdio(service)?;
-    drop(lease);
-    Ok(0)
 }
 
 fn rpc_for_session(serial: Option<&str>, session: &str, verb: &str, params: Value) -> Value {
@@ -510,7 +406,11 @@ fn run(cli: Cli, prefer_json: bool) -> anyhow::Result<i32> {
                     owner_shutdown,
                 )
                 .await?;
-                eprintln!("agent-mobile serve on http://{host}:{actual}/");
+                // Not `eprintln!`, which panics when nobody reads it any more.
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "agent-mobile serve on http://{host}:{actual}/"
+                );
                 Ok::<(), anyhow::Error>(())
             })?;
             Ok(0)
@@ -541,7 +441,9 @@ fn run(cli: Cli, prefer_json: bool) -> anyhow::Result<i32> {
                     p12_password_env: Some(p12_password_env),
                     dry_run,
                 })?;
-                Ok(emit(json_ok(data), "iOS Runner built".into()))
+                // Without words, the plan itself is printed.
+                let done = if dry_run { "" } else { "iOS Runner built" };
+                Ok(emit(json_ok(data), done.into()))
             }
             IosCmd::Runner {
                 action: IosRunnerCmd::Install { path },
@@ -585,7 +487,7 @@ fn run(cli: Cli, prefer_json: bool) -> anyhow::Result<i32> {
                     Ok(report) => json_ok(report),
                     Err(error) => json_device_err(&error),
                 };
-                Ok(emit(value, "iOS doctor complete".into()))
+                Ok(emit(value, String::new()))
             }
         },
         Commands::Doctor => {
@@ -841,17 +743,7 @@ fn run(cli: Cli, prefer_json: bool) -> anyhow::Result<i32> {
             };
             Ok(emit(v, "state ok".into()))
         }
-        Commands::Mcp {
-            profile,
-            allow_shell,
-            host_root,
-        } => run_mcp(
-            serial.clone(),
-            cli.session.clone(),
-            &profile,
-            allow_shell,
-            host_root,
-        ),
+        Commands::Mcp => unreachable!("main serves it, without a session"),
     }
 }
 

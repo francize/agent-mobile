@@ -139,7 +139,10 @@ extension AppModel {
     func agent(_ input: AIBarMachine.Input) {
         let before = bar.state
         let wasStreaming = bar.isStreaming
-        for effect in bar.handle(input, now: uptime()) { perform(effect) }
+        let effects = bar.handle(input, now: uptime())
+        // First, so that Skydive and an outside agent never both drive the phone.
+        if (before == .closed) != (bar.state == .closed) { tellOutside(.skydive(isOpen: bar.state != .closed)) }
+        effects.forEach(perform)
         syncEncoder()
         if bar.state != before { logTransition(from: before) }
         if bar.isStreaming != wasStreaming { readLimits() }

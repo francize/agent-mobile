@@ -60,11 +60,15 @@ impl DeviceWatcher {
         receiver
     }
 
-    /// One demo iPhone, no hardware.
-    pub fn simulated() -> watch::Receiver<Vec<DeviceSummary>> {
-        static DEMO: LazyLock<watch::Sender<Vec<DeviceSummary>>> =
-            LazyLock::new(|| watch::Sender::new(vec![demo_phone()]));
-        let mut receiver = DEMO.subscribe();
+    /// One demo phone of this kind, no hardware.
+    pub fn simulated(platform: Platform) -> watch::Receiver<Vec<DeviceSummary>> {
+        type List = LazyLock<watch::Sender<Vec<DeviceSummary>>>;
+        static IPHONE: List = LazyLock::new(|| watch::Sender::new(vec![demo_phone()]));
+        static ANDROID: List = LazyLock::new(|| watch::Sender::new(vec![demo_android()]));
+        let mut receiver = match platform {
+            Platform::Ios => IPHONE.subscribe(),
+            Platform::Android => ANDROID.subscribe(),
+        };
         receiver.mark_changed();
         receiver
     }
@@ -78,6 +82,20 @@ fn demo_phone() -> DeviceSummary {
         model: "iPhone 14 Plus".into(),
         product_type: "iPhone14,8".into(),
         os_version: "27.3".into(),
+        support: Support::Supported,
+        trust: Trust::Trusted,
+    }
+}
+
+/// The tests of the app know it by the same id.
+fn demo_android() -> DeviceSummary {
+    DeviceSummary {
+        id: "DROID-0001".into(),
+        platform: Platform::Android,
+        name: "Demo Android".into(),
+        model: "Example Phone".into(),
+        product_type: String::new(),
+        os_version: "13".into(),
         support: Support::Supported,
         trust: Trust::Trusted,
     }

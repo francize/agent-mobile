@@ -4,8 +4,14 @@ mod android;
 mod fake;
 mod image_compare;
 mod ios;
+mod ios_client;
+pub mod ios_crash;
 mod ios_host;
 pub mod ios_pairing;
+mod ios_session;
+#[cfg(any(test, feature = "testing"))]
+pub mod ios_testing;
+mod ios_usb;
 mod png;
 mod traits;
 mod ui_xml;
@@ -18,9 +24,16 @@ pub use ios::{
     map_ios_control_tree, validate_ios_video_frame, IosAttachment, IosDevice, IosDoctorReport,
     IosHostStack, IosScreenMetrics, IosSigningConfig, IosTransportBackend,
 };
+pub use ios_client::{
+    typing_time, RunnerApp, RunnerCaller, RunnerClient, RunnerElement, RunnerElementInfo,
+    RunnerField, RunnerRect, RunnerRefusal, RunnerScreen, RunnerTyped,
+};
 pub use ios_host::{
-    configured_ios_host, default_ios_host, ios_transport_backend, ConfiguredIosHostStack,
-    IdeviceHostStack,
+    configured_ios_host, default_ios_host, ios_transport_backend, is_runner_app,
+    ConfiguredIosHostStack, IdeviceHostStack,
+};
+pub use ios_session::{
+    LeftFront, PhoneStream, RunnerError, RunnerPhone, RunnerProcesses, RUNNER_VERSION,
 };
 pub use png::{image_dimensions, jpeg_dimensions, png_dimensions};
 pub use traits::{

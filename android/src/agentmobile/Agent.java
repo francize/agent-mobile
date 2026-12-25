@@ -2,6 +2,7 @@ package agentmobile;
 
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
+import android.os.Looper;
 import android.util.Log;
 
 /** Runs as the shell user under app_process, for one connection. args: socket name, ["stale"]. */
@@ -9,8 +10,11 @@ public final class Agent {
     static final String TAG = "agent-mobile";
     private static final long NOBODY_CAME_MS = 10_000;
 
+    @SuppressWarnings("deprecation") // The system prepares it only for apps.
     public static void main(String[] args) throws Exception {
         Thread.setDefaultUncaughtExceptionHandler((thread, e) -> quit("uncaught", e));
+        // From Android 15 on, reading the controls of the screen needs a main looper.
+        Looper.prepareMainLooper();
         Input input = new Input();
         // The last process died while it held a finger. The system still shows it as down.
         if (args.length > 1) input.cancelStale();
@@ -18,8 +22,11 @@ public final class Agent {
         int uid = host.getPeerCredentials().getUid();
         if (uid != 0 && uid != 2000) quit("refused uid " + uid, null);
         RecordClient client = new RecordClient(host, input, new Clipboard(input));
-        client.run();
-        quit("host left", null);
+        new Thread(() -> {
+            client.run();
+            quit("host left", null);
+        }, "reader").start();
+        Looper.loop();
     }
 
     /** Only one client ever: the name is free again as soon as it is there. */

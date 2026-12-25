@@ -15,11 +15,18 @@ enum RunnerRouteError: LocalizedError {
 }
 
 final class GestureRouter {
+    private static let springboardID = "com.apple.springboard"
+    /// Of this start only, so that the host notices an answer from a Runner that an earlier session left behind.
+    private let token: String
     // Resolve what is actually visible before any explicit launch route. Home,
     // launch, and terminate keep this handle current after foreground changes.
     private var activeApplication =
         ForegroundApplicationResolver.foregroundApplication()
-        ?? XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        ?? XCUIApplication(bundleIdentifier: GestureRouter.springboardID)
+
+    init(token: String) {
+        self.token = token
+    }
 
     let supportedRoutes: Set<String> = [
         "/runner/tap",
@@ -33,6 +40,11 @@ final class GestureRouter {
         "/runner/screenshot",
         "/runner/getUITree",
         "/runner/deviceInfo",
+        "/runner/hello",
+        "/runner/bringBack",
+        "/runner/setOrientation",
+        "/runner/enterText",
+        "/runner/submit",
     ]
 
     func handle(method: String, params: [String: Any]) throws -> Any {
@@ -89,9 +101,20 @@ final class GestureRouter {
         case "/runner/screenshot":
             return XCUIScreen.main.screenshot().pngRepresentation.base64EncodedString()
         case "/runner/getUITree":
-            return controlTree()
+            return try controlTree()
         case "/runner/deviceInfo":
             return deviceInfo()
+        case "/runner/hello":
+            return ["version": RunnerVersion.number, "token": token]
+        case "/runner/bringBack":
+            bringBack(params)
+            return ["ok": true]
+        case "/runner/setOrientation":
+            return try AgentRoutes.setOrientation(params, on: self)
+        case "/runner/enterText":
+            return try AgentRoutes.enterText(params, on: self)
+        case "/runner/submit":
+            return try AgentRoutes.submit(params, on: self)
         default:
             throw RunnerRouteError.unsupported("unknown method \(method)")
         }
@@ -139,49 +162,33 @@ final class GestureRouter {
         }
     }
 
-    private func controlTree() -> [String: Any] {
-        let root = node(activeApplication, id: "root", includeChildren: false)
-        let children = activeApplication.descendants(matching: .any).allElementsBoundByIndex
-            .filter { $0.exists }
-            .prefix(2_000)
-            .enumerated()
-            .map { index, element in
-                node(element, id: element.identifier.isEmpty ? "node-\(index)" : element.identifier, includeChildren: false)
-            }
-        var result = root
-        result["children"] = children
-        return result
+    private func controlTree() throws -> [String: Any] {
+        let screen = try readScreen()
+        var tree = ControlTree.encode(screen)
+        let bundleID = ForegroundApplicationResolver.bundleIdentifier(of: activeApplication)
+        tree["app"] = ["id": bundleID ?? "", "name": screen.label.withoutHalves]
+        return tree
     }
 
-    private func node(_ element: XCUIElement, id: String, includeChildren: Bool) -> [String: Any] {
-        let frame = element.frame
-        var info: [String: Any] = [
-            "type": String(describing: element.elementType),
-            "rect": [
-                "left": frame.origin.x,
-                "top": frame.origin.y,
-                "width": frame.size.width,
-                "height": frame.size.height,
-            ],
-            "identifier": element.identifier,
-            "label": element.label,
-            "value": element.value.map { String(describing: $0) } ?? "",
-            "enabled": element.isEnabled,
-            "visible": element.exists && !frame.isEmpty,
-            "selected": element.isSelected,
-        ]
-        if element.elementType == .switch {
-            let value = element.value.map { String(describing: $0).lowercased() } ?? ""
-            info["checked"] = value == "1" || value == "true" || value == "on"
+    /// Starting the Runner may put it in front. Then the host tells which process was there before, if it knows, and
+    /// otherwise the home screen is the place that shows nothing of the Runner. iOS 27 leaves the app of the user where
+    /// it is, so there is nothing to bring back.
+    private func bringBack(_ params: [String: Any]) {
+        if UIApplication.shared.applicationState == .background { return }
+        let process = (params["pid"] as? NSNumber)?.int32Value
+        let bundleID = process.flatMap(ForegroundApplicationResolver.bundleIdentifier(ofProcess:))
+        if let bundleID, bundleID != Self.springboardID {
+            let application = XCUIApplication(bundleIdentifier: bundleID)
+            application.activate()
+            activeApplication = application
+            if application.state == .runningForeground { return }
         }
-        return [
-            "elem_id": id,
-            "elem_info": info,
-        ]
+        XCUIDevice.shared.press(.home)
+        activeApplication = springboard()
     }
 
     private func springboard() -> XCUIApplication {
-        XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIApplication(bundleIdentifier: Self.springboardID)
     }
 
     private func deviceInfo() -> [String: Any] {
@@ -210,5 +217,64 @@ final class GestureRouter {
             throw RunnerRouteError.invalidArguments("missing \(key)")
         }
         return value
+    }
+}
+
+extension GestureRouter: AgentPhone {
+    /// Nothing tells the Runner about an application switch it did not make, so every read looks at the screen again.
+    func readScreen() throws -> XCUIElementSnapshot {
+        activeApplication = ForegroundApplicationResolver.foregroundApplication() ?? activeApplication
+        return try activeApplication.snapshot()
+    }
+
+    func typeText(_ text: String) {
+        activeApplication.withoutWaiting { $0.typeText(text) }
+    }
+
+    func selectAllAndDelete() {
+        activeApplication.withoutWaiting {
+            $0.typeKey("a", modifierFlags: .command)
+            // As a key it does nothing on a web page.
+            $0.typeText(XCUIKeyboardKey.delete.rawValue)
+        }
+    }
+
+    var isLandscape: Bool? {
+        let orientation = XCUIDevice.shared.orientation
+        return orientation.isValidInterfaceOrientation ? orientation.isLandscape : nil
+    }
+
+    /// XCTest waits after it until nothing moves in the app, up to a minute, and in Safari that took all of it.
+    /// Whoever calls this looks at the screen instead.
+    ///
+    /// Not public in XCTest. Without it, XCTest waits.
+    func turn(landscape: Bool) {
+        let wanted: UIDeviceOrientation = landscape ? .landscapeLeft : .portrait
+        typealias Update = @convention(c) (NSObject, Selector, Int, @escaping @convention(block) (Bool, NSError?) -> Void) -> Void
+        let owner = NSSelectorFromString("deviceEventAndStateInterface")
+        let update = NSSelectorFromString("updateDeviceOrientation:completion:")
+        guard XCUIDevice.shared.responds(to: owner),
+            let phone = XCUIDevice.shared.perform(owner)?.takeUnretainedValue() as? NSObject,
+            phone.responds(to: update), let method = phone.method(for: update)
+        else {
+            XCUIDevice.shared.orientation = wanted
+            return
+        }
+        unsafeBitCast(method, to: Update.self)(phone, update, wanted.rawValue) { _, _ in }
+    }
+}
+
+extension XCUIApplication {
+    /// XCTest waits until nothing moves in the app, before it does something and after it, up to a minute each time.
+    /// In an app that plays a video, one word took two minutes. Whoever calls this looks at the screen instead.
+    ///
+    /// Not public in XCTest. Without it, XCTest waits.
+    func withoutWaiting(_ work: @escaping (XCUIApplication) -> Void) {
+        typealias Perform = @convention(c) (XCUIApplication, Selector, UInt32, @convention(block) () -> Void) -> Void
+        let names = ["_performWithInteractionOptions:block:", "performWithInteractionOptions:block:"]
+        let known = names.map(NSSelectorFromString).first { responds(to: $0) }
+        guard let known, let perform = method(for: known) else { return work(self) }
+        let skipWaitBefore: UInt32 = 1, skipWaitAfter: UInt32 = 2
+        unsafeBitCast(perform, to: Perform.self)(self, known, skipWaitBefore | skipWaitAfter) { work(self) }
     }
 }

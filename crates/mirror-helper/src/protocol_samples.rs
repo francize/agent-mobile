@@ -3,7 +3,7 @@
 use mirror_input::{
     Button, DeviceSummary, Platform, SetupError, Support, TouchPhase, Trust, Unavailable,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use skydive_session::limits::LimitWindow;
 use skydive_session::{ActionName, ActionStatus, ErrorCode};
 
@@ -76,6 +76,17 @@ fn commands_parse() {
             turn: 3,
         },
         Command::Button { name: Button::Back },
+        Command::AgentStart {
+            grant: 7,
+            level: Level::Act,
+        },
+        Command::AgentStop,
+        Command::AgentCall {
+            id: 3,
+            grant: 7,
+            tool: "tap_text".into(),
+            args: json!({ "text": "蓝牙" }),
+        },
         Command::ImageInstall {
             udid: udid(),
             dir: "/tmp/example/Restore".into(),
@@ -203,6 +214,31 @@ fn events_serialize() {
             detail: Some("device offline".into()),
         },
         Event::PasteRefused,
+        Event::AgentResult {
+            id: 3,
+            grant: 7,
+            ok: Some(json!({ "sent": true, "changed": true })),
+            text: Some("Tapped “蓝牙” (switch). It is on.".into()),
+            error: None,
+        },
+        Event::AgentResult {
+            id: 4,
+            grant: 7,
+            ok: None,
+            text: None,
+            error: Some(CallError {
+                code: "NOT_FOUND".into(),
+                message: "Nothing on the screen says that.".into(),
+                data: Some(json!({ "candidates": [] })),
+            }),
+        },
+        Event::AgentRevoked { grant: 7 },
+        Event::OutsideTouch {
+            grant: 7,
+            phase: TouchPhase::Down,
+            x: 0.5,
+            y: 0.25,
+        },
         Event::ImageInstall {
             udid: "X".into(),
             error: None,

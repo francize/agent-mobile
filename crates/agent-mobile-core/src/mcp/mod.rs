@@ -1,18 +1,15 @@
-//! Public MCP server (ADR 0009): a stdio Model Context Protocol front end over
-//! the typed device-tool layer. It is a client of the CLI daemon session and
-//! never opens the device itself.
+//! `agent-mobile mcp`: a Model Context Protocol server on stdio, for agents outside of the app.
+//!
+//! It knows the protocol and what the tools are called. The phone, the consent of the person and
+//! every answer belong to the AgentMobile app, which it reaches through a socket. It keeps no
+//! state of the phone, so restarting it changes nothing. The contract is docs/mcp.md.
 
-pub mod backend;
-pub mod lease;
-pub mod policy;
-pub mod server;
-pub mod tools;
+mod args;
+mod error;
+mod launch;
+mod link;
+mod origin;
+mod server;
+mod tools;
 
-#[cfg(test)]
-mod service_tests;
-
-pub use backend::{Backend, DaemonBackend};
-pub use lease::DeviceLease;
-pub use policy::{Policy, Profile, Tier};
-pub use server::{run_stdio, McpServer};
-pub use tools::{restore_ime_via, ToolError, ToolService, CONTRACT_VERSION, ERROR_CODES};
+pub use server::run_stdio;

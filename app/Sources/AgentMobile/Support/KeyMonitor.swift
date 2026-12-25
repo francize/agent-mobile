@@ -1,8 +1,9 @@
 import AppKit
 import MirrorKit
 
-/// Keys that belong to the AI bar wherever the focus is: Esc and Option+Space. Also sees the end of a
-/// microphone press after its button has gone, and Command with the + key, which the menu takes only with Shift.
+/// Keys that belong to the AI bar wherever the focus is: Esc and Option+Space. Esc also refuses an outside agent. Also
+/// sees the end of a microphone press after its button has gone, and Command with the + key, which the menu takes only
+/// with Shift.
 @MainActor
 final class KeyMonitor {
     private enum Key { static let escape: UInt16 = 53, space: UInt16 = 49 }
@@ -42,9 +43,14 @@ final class KeyMonitor {
             model.zoomIn()
             return true
         }
-        // Before the phone and the AI bar: it is on top of both.
-        if event.keyCode == Key.escape, modifiers.isEmpty, model.showsLimits {
+        // Before the phone and the AI bar: they are on top of both.
+        if event.keyCode == Key.escape, modifiers.isEmpty, model.showsLimits || model.showsMcp {
             model.showsLimits = false
+            model.showsMcp = false
+            return true
+        }
+        if event.keyCode == Key.escape, modifiers.isEmpty, model.outside.asksYesOrNo, !event.isARepeat, !isMeantForPhone {
+            model.tellOutside(.refuse)
             return true
         }
         guard event.keyCode == Key.escape, modifiers.isEmpty, model.focus != .phone, !isComposing(event.window) else {
@@ -52,6 +58,9 @@ final class KeyMonitor {
         }
         return model.escape()
     }
+
+    /// It was on its way when the card came up. A yes has to wait for as long.
+    private var isMeantForPhone: Bool { model.focus == .phone && uptime() < model.questionCameUp + AgreeButton.grace }
 
     private func optionSpace(_ event: NSEvent) -> Bool {
         guard spaceIsDown || model.micIsAvailable else { return false }

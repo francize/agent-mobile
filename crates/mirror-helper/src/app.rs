@@ -14,11 +14,14 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 use tracing::{debug, warn};
 
+use crate::agent::{self, Call, Desk};
 use crate::backend::Backend;
 use crate::control::{Control, Target};
 use crate::login::{Login, Update};
 use crate::phone_video::PhoneVideo;
-use crate::protocol::{Command, ControlState, Event, LoginState, PROTOCOL, SessionState};
+use crate::protocol::{
+    CallError, Command, ControlState, Event, Level, LoginState, PROTOCOL, SessionState,
+};
 use crate::reader::{self, Inbound};
 use crate::screen::Screen;
 use crate::skydive::{Skydive, session};
@@ -26,6 +29,8 @@ use crate::writer;
 
 /// The app terminates the helper 2 s after closing stdin.
 const SHUTDOWN: Duration = Duration::from_millis(1700);
+/// Of that, for the Runner of an iPhone. The next start ends one that is left.
+const LAST_LOOK: Duration = Duration::from_millis(1500);
 const LAST_WORDS: Duration = Duration::from_millis(200);
 
 /// Protocol v1 on stdio until stdin ends, stdout breaks or a signal asks to stop.
@@ -74,6 +79,8 @@ struct App {
     skydive: Skydive,
     /// Skydive's picture of it.
     phone_video: Option<PhoneVideo>,
+    /// The outside agent. Never while Skydive runs.
+    desk: Desk,
     /// Size of the session to start when the current one has ended.
     restart: Option<(u32, u32)>,
     login: Option<Login>,
@@ -104,6 +111,7 @@ impl App {
             screen: Screen::new(out.clone()),
             skydive: Skydive::new(out.clone()),
             phone_video: None,
+            desk: Desk::new(out.clone()),
             restart: None,
             login: None,
             limits: None,
@@ -122,10 +130,14 @@ impl App {
                 event = self.control.next() => self.on_control(event),
                 message = inbound.recv() => match message {
                     Some(Inbound::Command(command)) => self.on_command(command),
+                    Some(Inbound::BadCall { id, grant, why }) => {
+                        self.desk.refuse_call(id, grant, why);
+                    }
                     Some(Inbound::Video(frame)) => self.skydive.video(frame),
                     None => return,
                 },
                 update = self.skydive.next() => self.on_skydive(update),
+                update = self.desk.next() => self.desk.on_update(update),
                 picture = next_picture(&mut self.phone_video) => self.on_picture(picture),
                 () = self.out.closed() => return,
                 Ok(()) = self.devices.changed() => self.emit_devices(),
@@ -136,33 +148,43 @@ impl App {
         }
     }
 
-    /// Both at once: the agent has already let go, so neither has to wait for the other.
+    /// All at once: the agents have already let go, so none has to wait for the others.
     async fn shutdown(&mut self) {
         self.login = None;
-        self.stop_skydive();
+        self.stop_agents();
+        self.control.disconnect();
+        let ended = timeout(LAST_LOOK, self.control.eyes_ended());
+        let eyes = async {
+            if ended.await.is_err() {
+                warn!("no time to end the Runner on the phone");
+            }
+        };
         let control = async {
             if self.control.shutdown().await {
                 let _ = self.out.send(control_event(ControlState::Closed));
             }
         };
-        tokio::join!(self.skydive.shutdown(), control);
-        // The finger is up. Now the program on the phone may end.
+        tokio::join!(self.skydive.shutdown(), control, eyes);
+        // The finger is up and nobody reads. Now the program on an Android phone may end.
         self.screen.shutdown().await;
     }
 
     fn on_command(&mut self, command: Command) {
         match command {
             Command::Connect { udid } => {
-                self.stop_skydive();
+                self.stop_agents();
                 match self.screen.link(&udid) {
-                    Some(link) => self.control.connect(Target::Android(link)),
+                    Some(link) => {
+                        let serial = udid;
+                        self.control.connect(Target::Android { serial, link });
+                    }
                     // Its program is being started again. The app asks again with the picture.
                     None if self.screen.shows(&udid) => self.disconnect(),
                     None => self.control.connect(Target::Iphone(udid)),
                 }
             }
             Command::Disconnect => {
-                self.stop_skydive();
+                self.stop_agents();
                 self.disconnect();
             }
             Command::Pair { udid } => self.pair(udid),
@@ -181,12 +203,35 @@ impl App {
                     Event::DeveloperModeReveal { udid, error }
                 });
             }
-            Command::Geometry { w, h } => self.control.set_frame(w, h),
-            Command::ScreenStart { id } => self.screen.start(id),
+            Command::Geometry { w, h } => self.set_frame(w, h),
+            Command::AgentStart { grant, level } => self.start_agent(grant, level),
+            Command::AgentStop => {
+                self.desk.stop();
+                self.control.end_eyes();
+            }
+            Command::AgentCall {
+                id,
+                grant,
+                tool,
+                args,
+            } => {
+                let call = Call {
+                    id,
+                    grant,
+                    tool,
+                    args,
+                };
+                match call.tool.as_str() {
+                    "ready" => self.desk.ready(call, self.control.reach()),
+                    _ => self.desk.call(call, self.obstacle()),
+                }
+            }
+            Command::ScreenStart { id } => self.screen.start(id, self.backend.clone()),
             Command::ScreenStop => self.screen.stop(),
             Command::ScreenGeometry { w, h, turn } => {
-                self.control.set_frame(w, h);
+                self.set_frame(w, h);
                 self.control.set_turn(turn);
+                self.desk.set_turn(turn);
             }
             Command::Touch { .. }
             | Command::Key { .. }
@@ -207,6 +252,29 @@ impl App {
             // The reader turns it into a frame.
             Command::Video { .. } => {}
         }
+    }
+
+    fn set_frame(&mut self, w: u32, h: u32) {
+        self.control.set_frame(w, h);
+        self.desk.set_frame(w, h);
+    }
+
+    fn start_agent(&mut self, grant: u64, level: Level) {
+        match self.control.ready_input().zip(self.control.reach()) {
+            Some((input, reach)) if self.obstacle().is_none() => {
+                self.desk.start(grant, level, input, reach);
+            }
+            _ => self.desk.refuse(grant),
+        }
+    }
+
+    /// Why no outside agent can use the phone now, whatever it may do.
+    fn obstacle(&self) -> Option<CallError> {
+        if self.control.ready_input().is_none() {
+            return Some(agent::not_connected());
+        }
+        let busy = self.skydive.is_running();
+        busy.then(agent::busy_with_skydive)
     }
 
     fn disconnect(&mut self) {
@@ -232,7 +300,11 @@ impl App {
 
     fn on_control(&mut self, event: ControlEvent) {
         let event = match event {
-            ControlEvent::AgentRevoked => return self.skydive.taken_over(),
+            // Only one of them has something to lose.
+            ControlEvent::AgentRevoked(grant) => {
+                self.desk.revoked(grant);
+                return self.skydive.taken_over();
+            }
             ControlEvent::PasteRefused => return self.emit(Event::PasteRefused),
             ControlEvent::Ready => return self.emit(control_event(ControlState::Ready)),
             ControlEvent::Connecting => control_event(ControlState::Connecting),
@@ -243,6 +315,7 @@ impl App {
                 detail: Some(detail).filter(|d| !d.is_empty()),
             },
         };
+        self.desk.disconnected();
         self.emit(event);
         self.skydive.stop(Some(not_ready()));
         self.watch_phone();
@@ -257,6 +330,7 @@ impl App {
         let Some(input) = self.control.ready_input() else {
             return self.emit(session(SessionState::Closed, Some(not_ready())));
         };
+        self.desk.taken_over();
         let peer = self.backend.peer();
         match self.control.android().cloned() {
             Some(link) => {
@@ -301,6 +375,12 @@ impl App {
             key: picture.key,
             data: picture.data,
         });
+    }
+
+    /// Before the phone goes away.
+    fn stop_agents(&mut self) {
+        self.stop_skydive();
+        self.desk.disconnected();
     }
 
     fn stop_skydive(&mut self) {
@@ -465,9 +545,16 @@ fn login_event(state: LoginState, error: Option<String>) -> Event {
 #[cfg(test)]
 mod tests {
     use mirror_input::AndroidLink;
+    use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
     use super::*;
+    use crate::agent::rig::{Droid, Heard};
+
+    fn phone_over(link: AndroidLink) -> Target {
+        let serial = "DROID-0001".into();
+        Target::Android { serial, link }
+    }
 
     #[tokio::test]
     async fn a_phone_that_is_still_pairing_does_not_keep_another_from_pairing() {
@@ -520,8 +607,7 @@ mod tests {
         let (mut phone, near) = tokio::io::duplex(1 << 16);
         let (out, mut events) = mpsc::unbounded_channel();
         let mut app = App::new(Backend::simulated(), out);
-        app.control
-            .connect(Target::Android(AndroidLink::over(near)));
+        app.control.connect(phone_over(AndroidLink::over(near)));
         while !matches!(app.control.next().await, ControlEvent::Ready) {}
 
         let (commands, mut inbound) = mpsc::unbounded_channel();
@@ -578,6 +664,65 @@ mod tests {
         assert!(app.phone_video.is_none());
     }
 
+    /// The black box has no Android phone.
+    #[tokio::test(start_paused = true)]
+    async fn an_outside_agent_goes_back_and_aims_at_the_turn_that_is_shown() {
+        let (droid, link) = Droid::new();
+        let (out, mut events) = mpsc::unbounded_channel();
+        let mut app = App::new(Backend::simulated(), out);
+        // The simulated one has an iPhone behind every link. No device is asked for this one.
+        app.control = Control::new(Backend::live());
+        app.control.connect(phone_over(link));
+        while !matches!(app.control.next().await, ControlEvent::Ready) {}
+
+        let (commands, mut inbound) = mpsc::unbounded_channel();
+        let running = tokio::spawn(async move { app.run(&mut inbound).await });
+        let send = |command| commands.send(Inbound::Command(command)).unwrap();
+        let mut call = async |id, tool: &str, args| {
+            send(Command::AgentCall {
+                id,
+                grant: 7,
+                tool: tool.into(),
+                args,
+            });
+            loop {
+                if let Event::AgentResult { error, .. } = events.recv().await.unwrap() {
+                    return assert_eq!(error, None, "{tool}");
+                }
+            }
+        };
+        let geometry = |turn| Command::ScreenGeometry {
+            w: 1000,
+            h: 2000,
+            turn,
+        };
+        let tap = json!({"at": {"observation_id": "o1", "x": 0.5, "y": 0.5}});
+        timeout(Duration::from_secs(20), async {
+            send(geometry(3));
+            send(Command::AgentStart {
+                grant: 7,
+                level: Level::Act,
+            });
+            call(1, "tap", tap.clone()).await;
+            send(geometry(4));
+            call(2, "tap", tap).await;
+            call(3, "press", json!({"key": "back"})).await;
+        })
+        .await
+        .unwrap();
+        drop(commands);
+        running.await.unwrap();
+        let middle = (0.5, 0.5);
+        let heard = [
+            Heard::Down(middle, 3),
+            Heard::Up(middle),
+            Heard::Down(middle, 4),
+            Heard::Up(middle),
+            Heard::Key(4),
+        ];
+        assert_eq!(droid.heard(), heard);
+    }
+
     #[tokio::test]
     async fn an_android_phone_without_its_program_is_never_taken_for_an_iphone() {
         let (out, mut events) = mpsc::unbounded_channel();
@@ -601,8 +746,7 @@ mod tests {
         let (mut phone, near) = tokio::io::duplex(1 << 16);
         let (out, _events) = mpsc::unbounded_channel();
         let mut app = App::new(Backend::simulated(), out);
-        app.control
-            .connect(Target::Android(AndroidLink::over(near)));
+        app.control.connect(phone_over(AndroidLink::over(near)));
         while !matches!(app.control.next().await, ControlEvent::Ready) {}
         app.start_skydive((720, 1600));
         assert!(app.skydive.is_running());
@@ -618,5 +762,144 @@ mod tests {
         let mut rest = Vec::new();
         let ended = timeout(Duration::from_secs(10), phone.read_to_end(&mut rest)).await;
         assert!(ended.is_ok(), "the program is told to end");
+    }
+
+    /// The simulated phone writes down in the log of "Settings" who looks at it.
+    struct Eyes {
+        app: App,
+        backend: Backend,
+    }
+
+    impl Eyes {
+        /// A person agreed.
+        async fn open(words: &str) -> Self {
+            let backend = Backend::simulating(words.parse().unwrap());
+            let (out, _) = mpsc::unbounded_channel();
+            let mut app = App::new(backend.clone(), out);
+            app.control.connect(Target::Iphone("ONE".into()));
+            while !matches!(app.control.next().await, ControlEvent::Ready) {}
+            let mut eyes = Self { app, backend };
+            assert_eq!(eyes.log().await, [] as [&str; 0], "not before");
+            eyes.start(1);
+            eyes
+        }
+
+        fn start(&mut self, grant: u64) {
+            let level = Level::Act;
+            self.app.on_command(Command::AgentStart { grant, level });
+        }
+
+        async fn log(&self) -> Vec<String> {
+            let phone = self.backend.apps(&Target::Iphone("ONE".into()));
+            let logs = phone.logs("com.example.settings", Duration::from_secs(600));
+            let lines = logs.await.unwrap().lines.into_iter();
+            let texts = lines.map(|line| line.text);
+            texts.filter(|text| text.starts_with("eyes")).collect()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopping_the_agent_ends_what_ran_for_it_on_the_phone() {
+        for words in ["", "platform=android"] {
+            let mut eyes = Eyes::open(words).await;
+            eyes.app.control.eyes_ended().await;
+            assert_eq!(eyes.log().await, ["eyes open"], "without any call");
+            eyes.app.on_command(Command::AgentStop);
+            eyes.app.control.eyes_ended().await;
+            assert_eq!(eyes.log().await, ["eyes open", "eyes closed"]);
+            eyes.start(2);
+            eyes.app.control.eyes_ended().await;
+            let log = ["eyes open", "eyes closed", "eyes open"];
+            assert_eq!(eyes.log().await, log);
+        }
+    }
+
+    /// Not closed: the Runner of an iPhone takes seconds to come back.
+    #[tokio::test(start_paused = true)]
+    async fn nobody_looks_after_a_person_took_over_or_while_the_agent_rests() {
+        let rest = || Command::AgentCall {
+            id: 1,
+            grant: 1,
+            tool: "rest".into(),
+            args: json!({}),
+        };
+        for words in ["", "platform=android"] {
+            let mut eyes = Eyes::open(words).await;
+            eyes.app.control.eyes_ended().await;
+            let input = eyes.app.control.input().unwrap();
+            input.touch(mirror_input::TouchPhase::Down, 0.5, 0.5);
+            let event = eyes.app.control.next().await;
+            assert!(matches!(event, ControlEvent::AgentRevoked(_)));
+            eyes.app.on_control(event);
+            eyes.app.control.eyes_ended().await;
+            let mut log = vec!["eyes open", "eyes at rest"];
+            assert_eq!(eyes.log().await, log);
+            eyes.start(2);
+            eyes.app.control.eyes_ended().await;
+            eyes.start(3);
+            eyes.app.on_command(rest());
+            eyes.app.control.eyes_ended().await;
+            log.push("eyes open");
+            assert_eq!(eyes.log().await, log, "of an older grant");
+        }
+        for words in ["", "platform=android"] {
+            let mut eyes = Eyes::open(words).await;
+            eyes.app.on_command(rest());
+            eyes.app.control.eyes_ended().await;
+            assert_eq!(eyes.log().await, ["eyes open", "eyes at rest"]);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_end_of_the_connection_ends_what_ran_for_the_agent() {
+        let ends: [fn(&mut App); 2] = [
+            |app| app.on_command(Command::Disconnect),
+            |app| app.on_command(Command::Connect { udid: "TWO".into() }),
+        ];
+        for end in ends {
+            let mut eyes = Eyes::open("runner=slow").await;
+            // In the middle of the start as well.
+            end(&mut eyes.app);
+            eyes.app.control.eyes_ended().await;
+            assert_eq!(eyes.log().await, [] as [&str; 0]);
+        }
+        for end in ends {
+            let mut eyes = Eyes::open("").await;
+            eyes.app.control.eyes_ended().await;
+            end(&mut eyes.app);
+            eyes.app.control.eyes_ended().await;
+            assert_eq!(eyes.log().await, ["eyes open", "eyes closed"]);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_link_that_drops_ends_what_ran_for_the_agent() {
+        let mut eyes = Eyes::open("link=drops_after:1").await;
+        eyes.app.control.eyes_ended().await;
+        let button = mirror_input::Button::Home;
+        for _ in 0..2 {
+            eyes.app.on_command(Command::Button { name: button });
+        }
+        while eyes.app.control.next().await != ControlEvent::Closed {}
+        eyes.app.control.eyes_ended().await;
+        // Its log can be read again once it is back.
+        eyes.app.control.connect(Target::Iphone("ONE".into()));
+        while eyes.app.control.next().await != ControlEvent::Ready {}
+        assert_eq!(eyes.log().await, ["eyes open", "eyes closed"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_end_of_the_helper_ends_what_ran_for_the_agent() {
+        for (words, log) in [
+            ("", &["eyes open", "eyes closed"][..]),
+            ("runner=slow", &[]),
+            ("platform=android", &["eyes open", "eyes closed"]),
+        ] {
+            let mut eyes = Eyes::open(words).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let ended = timeout(SHUTDOWN, eyes.app.shutdown()).await;
+            assert!(ended.is_ok(), "{words}");
+            assert_eq!(eyes.log().await, log, "{words}");
+        }
     }
 }

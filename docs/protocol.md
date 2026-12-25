@@ -7,7 +7,7 @@
 ## 规则
 
 1. helper 第一行是 `hello`。`protocol` 不等于 1 时应用停止并提示重新安装。
-2. 未知 `t` 双方都忽略并记日志。字段只增不改。
+2. 未知 `t` 双方都忽略并记日志。字段只增不改。应用发的一行最长 1 MiB，更长的跳过。
 3. `{"t":"video","ts":…,"key":…,"len":N}` 换行后紧跟 N 个原始字节，再接下一行 JSON。N 上限 16 MiB。这是唯一带二进制的消息。
 4. helper 读 stdin 的任务从不等待设备或网络。视频队列满时丢帧并要求关键帧，触控不排在视频后面等待。
 5. stdin 关闭即退出：抬起所有触点和按键，结束会话。应用崩溃时手指不会粘在屏幕上。
@@ -59,3 +59,61 @@ socket 里每个包是 `u32 长度、u8 类型 1、u8 事件、u32 序号、内�
 `skydive.start` 之后应用开始送 `video`。会话状态依次为 `connecting`、`streaming`、`ready`。从 `streaming` 起画面离开这台 Mac，`ready` 起接受指令。`paused` 表示画面和麦克风都已停止上传，直到 `skydive.resume`、`skydive.text` 或 `skydive.mic on`。`skydive.halt` 只停动作，不停画面。
 
 服务端没有转写、没有助手文字、没有语音起止信号，也不能取消一轮。`halt` 与 `pause` 的含义是本机拒绝后续动作，并如实回报为失败。
+
+## 外部 agent
+
+经 `agent-mobile mcp` 来的 agent 由应用授权，授权的规则和错误代码见 [mcp.md](mcp.md)。这里只有三条命令和三个事件，所有工具都走 `agent.call`。
+
+| 消息 | 含义 |
+| --- | --- |
+| `agent.start` | 从现在起可以用手机，`level` 是 `view` 或 `act`。要等 `control ready` 之后再发。再发一次会换掉旧的授权 |
+| `agent.stop` | 收回授权，抬起它的手指。不会再收到 `agent.revoked` |
+| `agent.call` | 一个工具。每个调用恰好得到一个 `agent.result`，`id` 和 `grant` 原样带回 |
+| `agent.revoked` | 授权作废。原因是人动了手机、打开了 Skydive、控制连接结束，或者 `agent.start` 时手机不可用 |
+| `agent.touch` | 它的手指，供应用画出来。每次按下之后总会有 `up` 或 `cancel`。`grant` 是它所属的授权：取消一个调用会换新的授权，应用靠它认出上一个调用晚到的手指 |
+
+- 调用按顺序一个一个做，各自在单独的任务里，不挡住其他命令。参数不对时，碰手机之前就拒绝。
+- 整行超过 1 MiB、嵌套太深或有解析不了的数字时，只要 `id` 和 `grant` 还读得出，同样回答 `INVALID_ARGUMENT`。
+- 人的输入随时优先，规则与 Skydive 相同，单独按修饰键不算。只读不操作的授权同样会被人的输入收回。手机上先抬起 agent 的手指，再执行人的输入。iPhone 分不出取消和抬起，所以还没移动开的手指先挪开约屏幕的 4% 再抬起，不会变成一次点按。应用依次收到 `agent.touch cancel`、`agent.revoked`，最后是进行中和排队的调用的 `HUMAN_TAKEOVER`。
+- 旧授权的结果带着旧的 `grant` 发送，由应用丢弃。用旧编号调用得到 `HUMAN_TAKEOVER`。人点“继续”后，应用用新编号再发 `agent.start`。
+- 手机同一时间只归一个：打开 Skydive 等于人接管，会收回外部 agent 的授权。从 `skydive.start` 到 `skydive.session closed`，`agent.start` 的回答是 `agent.revoked`，调用得到 `DEVICE_BUSY`。
+- 控制连接结束时，已经碰过手机的动作得到 `UNKNOWN_OUTCOME`。还没碰的，以及只读屏和排队的调用，得到 `PHONE_NOT_READY`。
+- 人一动手机，进行中的调用就只回答 `HUMAN_TAKEOVER`，即使它刚好读完：读到的内容和候选都不再给出去。
+- `batch` 开始以后没有做完时，不管是谁结束的（取消除外），错误的 `data` 都有 `step`（做到第几步，从 1 数起）和 `steps`（共几步）。前面的步骤都做完了，这一步可能做了一部分。人接管时只有这两个数。其他情况下 `message` 还列出做完的步骤。如果其中有步骤要靠画面判断，`data` 里另有 `done`：每一项是 `{"sent":true,"changed":…,"uncovered":[…]}`，由应用比较画面后去掉，不交给 agent。控制连接结束时没有 `done`。
+- 手机可能到过别人手里时，helper 忘掉给过 agent 的观察，旧的 `observation_id` 得到 `STALE_REF`：人动了手机（没有授权时动的，到下一次 `agent.start` 才算）、`agent.stop`、控制连接结束，以及带着 `{"handed_over":true}` 的 `rest`。最后一种是应用请人接手，或者画面断了而触控还在，人可能直接在手机上操作，helper 看不到。单纯的 `rest` 和换一个新授权不影响旧的观察。
+- 读屏的一端从 `agent.start` 起在后台准备，早到的调用等它。`agent.stop`、控制连接结束、换手机和 helper 退出时关掉，`rest` 和人接管时只是休息，见 [mcp.md](mcp.md)。
+- `{"tool":"cancel","args":{"id":N}}` 取消一个进行中或排队的调用，不看授权，马上回答 `{"cancelled":true}`，那个调用已经结束时是 `false`。被取消的调用先得到 `CANCELLED`，这个代码只出现在这里，因为 agent 已经不等回答了。它的手指抬起、没按完的按键取消之后，才开始下一个调用。
+
+动手指和按键的工具如下，坐标是可见画面的 0 到 1：
+
+| 工具 | 参数 |
+| --- | --- |
+| `tap_text` | `{"text":"蓝牙"}`，可以加 `role` 和 `same_row_as` |
+| `tap`、`double_tap` | `{"at":目标}`。目标是 `"文字"`、`{"label":…,"role":…,"same_row_as":…}`、`{"id":…}`、`{"observation_id":…,"ref":"e5"}` 或 `{"observation_id":…,"x":0.5,"y":0.5}` |
+| `long_press` | 同上，`hold_ms` 是整数，默认 800，最多 10000 |
+| `swipe` | `{"from":目标,"to":目标}`。给了 `hold_ms` 就是拖拽：先停住这么久，再慢慢移动，停稳了才松手 |
+| `draw` | `{"path":"M0 0 L9 9","view_box":[x,y,宽,高],"frame":[左,上,右,下]}`。`view_box` 的四角对准 `frame` 的四角，超出的部分留在边上 |
+| `press` | `{"key":"home"}`，还有 `app_switcher`、`back`、`lock`、`volume_up`、`volume_down`。iPhone 没有 `back` |
+
+它们的结果是同一种结构，见 [mcp.md](mcp.md)：动作之前读一次屏，之后等画面停下来再读一次，差异就是 `what`。目标全是坐标时，读不了屏也照样执行，由应用比较画面。
+
+- `swipe` 的 `hit` 是起点。`lock` 之后画面可能是黑的，所以读不到也算成功，文字里写明屏幕已锁。
+- 和这次动作之前更早的一次读屏相比就已经在变的，例如秒表，写在最后并注明 `which also changes by itself`，不算 `changed`。更早的那次是上一个动作之后或 `observe` 读到的，中间有人动过手机就不用它。
+- 手机刚转过屏时，画面、控件和触点要等三者方向一致才算数，最多等 1 秒。等不到时得到 `PHONE_NOT_READY`，什么也没有点。Android 手机还会拒绝按旧画面发来的触点。
+
+`draw` 的路径支持 M L H V C S Q T Z，绝对和相对都可以，每一段抬手再落下。它以每秒约 1.5 个屏幕宽度移动，每 16 毫秒发一个点，比这更密的细节会被略过。整幅最多 45 秒、20000 个点，太长时错误里会请 agent 分几次画。画之前读屏花了太久、已经来不及画完时得到 `TIMEOUT`，一笔也不画。`view_box` 和 `frame` 的比例不同时图形会拉伸，结果里会写明合适的 `view_box`。
+
+### 安装和卸载
+
+每次都要人同意，由应用去问，所以分成两步。这三个工具只在应用和 helper 之间使用，agent 看到的是 `install_app` 和 `uninstall_app`。
+
+| 工具 | 参数 | 回答 |
+| --- | --- | --- |
+| `inspect_app` | `{"path":"…"}` 或 `{"name":"…"}`，问人之前调用，不改动手机 | `{"name","id","version"?,"replaces"}`，或者应该交给 agent 的错误，例如手机自带的 App 不能卸载。`replaces` 只对安装包有意义。名称和标识不隐藏 `secret` 的文字，因为要给人看，错误里照样隐藏 |
+| `install_app` | `{"path":"…"}`，应用自己的私有副本，装上的就是人同意的那一份 | 与动作类工具相同 |
+| `uninstall_app` | `{"id":"…"}`，只认标识，不认名称 | 同上 |
+
+- `install_app` 和 `uninstall_app` 不排队，其他调用照常进行，可以同时有几个。
+- 开始时要有效的、可操作的授权。开始之后授权结束也不会停，因为人同意的就是这一件事，而且他可能要点投屏画面在手机上确认，那算接管。结果带着开始时的 `grant`，应用不能按旧编号丢弃它。
+- 结束它们的只有 `cancel`（`CANCELLED`）、控制连接结束（`UNKNOWN_OUTCOME`）和自己的时限（安装 10 分钟，`TIMEOUT`）。中途结束时，手机上还没回答的确认随之取消，但不一定来得及。
+- `batch` 的一步不能是这两个，helper 会回答 `INVALID_ARGUMENT`，一步也不做。

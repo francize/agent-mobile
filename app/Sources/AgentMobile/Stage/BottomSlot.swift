@@ -1,30 +1,43 @@
 import MirrorKit
 import SwiftUI
 
-/// Fixed 44 pt row under the phone: capsules, or navigation plus the AI bar. The phone never moves for it.
+/// Fixed 44 pt row under the phone: capsules, or navigation plus the AI bar. An outside agent has its strip among the
+/// capsules, because the person goes on using them. The phone never moves for any of it.
 struct BottomSlot: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var barIsOpen: Bool { model.bar.state != .closed }
+    private var hasAgent: Bool { !barIsOpen && model.outside.isAdmitted }
 
     var body: some View {
         GeometryReader { proxy in
             HStack(spacing: barIsOpen ? 14 : 10) {
-                if !barIsOpen { StatusCapsule().transition(capsuleTransition) }
-                if !barIsOpen || proxy.size.width >= Metrics.navigationMinStage { NavigationCapsule() }
+                if !barIsOpen, !hasAgent { StatusCapsule().transition(capsuleTransition) }
+                if !barIsOpen && !hasAgent || proxy.size.width >= Metrics.navigationMinStage { NavigationCapsule() }
                 if barIsOpen {
                     AIBarView().transition(barTransition)
                     ActivityCapsule().padding(.leading, -4).transition(capsuleTransition)
                 } else {
                     CaptureCapsule().transition(capsuleTransition)
-                    MoreCapsule().transition(capsuleTransition)
-                    SkydiveCapsule().padding(.leading, 4).transition(capsuleTransition)
+                    MoreAndMcp().transition(capsuleTransition)
+                    // ⌘K also works while the strip is there, so what is missing hangs on whatever is in this place.
+                    ZStack {
+                        if hasAgent {
+                            AgentStrip().transition(capsuleTransition)
+                        } else {
+                            SkydiveCapsule().transition(capsuleTransition)
+                        }
+                    }
+                    .popover(isPresented: model.presents(.macOS), arrowEdge: .top) { MacOSGateView() }
+                    .popover(isPresented: model.presents(.touch), arrowEdge: .top) { TouchGateView() }
+                    .padding(.leading, hasAgent ? 0 : 4)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .animation(Motion.slot(opening: barIsOpen, reduce: reduceMotion), value: barIsOpen)
+        .animation(reduceMotion ? Motion.reduced : Motion.swap, value: hasAgent)
     }
 
     private var capsuleTransition: AnyTransition {
@@ -66,8 +79,9 @@ private struct CaptureCapsule: View {
     }
 }
 
-private struct MoreCapsule: View {
+struct MoreCapsule: View {
     @Environment(AppModel.self) private var model
+    var holdsMcp = false
 
     var body: some View {
         Menu {
@@ -75,6 +89,11 @@ private struct MoreCapsule: View {
             Divider()
             Button(L("menu.reconnect")) { model.reconnect() }.disabled(!model.canMirror)
             Button(L("menu.disconnect")) { model.disconnect() }
+            if holdsMcp || model.isAndroid { Divider() }
+            if model.isAndroid { AgentAccessItems(model: model) }
+            if holdsMcp {
+                Button(L("mcp.menu")) { model.showsMcp = true }
+            }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 14, weight: .medium))
@@ -90,6 +109,7 @@ private struct MoreCapsule: View {
         .padding(.horizontal, 4)
         .frame(height: 38)
         .background(CapsuleBackground())
+        .agentDot(isHere: holdsMcp)
     }
 }
 
@@ -120,8 +140,6 @@ private struct SkydiveCapsule: View {
         .onHover { hovers = $0 }
         .help("\(name) (⌘K)")
         .accessibilityLabel(name)
-        .popover(isPresented: model.presents(.macOS), arrowEdge: .top) { MacOSGateView() }
-        .popover(isPresented: model.presents(.touch), arrowEdge: .top) { TouchGateView() }
     }
 }
 

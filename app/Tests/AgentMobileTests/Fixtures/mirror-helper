@@ -34,6 +34,97 @@ def scroll():
     steps = [(0.5, act("scroll_down")), (0, dict(t="skydive.touch", phase="down", x=.5, y=.7))]
     steps += [(0.03, dict(t="skydive.touch", phase="move", x=.5, y=.7 - i * .01)) for i in range(1, 30)]
     return steps
+# An outside agent. The argument "fake" of a tool says how it ends: with an error code, "hold" (when somebody ends it),
+# "late" (after 0.3 s, even if a person took over), "crash", "drag" (a crash with the finger down), "cut" (the touch
+# connection drops, in the order of the real helper), "mute", "empty" (a screen without controls) or "step": at each
+# text "mark-next" it goes on, first with a tap if there is an "at", then with the result in the argument "answer".
+# "landing" is a "hold" whose finger lands while the app cancels it or starts the next grant.
+# The argument "data" goes along with an error. FAKE_READING is how long an "observe" takes, or "cut".
+# An app to install is a text file here: its first word is "ok", an error code, or "wait" until the file FAKE_GO exists.
+grant = None
+held = []
+installs = {}
+steps_left = []
+def result(c, text="", **ok): emit(t="agent.result", id=c["id"], grant=c["grant"], ok=ok, text=text)
+def refuse(c, code):
+    data = c["args"].get("data")
+    emit(t="agent.result", id=c["id"], grant=c["grant"], error=dict(code=code, message="fake " + code, **(dict(data=data) if data else {})))
+def touch(c, phase, x=.5, y=.5): emit(t="agent.touch", grant=c["grant"], phase=phase, x=x, y=y)
+def land(c):
+    if c["args"].get("fake") == "landing":
+        for phase in ("down", "cancel"): touch(c, phase, .3, .31)
+def let_go():
+    while held: land(held[-1]); refuse(held.pop(), "HUMAN_TAKEOVER")
+def human():
+    global grant
+    if grant is not None: emit(t="agent.revoked", grant=grant)
+    grant = None; let_go()
+def inspect(c):
+    path, code = c["args"].get("path"), E("FAKE_INSPECT", "ok")
+    if code == "mute": return
+    if code != "ok": return refuse(c, code)
+    if path and os.path.isdir(path): path = os.path.join(path, "Info.plist")
+    if path: open(path).close()
+    result(c, id="com.example.basil", version="1.2", replaces=E("FAKE_REPLACES") == "1", name=c["args"].get("name", "Basil"))
+def change(c):
+    """Beside everything else, and it does not end with the grant."""
+    installs[c["id"]] = c
+    if c["tool"] == "uninstall_app": how, text = E("FAKE_UNINSTALL", "ok"), "Removed " + c["args"]["id"] + "."
+    else:
+        words = open(c["args"]["path"]).read(); how, text = words.split()[0], "Installed <" + words + ">."
+    def run():
+        while how == "wait" and not os.path.exists(E("FAKE_GO")): time.sleep(0.01)
+        if not installs.pop(c["id"], None): return
+        result(c, text, sent=True) if how in ("ok", "wait") else refuse(c, how)
+    threading.Thread(target=run, daemon=True).start()
+def cancel(c):
+    ids = c["args"]["id"]
+    for call in [installs.pop(ids, None)] + [h for h in held if h["id"] == ids]:
+        if call: land(call); refuse(call, "CANCELLED")
+    held[:] = [h for h in held if h["id"] != ids]
+    result(c, cancelled=True)
+def read(c):
+    if c not in held: return
+    held.remove(c)
+    result(c, 'e1 "Wi-Fi" switch on (0.5, 0.2)', observation_id="t1", source="tree", complete=True)
+def step_by_step(c):
+    if "at" in c["args"]:
+        for phase in ("down", "up"): touch(c, phase)
+        yield
+    emit(t="agent.result", id=c["id"], grant=c["grant"], **c["args"]["answer"])
+def call(c):
+    global grant
+    tool, how = c["tool"], c["args"].get("fake")
+    if tool == "ready":
+        code = E("FAKE_RUNNER", "ok")
+        if code != "mute": result(c) if code == "ok" else refuse(c, code)
+    elif tool == "cancel": cancel(c)
+    elif c["grant"] != grant: refuse(c, "HUMAN_TAKEOVER")
+    elif tool == "inspect_app": inspect(c)
+    elif tool in ("install_app", "uninstall_app"): change(c)
+    elif tool == "rest": result(c)
+    elif how in ("hold", "landing"): held.append(c)
+    elif how == "late": later(0.3, lambda: result(c, "SECRET ON SCREEN"))
+    elif how == "crash": os._exit(3)
+    elif how == "drag":
+        for y in (.5, .4): touch(c, "down" if y == .5 else "move", y=y)
+        later(0.3, lambda: os._exit(3))
+    elif how == "cut" or tool == "observe" and E("FAKE_READING") == "cut":
+        emit(t="agent.revoked", grant=grant); grant = None
+        refuse(c, "PHONE_NOT_READY" if tool == "observe" else "UNKNOWN_OUTCOME"); emit(t="control", state="closed")
+    elif how == "mute": pass
+    elif how == "step": steps_left[:] = [step_by_step(c)]
+    elif how == "empty":
+        result(c, "Observation t2: Block Game (com.example.blocks), 0 controls", observation_id="t2", source="tree", complete=True,
+               app=dict(name="Block Game", id="com.example.blocks"), elements=[], uncovered=[[0, 0, 1, 1]])
+    elif how: refuse(c, how)
+    elif tool == "observe":
+        held.append(c)
+        later(float(E("FAKE_READING", "0")), lambda: read(c))
+    else:
+        at = c["args"].get("at", {})
+        for phase in ("down", "up"): touch(c, phase, at.get("x", .5), at.get("y", .5))
+        later(0.05, lambda: result(c, "Tapped.", sent=True, changed=True))
 n = 0
 stdin = sys.stdin.buffer
 while True:
@@ -45,6 +136,10 @@ while True:
         if log and n in (1, 30): log.write(json.dumps(dict(c, n=n)) + "\n")
         continue
     if log: log.write(json.dumps(dict(c, at=round(time.time(), 3))) + "\n")
+    if t in ("button", "text") and not c.get("text", "").startswith("mark-") or t in ("touch", "key") and (c.get("phase") == "down" or c.get("down") and c["usage"] < 0xE0): human()
+    if t == "agent.start": let_go(); grant = c["grant"]
+    elif t == "agent.stop": let_go(); grant = None
+    elif t == "agent.call": call(c)
     if t == "connect":
         emit(t="control", state="connecting")
         if control == "ready": later(float(E("FAKE_READY_AFTER", "0.4")), lambda: emit(t="control", state="ready"))
@@ -89,5 +184,6 @@ while True:
     elif t == "skydive.pause": emit(t="skydive.session", state="paused")
     elif t == "skydive.resume": emit(t="skydive.session", state="ready")
     elif t == "text" and c["text"] == "refuse me": emit(t="paste.refused")
+    elif t == "text" and c["text"] == "mark-next" and steps_left: next(steps_left[0], None)
     elif t == "crash": os._exit(3)
 if log: log.write('{"t":"EOF"}\n')

@@ -88,6 +88,139 @@ final class VisualTests: AppTestCase {
         model.masksDetails = true
         try shoot("masked", [(18_000, 36), (604_800, 95)])
     }
+    /// The way in for agents: the panel in each state, and the row in the smallest window.
+    func testMcp() async throws {
+        try await launch("--demo")
+        let place = "/Users/tester/Applications (work)/AgentMobile.app/Contents/Helpers/agent-mobile"
+        for (name, tool) in [("ready", McpTool.ready(place)), ("move", .mustMove), ("missing", .missing)] {
+            model.findMcpTool = { tool }
+            try card(McpPanel(), "mcp-\(name)")
+        }
+        model.findMcpTool = { .ready("/Applications/AgentMobile.app/Contents/Helpers/agent-mobile") }
+        model.outsideAgentName = "claude-code"
+        model.copyMcp(.codex, tool: place)
+        try card(McpPanel(), "mcp-connected")
+        for (name, size) in [("wide", Metrics.window), ("smallest", Metrics.windowMin),
+                             ("inspector", CGSize(width: Metrics.inspectorMinWindow, height: 700))] {
+            try await still(openWindow(size), "mcp-row-\(name)")
+        }
+    }
+    func testMcpWithAndroid() async throws {
+        set("FAKE_ANDROID", "alone")
+        try await launch("app")
+        for (name, size) in [("smallest", Metrics.windowMin), ("inspector", CGSize(width: Metrics.inspectorMinWindow, height: 700))] {
+            try await still(openWindow(size), "mcp-android-\(name)")
+        }
+        model.control = .connecting
+        try await still(openWindow(Metrics.windowMin), "mcp-android-connecting")
+    }
+    /// Everything the person sees of an outside agent. The phone stays where it is.
+    func testOutsideAgent() async throws {
+        try await launch("--demo")
+        let window = openWindow()
+        defer { window.close() }
+        try await until("screen") { (self.model.screen?.bounds.width ?? 0) > 100 }
+        model.screen?.stillFrame = NSImage(data: try await model.pipeline.snapshotPNG())
+        let place = model.screen!.convert(model.screen!.bounds, to: nil)
+        var id: UInt64 = 500
+        func call(_ tool: String, _ args: JSON = [:]) {
+            id += 1
+            let client = OutsideAgent.Client(id: 1, name: "claude-code", launcher: "Terminal")
+            model.tellOutside(.call(OutsideAgent.Call(id: id, client: client, tool: tool, args: args), at: model.outsideClock()))
+        }
+        func shoot(_ name: String) async throws {
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertEqual(model.screen!.convert(model.screen!.bounds, to: nil), place, "\(name) moved the phone")
+            try save(window.contentView!.superview!, "agent-\(name)")
+        }
+        call("wait_for")
+        model.tellOutside(.checked(nil))
+        try await shoot("consent")
+        model.tellOutside(.allow(.act))
+        try await shoot("looking")
+        model.tellOutside(.finished(id, grant: 1, AgentAnswer(.done([:], text: ""))))
+        model.activity.begin(OutsideStep(tool: "open_url", args: ["url": "https://example.com/a"]))
+        try await shoot("idle")
+        call("type_text")
+        try await shoot("acting")
+        model.tellOutside(.humanInput)
+        try await shoot("paused")
+        model.tellOutside(.goOn)
+        call("ask_human", ["reason": "Enter the passcode of the phone, then open Settings again."])
+        try await shoot("help")
+        model.tellOutside(.humanInput)
+        try await shoot("help-folded")
+        model.tellOutside(.handoffDone)
+        clock.pass(200)
+        model.tellOutside(.tick)
+        try await shoot("standby")
+        model.tellOutside(.humanInput)
+        call("observe")
+        try await shoot("wants-to-go-on")
+        window.setContentSize(CGSize(width: Metrics.windowMin.width, height: Metrics.windowMin.height))
+        try await Task.sleep(for: .milliseconds(400))
+        try save(window.contentView!.superview!, "agent-narrow")
+        model.tellOutside(.goOn)
+        call("ask_human", ["reason": "Enter the passcode of the phone, then open Settings again."])
+        model.tellOutside(.humanInput)
+        try await Task.sleep(for: .milliseconds(400))
+        try save(window.contentView!.superview!, "agent-help-folded-narrow")
+    }
+    /// What an agent wants to do with the apps of the phone, and what the person sees while it happens.
+    func testAsks() async throws {
+        let work = files.appendingPathComponent("work"), go = files.appendingPathComponent("go")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        set("FAKE_GO", go.path); set("FAKE_ANDROID", "alone")
+        try await launch("app")
+        let window = openWindow()
+        defer { window.close() }
+        try await until("screen") { (self.model.screen?.bounds.width ?? 0) > 100 }
+        model.screen?.stillFrame = NSImage(data: try await model.pipeline.snapshotPNG())
+        let place = model.screen!.convert(model.screen!.bounds, to: nil)
+        var id: UInt64 = 500
+        func call(_ tool: String, _ args: JSON = [:]) {
+            id += 1
+            let client = OutsideAgent.Client(id: 1, name: "claude-code", launcher: "Terminal")
+            model.tellOutside(.call(OutsideAgent.Call(id: id, client: client, tool: tool, args: args), at: model.outsideClock()))
+        }
+        func install(_ file: String) async throws {
+            try "wait".write(to: work.appendingPathComponent(file), atomically: true, encoding: .utf8)
+            call("install_app", ["path": .string(work.appendingPathComponent(file).path)])
+            try await until("card") { self.model.outside.asksYesOrNo }
+        }
+        func shoot(_ name: String) async throws {
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertEqual(model.screen!.convert(model.screen!.bounds, to: nil), place, "\(name) moved the phone")
+            try save(window.contentView!.superview!, "ask-\(name)")
+        }
+        call("observe")
+        model.tellOutside(.checked(nil)); model.tellOutside(.allow(.act))
+        try await until("looked") { self.model.outside.running?.id == id }
+        model.tellOutside(.finished(id, grant: 1, AgentAnswer(.done([:], text: ""))))
+        try await install("Basil-1.2-release.apk")
+        try await shoot("install")
+        model.tellOutside(.agree)
+        try await shoot("installing")
+        model.tellOutside(.humanInput)
+        try await shoot("installing-taken-over")
+        try Data().write(to: go)
+        try await until("over") { self.model.outside.ask == nil }
+        model.tellOutside(.goOn)
+        try await install("a-very-long-name-of-a-build-with-everything-in-it-feature-branch-20261224-universal-debug.apk")
+        try await shoot("install-long")
+        let long = "com.bigbank.mobile." + (1...12).map { "component\($0)." }.joined() + "evil.example"
+        model.outside.ask?.phase = .asking(AppOnPhone(name: "Big Bank", id: long, version: "2026.12.24-feature-branch.1234", replaces: true))
+        try await shoot("install-long-id")
+        model.tellOutside(.refuse)
+        call("uninstall_app", ["name": "Basil"])
+        try await until("card") { self.model.outside.asksYesOrNo }
+        try await shoot("remove")
+        model.tellOutside(.phone(id: "DROID-0001", problem: "away"))
+        try await shoot("remove-while-the-phone-is-away")
+        window.setContentSize(Metrics.windowMin)
+        try await Task.sleep(for: .milliseconds(400))
+        try save(window.contentView!.superview!, "ask-narrow")
+    }
     func testAdb() async throws {
         set("FAKE_ANDROID", "none"); set("FAKE_LIMITS", "18000:36,604800:95")
         try await launch("app", live: false, auto: false)

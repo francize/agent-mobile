@@ -189,14 +189,14 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. 
 ```
 
-## All crates in the mirror-helper build
+## All crates in the programs of the app
 
-347 crates on `aarch64-apple-darwin`, procedural macros included, counted from the lock file. `scripts/third-party-licenses.py` collects their licence texts from the sources that Cargo built. The packaging script puts the result into the app, and the release workflow puts one into each command line archive. A few packages carry their licence only in their source repository; the list names it.
+361 crates on `aarch64-apple-darwin` in `mirror-helper` and `agent-mobile-cli` together, our own five and procedural macros included, counted from the lock file. `scripts/third-party-licenses.py` collects their licence texts from the sources that Cargo built. The packaging script puts the result into the app, and the release workflow puts one into each command line archive. A few packages carry their licence only in their source repository; the list names it.
 
 | Licence | Crates |
 | --- | --- |
-| MIT or Apache-2.0, in either order | 229 |
-| MIT | 68 |
+| MIT or Apache-2.0, in either order | 241 |
+| MIT | 70 |
 | Unicode-3.0 | 18, the ICU4X family |
 | Zlib or Apache-2.0 or MIT | dispatch2, objc2-audio-toolbox, objc2-core-audio, objc2-core-audio-types, objc2-core-foundation, tinyvec |
 | Apache-2.0 | cpal, flagset, sync_wrapper, waitgroup |
@@ -212,5 +212,5 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 Repeat the count after a dependency change:
 
 ```bash
-cargo tree --locked -p mirror-helper -e normal --target aarch64-apple-darwin --prefix none -f '{p}|{l}'
+cargo tree --locked -p mirror-helper -p agent-mobile-cli -e normal --target aarch64-apple-darwin --prefix none -f '{p}|{l}' | sed 's/ (\*)//' | grep . | sort -u
 ```

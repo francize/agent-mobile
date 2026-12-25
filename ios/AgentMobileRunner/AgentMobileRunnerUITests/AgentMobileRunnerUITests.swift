@@ -19,6 +19,6 @@ final class AgentMobileRunnerUITests: XCTestCase {
         }
         let server = try RunnerServer(port: port, authToken: authToken)
         server.start()
-        server.waitForConnections()
+        try server.waitForConnections()
     }
 }

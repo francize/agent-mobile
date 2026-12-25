@@ -1,14 +1,19 @@
 import Foundation
 import MirrorKit
 
-/// What the agent was told and did in this session of the app. Never written to disk.
+/// What the agents were told and did in this session of the app. Never written to disk.
 struct ActivityLog: Equatable {
+    /// How far a call of an outside agent got.
+    enum StepState: Equatable { case running, done, failed, interrupted, refused }
+
     enum Kind: Equatable {
         case prompt(String)
         case action(AgentActionName, AgentActionStatus)
         case safety
         case connected, paused, disconnected
         case failed(AgentError)
+        case outside(OutsideAgent.Note, OutsideAgent.Client)
+        case step(OutsideStep, StepState)
     }
 
     struct Entry: Equatable, Identifiable {
@@ -36,6 +41,20 @@ struct ActivityLog: Equatable {
         entries[index].kind = .action(name, status)
     }
 
+    /// Returns the ID of the row, for `end`. An agent that looks again and again fills one row, not the whole log.
+    @discardableResult
+    mutating func begin(_ step: OutsideStep, at date: Date = Date()) -> Int {
+        if step.onlyLooks, entries.last?.kind == .step(step, .done) { entries.removeLast() }
+        add(.step(step, .running), at: date)
+        return nextID - 1
+    }
+
+    mutating func end(_ row: Int, _ state: StepState) {
+        guard let index = entries.lastIndex(where: { $0.id == row }),
+              case .step(let step, .running) = entries[index].kind else { return }
+        entries[index].kind = .step(step, state)
+    }
+
     /// Actions since the session started.
     var stepCount: Int {
         let start = entries.lastIndex { $0.kind == .connected } ?? 0
@@ -59,6 +78,11 @@ extension ActivityLog.Kind {
         case .paused: return L("activity.paused")
         case .disconnected: return L("activity.disconnected")
         case .failed(let error): return error.title
+        case .outside(let note, let client): return note.text(client)
+        case .step(let step, .failed): return "\(step.finishedTitle) — \(L("activity.failed"))"
+        case .step(let step, .interrupted): return "\(step.finishedTitle) — \(L("activity.interrupted"))"
+        case .step(let step, .refused): return "\(step.finishedTitle) — \(L("activity.refused"))"
+        case .step(let step, _): return step.finishedTitle
         }
     }
 
@@ -71,12 +95,14 @@ extension ActivityLog.Kind {
         case .paused: return "pause.fill"
         case .disconnected: return "xmark"
         case .failed: return "exclamationmark.circle.fill"
+        case .outside(let note, _): return note.symbol
+        case .step(let step, _): return step.symbol
         }
     }
 
     var isProblem: Bool {
         switch self {
-        case .failed, .action(_, .failed): return true
+        case .failed, .action(_, .failed), .step(_, .failed): return true
         default: return false
         }
     }

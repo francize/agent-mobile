@@ -8,10 +8,15 @@ final class InputTests: AppTestCase {
     private var window: NSWindow!
 
     /// The test process is never the active app, so every click would be a "first" click. The app drops those.
+    private static let firstMouse = class_getInstanceMethod(PhoneScreenNSView.self, #selector(NSView.acceptsFirstMouse(for:)))!
+    private static let original = method_getImplementation(firstMouse)
+
     override class func setUp() {
-        let method = class_getInstanceMethod(PhoneScreenNSView.self, #selector(NSView.acceptsFirstMouse(for:)))!
-        method_setImplementation(method, imp_implementationWithBlock({ _, _ in true } as @convention(block) (AnyObject, NSEvent?) -> Bool))
+        _ = original
+        method_setImplementation(firstMouse, imp_implementationWithBlock({ _, _ in true } as @convention(block) (AnyObject, NSEvent?) -> Bool))
     }
+    /// Other classes test what the view itself says.
+    override class func tearDown() { method_setImplementation(firstMouse, original) }
 
     private func start(_ arguments: String...) async throws {
         try await launch(arguments.first ?? "--demo")
@@ -52,6 +57,26 @@ final class InputTests: AppTestCase {
         XCTAssertEqual(t[5]["y"] as! Double, 0.4, accuracy: 0.003)
         XCTAssertEqual(t[11]["y"] as! Double, 0)
         XCTAssertEqual(t[12]["x"] as! Double, 0); XCTAssertEqual(t[12]["y"] as! Double, 0)
+    }
+    /// The question of an agent lies over the picture. A click beside its buttons must not tap what is below.
+    func testTheCardOfAnAgentTakesTheClicksAndThePausedPillLetsThemThrough() async throws {
+        try await start()
+        let client = OutsideAgent.Client(id: 1, name: "claude-code", launcher: "Terminal")
+        model.tellOutside(.call(OutsideAgent.Call(id: 500, client: client, tool: "observe"), at: uptime()))
+        model.tellOutside(.checked(nil))
+        try await Task.sleep(for: .milliseconds(400))
+        for y in [0.03, 0.08, 0.13] { mouse(.leftMouseDown, place(0.5, y)); mouse(.leftMouseUp, place(0.5, y)) }
+        var c = try await flush()
+        XCTAssertEqual(c.filter { $0.hasPrefix("touch") }, [])
+        mouse(.leftMouseDown, place(0.5, 0.9)); mouse(.leftMouseUp, place(0.5, 0.9))
+        XCTAssertEqual(model.outside.state, .asking, "the phone goes on working below the card")
+        model.tellOutside(.allow(.act))
+        mouse(.leftMouseDown, place(0.5, 0.9)); mouse(.leftMouseUp, place(0.5, 0.9))
+        XCTAssertTrue(model.showsPausedPill)
+        try await Task.sleep(for: .milliseconds(400))
+        mouse(.leftMouseDown, place(0.5, 0.03)); mouse(.leftMouseUp, place(0.5, 0.03))
+        c = try await flush()
+        XCTAssertEqual(c.filter { $0.hasPrefix("touch") }, ["touch.down", "touch.up", "touch.down", "touch.up", "touch.down", "touch.up"])
     }
     func testSlopCountsAndBezelDoesNot() async throws {
         try await start()
@@ -120,6 +145,20 @@ final class InputTests: AppTestCase {
         let c = try await flush()
         XCTAssertEqual(c.filter { $0.hasPrefix("key") }, [4, 6, 27, 29].flatMap { ["key.227.down", "key.\($0).down", "key.\($0).up", "key.227.up"] })
         XCTAssertTrue(c.contains("text.clip 你好"))
+    }
+    /// The field asks for the keyboard a moment before it gets it. In between the person may have clicked on the phone.
+    func testTheFieldDoesNotTakeTheKeyboardBackFromThePhone() async throws {
+        try await start("--demo-ai")
+        try await until("ready") { self.model.bar.state == .ready(nil) }
+        try await fieldHasTheKeyboard()
+        func field(in view: NSView) -> PromptTextField? { view as? PromptTextField ?? view.subviews.lazy.compactMap(field).first }
+        let prompt = try XCTUnwrap(field(in: window.contentView!))
+        window.makeFirstResponder(nil)
+        prompt.takeFocus()
+        model.focusPhone()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertIdentical(window.firstResponder, model.screen)
+        XCTAssertEqual(model.focus, .phone)
     }
     /// The helper refuses more than 8192 bytes. The user must learn why nothing arrives.
     func testATextTooLongToPasteIsRefusedWithAMessage() async throws {
@@ -270,7 +309,7 @@ final class InputTests: AppTestCase {
         mouse(.leftMouseDown, p); mouse(.leftMouseUp, p)
         try await Task.sleep(for: .milliseconds(120))
     }
-    func testEscClosesTheLimitsBeforeItReachesThePhoneOrTheAI() async throws {
+    func testEscClosesAPanelBeforeItReachesThePhoneOrTheAI() async throws {
         try await start("--demo-ai")
         try await until("ready") { self.model.bar.state == .ready(nil) }
         let monitor = KeyMonitor(model: model)
@@ -279,10 +318,46 @@ final class InputTests: AppTestCase {
             model.showsLimits = true
             XCTAssertTrue(monitor.swallows(key(.keyDown, 53, "\u{1b}")))
             XCTAssertFalse(model.showsLimits)
+            model.showsMcp = true
+            XCTAssertTrue(monitor.swallows(key(.keyDown, 53, "\u{1b}")))
+            XCTAssertFalse(model.showsMcp)
             XCTAssertEqual(model.bar.state, .ready(nil), "the AI bar stays open")
         }
         model.focus = .phone
         XCTAssertFalse(monitor.swallows(key(.keyDown, 53, "\u{1b}")), "closed, so the phone gets it")
+    }
+    /// Chooses `title` in the next menu that opens, and closes it. The menu runs its own loop, so a timer has to do it.
+    private func choose(_ title: String) -> (stop: () -> Void, offered: () -> [String]) {
+        var menu: NSMenu?, offered: [String] = []
+        let opening = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            nonisolated(unsafe) let opened = note.object as? NSMenu
+            MainActor.assumeIsolated { menu = opened }
+        }
+        let timer = Timer(timeInterval: 0.02, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard let menu else { return }
+                menu.cancelTrackingWithoutAnimation()
+                guard offered.isEmpty else { return }
+                offered = menu.items.map(\.title)
+                if let index = offered.firstIndex(of: title) { menu.performActionForItem(at: index) }
+            }
+        }
+        [.common, .eventTracking].forEach { RunLoop.main.add(timer, forMode: $0) }
+        return ({ timer.invalidate(); NotificationCenter.default.removeObserver(opening) }, { offered })
+    }
+    /// In the smallest window, where MCP has no capsule of its own while touch is connecting.
+    func testTheMoreMenuOpensThePanelForAgents() async throws {
+        try await start()
+        window.setContentSize(Metrics.windowMin)
+        model.control = .connecting
+        try await Task.sleep(for: .milliseconds(300))
+        let choice = choose(L("mcp.menu"))
+        defer { choice.stop() }
+        try await click(582, top: 524)
+        try await until("menu") { !choice.offered().isEmpty }
+        XCTAssertEqual(choice.offered().last, L("mcp.menu"))
+        XCTAssertTrue(model.showsMcp)
+        try await until("panel") { NSApp.windows.contains { $0.isVisible && $0.className.contains("Popover") } }
     }
     /// Positions as in the default 1120 x 800 snapshot.
     func testEveryButtonOfTheWindowIsClickable() async throws {
@@ -304,13 +379,19 @@ final class InputTests: AppTestCase {
         try await click(829, top: 466); XCTAssertLessThan(model.zoom!, bigger)
         try await click(829, top: 436); XCTAssertNil(model.zoom)
         try await click(829, top: 358); XCTAssertTrue(model.showsBezel)
-        try await click(432, top: 764); try await click(468, top: 764)
-        try await click(522, top: 764)
+        try await click(401, top: 764); try await click(437, top: 764)
+        try await click(491, top: 764)
         try await until("screenshot") { self.model.toast?.file != nil }
-        try await click(558, top: 764); XCTAssertTrue(model.isRecording)
+        try await click(527, top: 764); XCTAssertTrue(model.isRecording)
         try await Task.sleep(for: .milliseconds(300))
-        try await click(558, top: 764)
+        // The time in the first capsule moves the others to the right.
+        try await click(540, top: 764)
         try await until("recording") { self.model.toast?.file?.pathExtension == "mov" }
+        try await Task.sleep(for: .milliseconds(300))
+        try await click(639, top: 764); XCTAssertTrue(model.showsMcp)
+        try await Task.sleep(for: .milliseconds(400))
+        try await click(639, top: 764); XCTAssertFalse(model.showsMcp, "the second click closes it")
+        try await Task.sleep(for: .milliseconds(400))
         try await click(194, top: 26); XCTAssertFalse(model.showsSidebar)
         try await Task.sleep(for: .milliseconds(300))
         try await click(110, top: 26); XCTAssertTrue(model.showsSidebar)

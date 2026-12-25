@@ -8,27 +8,26 @@ use super::{
     DeviceError, DeviceInfo, IosAttachment, IosDoctorReport, IosHostStack, IosScreenMetrics,
     IosSigningConfig, IosTransportBackend, Platform,
 };
-use idevice::provider::{IdeviceProvider, RsdProvider, UsbmuxdProvider};
+use idevice::provider::{IdeviceProvider, UsbmuxdProvider};
 use idevice::services::amfi::AmfiClient;
-use idevice::services::core_device_proxy::CoreDeviceProxy;
-use idevice::services::dvt::xctest::listener::XCUITestListener;
-use idevice::services::dvt::xctest::{TestConfig, XCUITestService};
 use idevice::services::installation_proxy::InstallationProxyClient;
 use idevice::services::lockdown::LockdownClient;
 use idevice::services::misagent::MisagentClient;
-use idevice::services::rsd::RsdHandshake;
 use idevice::usbmuxd::{UsbmuxdAddr, UsbmuxdConnection};
 use idevice::IdeviceService;
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 use tokio::runtime::Runtime;
-use tokio::sync::oneshot;
-use tokio::task::JoinHandle;
+use tokio::sync::Notify;
 
-use crate::ios_runner::configured_runner_bundle_ids;
+use super::ios_session::{
+    check, end_processes, NotStarted, RunnerError, RunnerPhone, RunnerSession,
+};
+use super::ios_usb::{open_tunnel, UsbPhone, RUNNER_EXECUTABLE, TARGET_EXECUTABLE};
+use crate::ios_runner::{configured_runner_bundle_ids, RunnerBundleIds};
 
 #[derive(Debug, Clone)]
 pub struct ConfiguredIosHostStack {
@@ -132,64 +131,69 @@ pub fn configured_ios_host() -> Result<Option<Arc<dyn IosHostStack>>, DeviceErro
 
 const DEFAULT_RUNNER_PORT: u16 = 8100;
 
-struct RunnerSession {
-    attachment: IosAttachment,
-    tasks: RunnerTasks,
-}
-
-struct RunnerTasks {
-    runner: JoinHandle<()>,
-    bridge: JoinHandle<()>,
-    bridge_shutdown: Option<oneshot::Sender<()>>,
-    device_lease: std::fs::File,
-}
-
-impl RunnerTasks {
-    fn is_finished(&self) -> bool {
-        self.runner.is_finished() || self.bridge.is_finished()
-    }
-
-    async fn shutdown(mut self) {
-        self.runner.abort();
-        if let Some(shutdown) = self.bridge_shutdown.take() {
-            let _ = shutdown.send(());
-        }
-        let _ = self.runner.await;
-        let _ = self.bridge.await;
-        // The bridge joins every forwarded connection before it exits, so the
-        // cross-process lease cannot be released while an old socket survives.
-        drop(self.device_lease);
-    }
-}
+type Phones = Box<dyn Fn(&str) -> Arc<dyn RunnerPhone> + Send + Sync>;
 
 /// Production host stack. All `idevice` futures are owned by a private Tokio
 /// runtime so the public Device surface remains synchronous.
 pub struct IdeviceHostStack {
     runtime: Option<Runtime>,
+    phones: Phones,
+    may_pair: bool,
+    leases: PathBuf,
     session_start: Mutex<()>,
-    sessions: Mutex<HashMap<String, RunnerSession>>,
+    /// Every `attach` that is on its way, and how to call it off.
+    starting: Mutex<Vec<(String, Arc<Notify>)>>,
+    /// The lease is held until the process on the phone is gone.
+    sessions: Mutex<HashMap<String, (RunnerSession, std::fs::File)>>,
+    /// Phones where a stop or a start may have left a Runner.
+    left: Mutex<HashSet<String>>,
 }
 
 impl std::fmt::Debug for IdeviceHostStack {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("IdeviceHostStack")
-            .field("sessions", &self.sessions.lock().keys().collect::<Vec<_>>())
+            .field("sessions", &self.sessions.lock().len())
             .finish()
     }
 }
 
 impl IdeviceHostStack {
+    /// For the command line: shows the Trust dialog on a phone that does not know this Mac yet.
     pub fn new() -> Result<Self, DeviceError> {
+        let mut host = Self::without_pairing()?;
+        host.may_pair = true;
+        Ok(host)
+    }
+
+    /// For a program that asks for trust itself, when the person wants it.
+    pub fn without_pairing() -> Result<Self, DeviceError> {
+        Self::with_phones(
+            |serial| Arc::new(UsbPhone::new(serial)),
+            runner_session_lease_root()?,
+        )
+    }
+
+    /// `leases`: the folder that keeps two programs from using the same phone.
+    pub fn with_phones(
+        phones: impl Fn(&str) -> Arc<dyn RunnerPhone> + Send + Sync + 'static,
+        leases: PathBuf,
+    ) -> Result<Self, DeviceError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
             .enable_all()
             .thread_name("agent-mobile-ios-host")
             .build()
             .map_err(|error| DeviceError::msg(format!("create iOS host runtime: {error}")))?;
         Ok(Self {
             runtime: Some(runtime),
+            phones: Box::new(phones),
+            may_pair: false,
+            leases,
             session_start: Mutex::new(()),
-            sessions: Mutex::new(HashMap::new()),
+            starting: Mutex::default(),
+            sessions: Mutex::default(),
+            left: Mutex::default(),
         })
     }
 
@@ -199,160 +203,109 @@ impl IdeviceHostStack {
             .expect("iOS host runtime is unavailable during shutdown")
     }
 
-    fn stop_runner_session(&self, session: RunnerSession) {
-        self.stop_runner_tasks(session.tasks);
+    fn attach_unless(
+        &self,
+        called_off: &Notify,
+        serial: &str,
+    ) -> Result<IosAttachment, DeviceError> {
+        // Video and command paths may attach concurrently on first use. Keep
+        // lifecycle ownership singular so a losing startup cannot leak a
+        // second XCTest session and port-forward task.
+        let _start_guard = self.session_start.lock();
+        let live = self
+            .sessions
+            .lock()
+            .get(serial)
+            .filter(|(session, _)| !session.is_finished())
+            .map(|(session, _)| session.attachment.clone());
+        if let Some(attachment) = live {
+            match self.refresh(serial, attachment) {
+                Ok(attachment) => return Ok(attachment),
+                Err(error) => {
+                    tracing::warn!(%error, "iOS Runner health check failed; recycling session");
+                }
+            }
+        }
+        // The start ends whatever is left on the phone, and says so if it cannot.
+        if let Err(error) = self.end_session(serial) {
+            tracing::warn!(%error, "the last iOS Runner did not end");
+        }
+        self.start_runner_session(called_off, serial)
     }
 
-    fn start_runner_session(&self, serial: &str) -> Result<IosAttachment, DeviceError> {
-        let device_lease = acquire_runner_session_lease(serial)?;
-        let serial_owned = serial.to_string();
-        let bundle_id = runner_bundle_id()?;
-        let target_bundle_id = runner_target_bundle_id()?;
-        let runner_port = runner_port()?;
-        let auth_token = uuid::Uuid::new_v4().to_string();
-        let runner_auth_token = auth_token.clone();
-        let (provider, config, version, listener) = self.runtime().block_on(async {
-            let provider = paired_provider(&serial_owned).await?;
-            let version = product_version(&*provider).await?;
-            require_developer_mode(&*provider).await?;
-            let mut installation = InstallationProxyClient::connect(&*provider)
-                .await
-                .map_err(idevice_error)?;
-            let mut config = TestConfig::from_installation_proxy(
-                &mut installation,
-                &bundle_id,
-                Some(&target_bundle_id),
-            )
-            .await
-            .map_err(idevice_error)?;
-            let mut runner_env = config.runner_env.take().unwrap_or_default();
-            runner_env.insert(
-                "AGENT_MOBILE_RUNNER_PORT".into(),
-                plist::Value::String(runner_port.to_string()),
-            );
-            runner_env.insert(
-                "AGENT_MOBILE_RUNNER_TOKEN".into(),
-                plist::Value::String(runner_auth_token),
-            );
-            config.runner_env = Some(runner_env);
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-                .await
-                .map_err(|error| DeviceError::msg(format!("bind iOS Runner forward: {error}")))?;
-            Ok::<_, DeviceError>((provider, config, version, listener))
-        })?;
-        let local_port = listener
-            .local_addr()
-            .map_err(|error| DeviceError::msg(format!("read iOS forward address: {error}")))?
-            .port();
-        let endpoint = format!("ws://127.0.0.1:{local_port}");
-
-        let bridge_provider = provider.clone();
-        let bridge_serial = serial_owned.clone();
-        let (bridge_shutdown, mut bridge_shutdown_rx) = oneshot::channel();
-        let bridge = self.runtime().spawn(async move {
-            let mut forwards = tokio::task::JoinSet::new();
-            loop {
-                tokio::select! {
-                    _ = &mut bridge_shutdown_rx => break,
-                    accepted = listener.accept() => {
-                        let (mut local, _) = match accepted {
-                            Ok(value) => value,
-                            Err(error) => {
-                                tracing::warn!(%error, serial = %bridge_serial, "iOS Runner forward stopped");
-                                break;
-                            }
-                        };
-                        let provider = bridge_provider.clone();
-                        let serial = bridge_serial.clone();
-                        forwards.spawn(async move {
-                            let result = async {
-                                let device = provider.connect(runner_port).await?;
-                                let mut remote = device
-                                    .get_socket()
-                                    .ok_or(idevice::IdeviceError::NoEstablishedConnection)?;
-                                tokio::io::copy_bidirectional(&mut local, &mut remote).await?;
-                                Ok::<(), idevice::IdeviceError>(())
-                            }
-                            .await;
-                            if let Err(error) = result {
-                                tracing::debug!(%error, %serial, "iOS Runner forwarded connection closed");
-                            }
-                        });
-                    }
-                    _ = forwards.join_next(), if !forwards.is_empty() => {
-                        // Reap completed forwards while accepting new clients.
-                    }
-                }
-            }
-            forwards.abort_all();
-            while forwards.join_next().await.is_some() {}
-        });
-
-        let runner_provider: Arc<dyn IdeviceProvider> = provider;
-        let runner_serial = serial_owned.clone();
-        let runner = self.runtime().spawn(async move {
-            let service = XCUITestService::new(runner_provider);
-            let mut listener = HostXCTestListener;
-            if let Err(error) = service.run(config, &mut listener, None).await {
-                tracing::warn!(%error, serial = %runner_serial, "iOS XCTest Runner exited");
-            }
-        });
-
-        let mut metrics_error = None;
-        let readiness_deadline = Instant::now() + Duration::from_secs(15);
-        let metrics = loop {
-            match query_runner_metrics(&endpoint, Some(&auth_token)) {
-                Ok(metrics) => break Some(metrics),
-                Err(error) => {
-                    metrics_error = Some(error);
-                    let now = Instant::now();
-                    if now >= readiness_deadline {
-                        break None;
-                    }
-                    std::thread::sleep(Duration::from_millis(250).min(readiness_deadline - now));
-                }
-            }
-        };
-        let tasks = RunnerTasks {
-            runner,
-            bridge,
-            bridge_shutdown: Some(bridge_shutdown),
-            device_lease,
-        };
-        let Some(metrics) = metrics else {
-            let error = metrics_error
-                .unwrap_or_else(|| DeviceError::msg("iOS Runner did not become ready"));
-            self.stop_runner_tasks(tasks);
-            return Err(error);
-        };
-        let attachment = IosAttachment {
-            endpoint,
-            metrics,
-            backend: ios_transport_backend(&version),
-            auth_token: Some(auth_token),
-        };
-        self.sessions.lock().insert(
-            serial_owned,
-            RunnerSession {
-                attachment: attachment.clone(),
-                tasks,
-            },
-        );
+    /// Rotation can change both the XCTest coordinate space and the encoder
+    /// dimensions while the long-lived session stays healthy.
+    fn refresh(
+        &self,
+        serial: &str,
+        mut attachment: IosAttachment,
+    ) -> Result<IosAttachment, DeviceError> {
+        attachment.metrics =
+            query_runner_metrics(&attachment.endpoint, attachment.auth_token.as_deref())?;
+        if let Some((session, _)) = self.sessions.lock().get_mut(serial) {
+            session.attachment.metrics = attachment.metrics;
+        }
         Ok(attachment)
     }
 
-    fn stop_runner_tasks(&self, tasks: RunnerTasks) {
-        let runtime_handle = self.runtime().handle().clone();
-        let shutdown = std::thread::spawn(move || runtime_handle.block_on(tasks.shutdown()));
-        if shutdown.join().is_err() {
-            tracing::error!("iOS Runner task shutdown thread panicked");
+    fn start_runner_session(
+        &self,
+        called_off: &Notify,
+        serial: &str,
+    ) -> Result<IosAttachment, DeviceError> {
+        let lease = acquire_runner_session_lease_at(&self.leases, serial)?;
+        if self.may_pair {
+            self.runtime().block_on(paired_provider(serial))?;
         }
+        let phone = (self.phones)(serial);
+        let started = self
+            .runtime()
+            .block_on(RunnerSession::start(phone, called_off));
+        let session = started.map_err(|NotStarted { why, left }| {
+            if left {
+                self.left.lock().insert(serial.to_owned());
+            }
+            why
+        })?;
+        self.left.lock().remove(serial);
+        let attachment = session.attachment.clone();
+        self.sessions
+            .lock()
+            .insert(serial.to_owned(), (session, lease));
+        Ok(attachment)
+    }
+
+    fn end_session(&self, serial: &str) -> Result<(), RunnerError> {
+        let session = self.sessions.lock().remove(serial);
+        let is_clean = match session {
+            Some((session, _lease)) => self.runtime().block_on(session.stop()).map(|()| true),
+            None if self.left.lock().contains(serial) => {
+                let phone = (self.phones)(serial);
+                let end = end_what_is_left(&self.leases, serial, &*phone);
+                self.runtime().block_on(end)
+            }
+            None => return Ok(()),
+        };
+        if is_clean == Ok(true) {
+            self.left.lock().remove(serial);
+        } else {
+            self.left.lock().insert(serial.to_owned());
+        }
+        is_clean.map(drop)
     }
 }
 
-fn acquire_runner_session_lease(serial: &str) -> Result<std::fs::File, DeviceError> {
-    let root = runner_session_lease_root()?;
-    acquire_runner_session_lease_at(&root, serial)
+/// `false`: another start has the phone by now, and ends first what it finds there.
+async fn end_what_is_left(
+    leases: &Path,
+    serial: &str,
+    phone: &dyn RunnerPhone,
+) -> Result<bool, RunnerError> {
+    let _lease = match acquire_runner_session_lease_at(leases, serial) {
+        Err(DeviceError::Runner(RunnerError::InUse)) => return Ok(false),
+        lease => lease?,
+    };
+    end_processes(phone, Duration::ZERO).await.map(|()| true)
 }
 
 fn runner_session_lease_root() -> Result<PathBuf, DeviceError> {
@@ -380,9 +333,7 @@ fn acquire_runner_session_lease_at(
         .map_err(|error| DeviceError::msg(format!("open iOS session lease: {error}")))?;
     lease.try_lock_exclusive().map_err(|error| {
         if error.kind() == std::io::ErrorKind::WouldBlock {
-            DeviceError::msg(format!(
-                "another agent-mobile process already owns iOS device {serial}"
-            ))
+            RunnerError::InUse.into()
         } else {
             DeviceError::msg(format!("lock iOS session lease: {error}"))
         }
@@ -398,14 +349,26 @@ impl Drop for IdeviceHostStack {
             .drain()
             .map(|(_, session)| session)
             .collect::<Vec<_>>();
+        let left = self.left.get_mut().drain();
+        let left = left
+            .map(|serial| ((self.phones)(&serial), serial))
+            .collect::<Vec<_>>();
+        let leases = std::mem::take(&mut self.leases);
         if let Some(runtime) = self.runtime.take() {
             // Runtime::block_on and Runtime::drop both panic when nested in the
-            // daemon runtime. A plain thread can wait for all owned tasks and
-            // preserve each device lease until forwarding has fully stopped.
+            // daemon runtime. A plain thread can wait until every Runner has
+            // ended on its phone.
             let shutdown = std::thread::spawn(move || {
                 runtime.block_on(async {
-                    for session in sessions {
-                        session.tasks.shutdown().await;
+                    for (session, _lease) in sessions {
+                        if let Err(error) = session.stop().await {
+                            tracing::warn!(%error, "an iOS Runner is left on the phone");
+                        }
+                    }
+                    for (phone, serial) in left {
+                        if let Err(error) = end_what_is_left(&leases, &serial, &*phone).await {
+                            tracing::warn!(%error, "an iOS Runner is still left on the phone");
+                        }
                     }
                 });
                 runtime.shutdown_timeout(Duration::from_secs(1));
@@ -419,53 +382,37 @@ impl Drop for IdeviceHostStack {
 
 impl IosHostStack for IdeviceHostStack {
     fn attach(&self, serial: &str) -> Result<IosAttachment, DeviceError> {
-        // Video and command paths may attach concurrently on first use. Keep
-        // lifecycle ownership singular so a losing startup cannot leak a
-        // second XCTest session and port-forward task.
-        let _start_guard = self.session_start.lock();
-        let mut sessions = self.sessions.lock();
-        let live_attachment = sessions
-            .get(serial)
-            .filter(|session| !session.tasks.is_finished())
-            .map(|session| session.attachment.clone());
-        if let Some(mut attachment) = live_attachment {
-            drop(sessions);
-            // Rotation can change both the XCTest coordinate space and the
-            // encoder dimensions while the long-lived session stays healthy.
-            match query_runner_metrics(&attachment.endpoint, attachment.auth_token.as_deref()) {
-                Ok(metrics) => {
-                    attachment.metrics = metrics;
-                    if let Some(session) = self.sessions.lock().get_mut(serial) {
-                        if session.attachment.endpoint == attachment.endpoint {
-                            session.attachment.metrics = attachment.metrics;
-                        }
-                    }
-                    return Ok(attachment);
-                }
-                Err(health_error) => {
-                    tracing::warn!(
-                        error = %health_error,
-                        %serial,
-                        "iOS Runner health check failed; recycling session"
-                    );
-                    if let Some(stale) = self.sessions.lock().remove(serial) {
-                        self.stop_runner_session(stale);
-                    }
-                    return self.start_runner_session(serial).map_err(|restart_error| {
-                        DeviceError::msg(format!(
-                            "iOS Runner health check failed ({health_error}); restart failed: {restart_error}"
-                        ))
-                    });
-                }
-            }
+        let called_off = Arc::new(Notify::new());
+        self.starting
+            .lock()
+            .push((serial.to_owned(), called_off.clone()));
+        let attached = self.attach_unless(&called_off, serial);
+        self.starting
+            .lock()
+            .retain(|(_, other)| !Arc::ptr_eq(other, &called_off));
+        attached
+    }
+
+    fn check_runner(&self, serial: &str) -> Result<(), DeviceError> {
+        let phone = (self.phones)(serial);
+        self.runtime().block_on(check(&*phone))?;
+        Ok(())
+    }
+
+    fn stop_runner(&self, serial: &str) -> Result<(), DeviceError> {
+        let mut is_starting = false;
+        for (_, called_off) in self.starting.lock().iter().filter(|(of, _)| of == serial) {
+            called_off.notify_one();
+            is_starting = true;
         }
-        if let Some(stale) = sessions.remove(serial) {
-            drop(sessions);
-            self.stop_runner_session(stale);
-        } else {
-            drop(sessions);
+        // Without its Runner, a health check that is on its way ends at once.
+        let ended = self.end_session(serial);
+        if !is_starting {
+            return Ok(ended?);
         }
-        self.start_runner_session(serial)
+        // The start gives up and cleans up. What it could not end is tried once more.
+        let _gave_up = self.session_start.lock();
+        Ok(self.end_session(serial)?)
     }
 
     fn list_devices(&self) -> Result<Vec<DeviceInfo>, DeviceError> {
@@ -522,9 +469,6 @@ impl IosHostStack for IdeviceHostStack {
     }
 }
 
-struct HostXCTestListener;
-impl XCUITestListener for HostXCTestListener {}
-
 pub fn default_ios_host() -> Result<Arc<dyn IosHostStack>, DeviceError> {
     if let Some(configured) = configured_ios_host()? {
         return Ok(configured);
@@ -560,7 +504,7 @@ async fn paired_provider(serial: &str) -> Result<Arc<UsbmuxdProvider>, DeviceErr
     Ok(Arc::new(provider))
 }
 
-async fn product_version(provider: &dyn IdeviceProvider) -> Result<String, DeviceError> {
+pub(super) async fn product_version(provider: &dyn IdeviceProvider) -> Result<String, DeviceError> {
     let mut lockdown = LockdownClient::connect(provider)
         .await
         .map_err(idevice_error)?;
@@ -577,18 +521,13 @@ async fn product_version(provider: &dyn IdeviceProvider) -> Result<String, Devic
         .ok_or_else(|| DeviceError::msg("iOS device has no ProductVersion"))
 }
 
-async fn require_developer_mode(provider: &dyn IdeviceProvider) -> Result<(), DeviceError> {
+/// Older supported iOS versions do not expose this query. XCTest launch
+/// remains the authoritative check there.
+pub(super) async fn developer_mode_is_off(provider: &dyn IdeviceProvider) -> bool {
     let Ok(mut amfi) = AmfiClient::connect(provider).await else {
-        // Older supported iOS versions do not expose this query. XCTest launch
-        // remains the authoritative check there.
-        return Ok(());
+        return false;
     };
-    match amfi.get_developer_mode_status().await {
-        Ok(false) => Err(DeviceError::msg(
-            "iOS Developer Mode is disabled; enable it in Settings > Privacy & Security",
-        )),
-        Ok(true) | Err(_) => Ok(()),
-    }
+    matches!(amfi.get_developer_mode_status().await, Ok(false))
 }
 
 async fn doctor_device(serial: &str) -> Result<IosDoctorReport, DeviceError> {
@@ -695,7 +634,7 @@ async fn doctor_device(serial: &str) -> Result<IosDoctorReport, DeviceError> {
     Ok(report)
 }
 
-fn effective_runner_profile_expiry(
+pub(super) fn effective_runner_profile_expiry(
     profiles: &[(String, String, SystemTime)],
     bundle_ids: &[&str],
 ) -> Option<(String, SystemTime)> {
@@ -720,20 +659,9 @@ fn effective_runner_profile_expiry(
 
 async fn probe_userspace_tunnel(provider: &dyn IdeviceProvider) -> Result<(), DeviceError> {
     const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
-    let proxy = tokio::time::timeout(PROBE_TIMEOUT, CoreDeviceProxy::connect(provider))
+    let (_tunnel, handshake) = tokio::time::timeout(PROBE_TIMEOUT, open_tunnel(provider))
         .await
         .map_err(|_| DeviceError::msg("CoreDevice tunnel handshake timed out"))?
-        .map_err(idevice_error)?;
-    let rsd_port = proxy.tunnel_info().server_rsd_port;
-    let adapter = proxy.create_software_tunnel().map_err(idevice_error)?;
-    let mut handle = adapter.to_async_handle();
-    let rsd_stream = tokio::time::timeout(PROBE_TIMEOUT, handle.connect_to_service_port(rsd_port))
-        .await
-        .map_err(|_| DeviceError::msg("RSD service connection timed out"))?
-        .map_err(idevice_error)?;
-    let handshake = tokio::time::timeout(PROBE_TIMEOUT, RsdHandshake::new(rsd_stream))
-        .await
-        .map_err(|_| DeviceError::msg("RSD handshake timed out"))?
         .map_err(idevice_error)?;
     if handshake.services.is_empty() {
         return Err(DeviceError::msg(
@@ -743,7 +671,7 @@ async fn probe_userspace_tunnel(provider: &dyn IdeviceProvider) -> Result<(), De
     Ok(())
 }
 
-fn provisioning_profile_info(profile: &[u8]) -> Option<(String, String, SystemTime)> {
+pub(super) fn provisioning_profile_info(profile: &[u8]) -> Option<(String, String, SystemTime)> {
     let start = profile.windows(6).position(|window| window == b"<plist")?;
     let end_start = profile
         .windows(8)
@@ -797,6 +725,25 @@ fn profile_application_matches_bundle(application_id: &str, bundle_id: &str) -> 
     })
 }
 
+/// `None`: nobody said which Runner it is.
+pub(super) fn runner_ids_from_env() -> Result<Option<RunnerBundleIds>, DeviceError> {
+    let names = [
+        "AGENT_MOBILE_IOS_BUNDLE_ID_PREFIX",
+        "AGENT_MOBILE_IOS_RUNNER_BUNDLE_ID",
+        "AGENT_MOBILE_IOS_RUNNER_TARGET_BUNDLE_ID",
+    ];
+    if names.iter().all(|name| std::env::var_os(name).is_none()) {
+        return Ok(None);
+    }
+    let ids =
+        configured_runner_bundle_ids().map_err(|error| DeviceError::msg(error.to_string()))?;
+    Ok(Some(RunnerBundleIds {
+        runner_app: runner_bundle_id()?,
+        target_app: runner_target_bundle_id()?,
+        ..ids
+    }))
+}
+
 fn runner_bundle_id() -> Result<String, DeviceError> {
     if let Ok(bundle_id) = std::env::var("AGENT_MOBILE_IOS_RUNNER_BUNDLE_ID") {
         return Ok(bundle_id);
@@ -813,6 +760,20 @@ fn runner_target_bundle_id() -> Result<String, DeviceError> {
     configured_runner_bundle_ids()
         .map(|ids| ids.target_app)
         .map_err(|error| DeviceError::msg(error.to_string()))
+}
+
+/// The Runner or the app it is started for. Everybody signs them with a prefix of their own, and some put a suffix
+/// behind, so the name that Xcode gave them counts too. Neither the name nor the ending alone does: other projects have
+/// a "runner".
+pub fn is_runner_app(bundle_id: &str, name: &str) -> bool {
+    let known = [runner_bundle_id(), runner_target_bundle_id()];
+    let is_known = known.into_iter().flatten().any(|runner| {
+        bundle_id
+            .strip_prefix(&runner)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    });
+    let is_named = [RUNNER_EXECUTABLE, TARGET_EXECUTABLE].contains(&name);
+    is_known || is_named && bundle_id.split('.').any(|part| part == "runner")
 }
 
 fn runner_target_app_for_install(runner_path: &Path) -> Result<PathBuf, DeviceError> {
@@ -834,7 +795,7 @@ fn runner_target_app_for_install(runner_path: &Path) -> Result<PathBuf, DeviceEr
     })
 }
 
-fn runner_port() -> Result<u16, DeviceError> {
+pub(super) fn runner_port() -> Result<u16, DeviceError> {
     match std::env::var("AGENT_MOBILE_IOS_RUNNER_PORT") {
         Ok(value) => value
             .parse()
@@ -889,6 +850,36 @@ mod tests {
             ios_transport_backend("18.5"),
             IosTransportBackend::UserspaceTunnel
         );
+    }
+
+    #[test]
+    fn the_runner_is_known_with_and_without_a_suffix() {
+        let ids = configured_runner_bundle_ids().unwrap();
+        let signed_by_somebody = format!("{}.ABCDE12345", ids.runner_app);
+        for id in [
+            &ids.runner_app,
+            &ids.target_app,
+            &ids.test_bundle,
+            &signed_by_somebody,
+        ] {
+            assert!(is_runner_app(id, "Runner"), "{id}");
+        }
+        let other = format!("{}2", ids.target_app);
+        for id in ["com.example.basil", "", &other] {
+            assert!(!is_runner_app(id, "Runner"), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_runner_is_known_with_any_prefix_but_not_the_one_of_another_project() {
+        let ids = crate::ios_runner::runner_bundle_ids("com.example.myname").unwrap();
+        let with_team = format!("{}.ABCDE12345", ids.runner_app);
+        assert!(is_runner_app(&ids.target_app, "AgentMobileRunner"));
+        for id in [&ids.runner_app, &with_team] {
+            assert!(is_runner_app(id, "AgentMobileRunnerUITests-Runner"), "{id}");
+            assert!(!is_runner_app(id, "RunnerUITests-Runner"), "{id}");
+        }
+        assert!(!is_runner_app("com.example.marathon", "AgentMobileRunner"));
     }
 
     #[test]
@@ -995,113 +986,6 @@ mod tests {
                 .unwrap()
                 .join(".agent-mobile")
                 .join("ios-session-leases")
-        );
-    }
-
-    #[test]
-    fn stopping_runner_session_waits_for_forwarded_connections_to_drop() {
-        struct SlowDrop(Arc<std::sync::atomic::AtomicBool>);
-
-        impl Drop for SlowDrop {
-            fn drop(&mut self) {
-                std::thread::sleep(Duration::from_millis(150));
-                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
-            }
-        }
-
-        let host = IdeviceHostStack::new().unwrap();
-        let cleaned = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (started_tx, started_rx) = std::sync::mpsc::channel();
-        let (bridge_shutdown, bridge_shutdown_rx) = oneshot::channel();
-        let child_cleaned = cleaned.clone();
-        let bridge = host.runtime().spawn(async move {
-            let mut forwards = tokio::task::JoinSet::new();
-            forwards.spawn(async move {
-                let _drop = SlowDrop(child_cleaned);
-                started_tx.send(()).unwrap();
-                std::future::pending::<()>().await;
-            });
-            let _ = bridge_shutdown_rx.await;
-            forwards.abort_all();
-            while forwards.join_next().await.is_some() {}
-        });
-        started_rx.recv_timeout(Duration::from_secs(1)).unwrap();
-        let runner = host
-            .runtime()
-            .spawn(async { std::future::pending::<()>().await });
-        let lease_root = tempfile::tempdir().unwrap();
-        let device_lease =
-            acquire_runner_session_lease_at(lease_root.path(), "ios-device-1").unwrap();
-        let session = RunnerSession {
-            attachment: IosAttachment {
-                endpoint: "ws://127.0.0.1:1".into(),
-                metrics: IosScreenMetrics {
-                    width_pixels: 1,
-                    height_pixels: 1,
-                    scale: 1.0,
-                },
-                backend: IosTransportBackend::LocalMock,
-                auth_token: None,
-            },
-            tasks: RunnerTasks {
-                runner,
-                bridge,
-                bridge_shutdown: Some(bridge_shutdown),
-                device_lease,
-            },
-        };
-
-        host.stop_runner_session(session);
-
-        assert!(
-            cleaned.load(std::sync::atomic::Ordering::SeqCst),
-            "forwarded connections outlived the released Runner session"
-        );
-    }
-
-    #[test]
-    fn failed_health_check_evicts_the_live_session_before_restart() {
-        let host = IdeviceHostStack::new().unwrap();
-        let serial = "ios-health-check-nonexistent";
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = format!("ws://{}", listener.local_addr().unwrap());
-        drop(listener);
-        let (bridge_shutdown, bridge_shutdown_rx) = oneshot::channel();
-        let bridge = host.runtime().spawn(async move {
-            let _ = bridge_shutdown_rx.await;
-        });
-        let runner = host
-            .runtime()
-            .spawn(async { std::future::pending::<()>().await });
-        let lease_root = tempfile::tempdir().unwrap();
-        let device_lease = acquire_runner_session_lease_at(lease_root.path(), serial).unwrap();
-        host.sessions.lock().insert(
-            serial.into(),
-            RunnerSession {
-                attachment: IosAttachment {
-                    endpoint,
-                    metrics: IosScreenMetrics {
-                        width_pixels: 1179,
-                        height_pixels: 2556,
-                        scale: 3.0,
-                    },
-                    backend: IosTransportBackend::LocalMock,
-                    auth_token: None,
-                },
-                tasks: RunnerTasks {
-                    runner,
-                    bridge,
-                    bridge_shutdown: Some(bridge_shutdown),
-                    device_lease,
-                },
-            },
-        );
-
-        assert!(host.attach(serial).is_err());
-
-        assert!(
-            !host.sessions.lock().contains_key(serial),
-            "an unreachable nominally running Runner session was retained"
         );
     }
 }

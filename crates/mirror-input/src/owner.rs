@@ -12,7 +12,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use crate::orientation::{Orientation, PanelPoint, in_frame};
 use crate::queue::{Action, Item, Queue, Reply};
 use crate::session::ControlEvent;
-use crate::types::{Button, InputError, Owner, TouchPhase};
+use crate::types::{Button, InputError, LONGEST_PASTE, Owner, TURNING, TouchPhase};
 
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 /// An agent that goes quiet with a finger down is assumed lost.
@@ -22,17 +22,20 @@ const RECHECK: Duration = Duration::from_secs(2);
 /// The phone handles a report some time after it arrives, and forgets the ones it has not
 /// handled when the connection closes.
 const ARRIVAL: Duration = Duration::from_millis(150);
+/// How far a finger has to go, as a part of the frame, so that a lift is no tap. For an iPhone
+/// it is still one within 10 points, and the shorter side of the smallest one has 320 of them.
+const ASIDE: f64 = 0.04;
+/// Up from below here is the way to the home screen.
+const HOME_EDGE: f64 = 0.95;
 const HOLD: Duration = Duration::from_millis(80);
 const SIRI_HOLD: Duration = Duration::from_millis(1100);
 const BUTTON_GAP: Duration = Duration::from_millis(120);
 /// Button edges that may wait. An auto-repeating shortcut must not run on after release.
 const MAX_EDGES: usize = 8;
-const MAX_TEXT: usize = 8192;
 
 const KEY_V: u16 = 0x19;
 const KEY_COMMAND: u16 = 0xE3;
 const KEYS: std::ops::RangeInclusive<u16> = 0x04..=0xE7;
-const MODIFIERS: std::ops::RangeInclusive<u16> = 0xE0..=0xE7;
 
 /// The device seam. Errors are final: the owner never writes to a failed channel again.
 pub(crate) trait Phone: Send + 'static {
@@ -60,6 +63,8 @@ pub(crate) trait Phone: Send + 'static {
 
     /// Points are those of the visible frame, whichever way the phone is turned.
     const FRAME_POINTS: bool = false;
+    /// Whether `cancel` is more than a lift.
+    const TELLS_CANCEL: bool = false;
     /// Usage, hold and number of presses. `None`: this phone has no such button.
     fn press(button: Button) -> Option<(u16, Duration, u8)> {
         iphone_press(button)
@@ -76,7 +81,7 @@ pub(crate) trait Phone: Send + 'static {
     ) -> impl Future<Output = Result<bool, String>> + Send {
         async move { self.touch(true, point, stamp).await.map(|()| true) }
     }
-    /// Ends the gesture, without a tap where the phone can tell the difference.
+    /// Ends the gesture. See `TELLS_CANCEL`.
     fn cancel(
         &mut self,
         point: PanelPoint,
@@ -100,7 +105,7 @@ pub(crate) struct Aim {
     pub wait: bool,
 }
 
-fn iphone_press(button: Button) -> Option<(u16, Duration, u8)> {
+pub(crate) fn iphone_press(button: Button) -> Option<(u16, Duration, u8)> {
     Some(match button {
         Button::Home => (0x40, HOLD, 1),
         Button::AppSwitcher => (0x40, HOLD, 2),
@@ -131,6 +136,38 @@ struct Contact {
     owner: Owner,
     point: PanelPoint,
     updated: Instant,
+    /// Of the agent. `None`: it has moved too far for one.
+    tap: Option<Tap>,
+}
+
+/// What a finger does if it is lifted now.
+#[derive(Debug, Clone, Copy)]
+struct Tap {
+    at: PanelPoint,
+    /// Where it goes to do nothing.
+    aside: PanelPoint,
+}
+
+impl Tap {
+    fn is_over(&self, point: PanelPoint) -> bool {
+        let far = |a: u16, b: u16| f64::from(a.abs_diff(b)) >= ASIDE * f64::from(u16::MAX);
+        far(self.at.0, point.0) || far(self.at.1, point.1)
+    }
+}
+
+/// Up, or down where up is the way home. Near an edge that may still be a tap, so there it goes along the edge.
+fn aside(x: f64, y: f64, is_landscape: bool) -> (f64, f64) {
+    let (to, room) = match y > HOME_EDGE {
+        true => ((y + ASIDE).min(1.0), 1.0 - y),
+        false => ((y - ASIDE).max(0.0), y),
+    };
+    // Upright, the way up is along the longer side, which has 568 points or more.
+    let enough = if is_landscape { ASIDE } else { ASIDE / 2.0 };
+    match room >= enough {
+        true => (x, to),
+        false if x < 0.5 => (x + ASIDE, y),
+        false => (x - ASIDE, y),
+    }
 }
 
 /// One timed edge of a hardware button.
@@ -147,7 +184,8 @@ struct Edge {
 struct Desk<'a, P> {
     phone: P,
     events: &'a UnboundedSender<ControlEvent>,
-    agent_granted: bool,
+    /// The number of its grant while the agent may act.
+    agent: Option<u64>,
     frame: Option<(u32, u32)>,
     /// Of the picture the person sees, and of the one the agent sees.
     turns: (u32, u32),
@@ -171,7 +209,7 @@ impl<'a, P: Phone> Desk<'a, P> {
         Self {
             phone,
             events,
-            agent_granted: false,
+            agent: None,
             frame: None,
             turns: (0, 0),
             orientation: Some(Orientation::Up),
@@ -213,15 +251,17 @@ impl<'a, P: Phone> Desk<'a, P> {
                 self.turns.1 = turn;
                 Ok(())
             }
-            Item::Grant => {
-                self.agent_granted = true;
+            Item::Grant(number) => {
+                self.agent = Some(number);
                 Ok(())
             }
             Item::Revoke => self.stop_agent().await,
             Item::Human { action, at } => {
                 device_failure(self.perform(Owner::Human, action, at).await)
             }
-            Item::Agent { reply, .. } if !self.agent_granted => {
+            Item::LetGo { grant } if self.may_act(grant) => self.release_agent().await,
+            Item::LetGo { .. } => Ok(()),
+            Item::Agent { grant, reply, .. } if !self.may_act(grant) => {
                 let _ = reply.send(Err(InputError::Revoked));
                 Ok(())
             }
@@ -233,7 +273,9 @@ impl<'a, P: Phone> Desk<'a, P> {
                 self.press(Owner::Agent, button, Some(reply));
                 Ok(())
             }
-            Item::Agent { action, at, reply } => {
+            Item::Agent {
+                action, at, reply, ..
+            } => {
                 let result = self.perform(Owner::Agent, action, at).await;
                 let _ = reply.send(result.clone());
                 device_failure(result)
@@ -247,7 +289,7 @@ impl<'a, P: Phone> Desk<'a, P> {
         action: Action,
         at: Instant,
     ) -> Result<(), InputError> {
-        if owner == Owner::Human && takes_over(&action) {
+        if owner == Owner::Human && action.takes_over() {
             self.take_over().await?;
         }
         match action {
@@ -289,8 +331,8 @@ impl<'a, P: Phone> Desk<'a, P> {
                 self.lift_at(point, at).await
             }
             TouchPhase::Cancel => {
-                let last = last?;
-                self.cancel_at(last, at).await
+                last?;
+                self.cancel(at).await
             }
         }
     }
@@ -305,10 +347,7 @@ impl<'a, P: Phone> Desk<'a, P> {
             return Err(InputError::Refused("the point is outside the screen"));
         }
         match owner {
-            Owner::Human => {
-                self.take_over().await?;
-                self.lift().await?;
-            }
+            Owner::Human => self.lift().await?,
             Owner::Agent if self.contact.is_some() => {
                 return Err(InputError::Refused("a finger is already down"));
             }
@@ -325,7 +364,15 @@ impl<'a, P: Phone> Desk<'a, P> {
                 wait: true,
             },
         };
-        self.hold(owner, point);
+        let is_landscape = self.orientation.is_some_and(Orientation::is_landscape);
+        let (away_x, away_y) = aside(x, y, is_landscape);
+        let aside = self.locate(away_x, away_y)?;
+        self.contact = Some(Contact {
+            owner,
+            point,
+            updated: Instant::now(),
+            tap: (owner == Owner::Agent).then_some(Tap { at: point, aside }),
+        });
         let stamp = self.stamp(at);
         let landed = bounded(self.phone.down(point, stamp, aim)).await;
         if self.touched(landed)? {
@@ -339,9 +386,7 @@ impl<'a, P: Phone> Desk<'a, P> {
         if !in_frame(x, y) {
             return Err(InputError::Refused("the point is outside the screen"));
         }
-        let orientation = self
-            .orientation
-            .ok_or(InputError::Refused("the screen is turning"))?;
+        let orientation = self.orientation.ok_or(InputError::Refused(TURNING))?;
         Ok(orientation.to_panel(x, y))
     }
 
@@ -356,22 +401,31 @@ impl<'a, P: Phone> Desk<'a, P> {
     }
 
     fn hold(&mut self, owner: Owner, point: PanelPoint) {
+        let tap = self.contact.and_then(|contact| contact.tap);
         self.contact = Some(Contact {
             owner,
             point,
             updated: Instant::now(),
+            tap: tap.filter(|tap| !tap.is_over(point)),
         });
     }
 
     async fn lift(&mut self) -> Result<(), InputError> {
-        match self.contact {
-            Some(contact) => self.cancel_at(contact.point, Instant::now()).await,
-            None => Ok(()),
-        }
+        self.cancel(Instant::now()).await
     }
 
-    async fn cancel_at(&mut self, point: PanelPoint, at: Instant) -> Result<(), InputError> {
-        self.contact = None;
+    /// Takes the finger away. What the agent did not finish must not become a tap.
+    async fn cancel(&mut self, at: Instant) -> Result<(), InputError> {
+        let Some(Contact { mut point, tap, .. }) = self.contact.take() else {
+            return Ok(());
+        };
+        if let Some(tap) = tap.filter(|_| !P::TELLS_CANCEL) {
+            point = tap.aside;
+            let moved = self.write_touch(true, point, at).await;
+            if self.touch_failed {
+                return moved;
+            }
+        }
         let stamp = self.stamp(at);
         let result = bounded(self.phone.cancel(point, stamp)).await;
         self.touched(result)
@@ -403,22 +457,36 @@ impl<'a, P: Phone> Desk<'a, P> {
         self.last_write = Some(Instant::now());
         // After a timeout the report still waits in the channel, and a lift can follow it.
         self.touch_failed |= matches!(result, Err(InputError::Device(_)));
+        if let (Err(InputError::Timeout), Some(contact)) = (&result, &mut self.contact) {
+            // One more report would only make the end take longer.
+            contact.tap = None;
+        }
         result
     }
 
     // Arbitration
 
+    /// For a handle that counts on this grant.
+    fn may_act(&self, grant: Option<u64>) -> bool {
+        self.agent.is_some() && (grant.is_none() || grant == self.agent)
+    }
+
     async fn take_over(&mut self) -> Result<(), InputError> {
-        if !self.agent_granted {
+        let Some(grant) = self.agent else {
             return Ok(());
-        }
+        };
         let stopped = self.stop_agent().await;
-        let _ = self.events.send(ControlEvent::AgentRevoked);
+        let _ = self.events.send(ControlEvent::AgentRevoked(grant));
         stopped
     }
 
     async fn stop_agent(&mut self) -> Result<(), InputError> {
-        self.agent_granted = false;
+        self.agent = None;
+        self.release_agent().await
+    }
+
+    /// Lifts what the agent holds and drops the presses it still wants.
+    async fn release_agent(&mut self) -> Result<(), InputError> {
         if self
             .contact
             .is_some_and(|contact| contact.owner == Owner::Agent)
@@ -525,7 +593,7 @@ impl<'a, P: Phone> Desk<'a, P> {
         if text.is_empty() {
             return Err(InputError::Refused("the text is empty"));
         }
-        if text.len() > MAX_TEXT {
+        if text.len() > LONGEST_PASTE {
             return Err(InputError::Refused("the text is too long"));
         }
         let own = async { self.phone.paste(text).await.transpose() };
@@ -685,16 +753,6 @@ impl<'a, P: Phone> Desk<'a, P> {
         if let Some(at) = self.last_write {
             sleep_until(at + ARRIVAL).await;
         }
-    }
-}
-
-/// Whether this stops the agent when a human does it. A touch does too, but only once it
-/// lands, see `begin`. A modifier alone does not: it may belong to a shortcut of the Mac.
-fn takes_over(action: &Action) -> bool {
-    match action {
-        Action::Key { usage, down } => *down && !MODIFIERS.contains(usage),
-        Action::Stroke { .. } | Action::Button(_) | Action::Text(_) => true,
-        Action::Touch { .. } => false,
     }
 }
 

@@ -3,13 +3,18 @@ import MirrorKit
 
 /// Mouse, scroll and keyboard of the person. All points are 0...1 of the visible picture.
 extension AppModel {
-    /// A palm resting on the trackpad must not stop the agent.
-    static let takeoverTravel = 4.0
     static let touchHintSeconds = 1.5
-    /// Wheel steps closer together than this are one scroll. A wheel reports no begin and no end.
+    /// Wheel steps further apart than this do not add up to a scroll. A wheel reports no begin and no end.
     static let wheelPause: TimeInterval = 1
     /// UTF-8 bytes. The helper refuses more, see MAX_TEXT in crates/mirror-input/src/owner.rs.
     static let longestPaste = 8192
+
+    /// Whoever else was at it, Skydive or an outside agent, is out before the input leaves. The helper lifts its finger.
+    /// Only for input that really leaves: without it the helper lets an outside agent go on, whatever the window says.
+    private func takeOver() {
+        agent(.humanTouch)
+        tellOutside(.humanInput)
+    }
 
     // MARK: Mouse
 
@@ -17,7 +22,7 @@ extension AppModel {
     func humanDown(at point: CGPoint) -> Bool {
         guard touchIsReady() else { return false }
         cancelTouch()
-        agent(.humanTouch)
+        takeOver()
         fingerIsDown = true
         touch(.down, point)
         return true
@@ -45,7 +50,6 @@ extension AppModel {
         fingerIsDown = false
         deliver(scrollGesture.handle(.cancelled, dx: 0, dy: 0, anchor: lastTouch, viewSize: .zero, now: uptime()))
         scrollTimer = nil
-        scrollWaitsForTravel = false
     }
 
     private func touch(_ phase: TouchPhase, _ point: CGPoint) {
@@ -72,37 +76,26 @@ extension AppModel {
 
     // MARK: Scroll
 
+    /// Until it has gone far enough for a finger, it is nothing: a palm on the trackpad must not stop an agent.
     func scroll(_ phase: ScrollGesture.Phase, dx: Double, dy: Double, anchor: CGPoint, viewSize: CGSize) {
         guard !fingerIsDown else { return }
-        if beginsScroll(phase) {
+        if phase == .began || phase == .wheel && !scrollGesture.isActive {
             guard touchIsReady() else { return }
-            scrollTravel = 0
         }
         guard control == .ready, isLive else { return }
-        scrollTravel += hypot(dx, dy)
-        if agentIsBusy, phase != .ended, phase != .cancelled {
-            guard scrollTravel > Self.takeoverTravel else { return scrollWaitsForTravel = true }
-            agent(.humanTouch)
-        }
-        let resumes = scrollWaitsForTravel && phase == .changed
-        scrollWaitsForTravel = false
-        if resumes {
-            deliver(scrollGesture.handle(.began, dx: 0, dy: 0, anchor: anchor, viewSize: viewSize, now: uptime()))
-        }
+        if phase == .wheel { forgetOldWheelSteps() }
         deliver(scrollGesture.handle(phase, dx: dx, dy: dy, anchor: anchor, viewSize: viewSize, now: uptime()))
         scheduleScrollTick()
     }
 
-    private func beginsScroll(_ phase: ScrollGesture.Phase) -> Bool {
-        guard phase == .wheel else { return phase == .began }
-        let goesOn = scrollWaitsForTravel && uptime() - lastWheel < Self.wheelPause
+    private func forgetOldWheelSteps() {
+        if !scrollGesture.isActive, uptime() - lastWheel > Self.wheelPause { scrollGesture = ScrollGesture() }
         lastWheel = uptime()
-        return !scrollGesture.isActive && !goesOn
     }
 
     private func deliver(_ samples: [TouchSample]) {
         for sample in samples {
-            if sample.phase == .down { agent(.humanTouch) }
+            if sample.phase == .down { takeOver() }
             touch(sample.phase, CGPoint(x: sample.x, y: sample.y))
         }
     }
@@ -123,7 +116,7 @@ extension AppModel {
         guard phoneHasKey(usage) else { return }
         guard touchIsReady(), heldKeys.insert(usage).inserted else { return }
         // Alone, a modifier does nothing on the phone: it may belong to ⌥Space or ⌥ scroll on the Mac.
-        if !HIDKeyMap.isModifier(usage) { agent(.humanTouch) }
+        if !HIDKeyMap.isModifier(usage) { takeOver() }
         send(.key(usage: usage, down: true))
     }
 
@@ -136,7 +129,7 @@ extension AppModel {
     func chord(_ modifiers: [UInt16], _ usage: UInt16) {
         guard phoneHasKey(usage, modifiers) else { return }
         guard touchIsReady() else { return }
-        agent(.humanTouch)
+        takeOver()
         let extra = modifiers.filter { !heldKeys.contains($0) } + [usage]
         extra.forEach { send(.key(usage: $0, down: true)) }
         extra.reversed().forEach { send(.key(usage: $0, down: false)) }
@@ -163,13 +156,13 @@ extension AppModel {
             return show(Toast(message: L("toast.paste.tooLong"), isError: true))
         }
         releaseKeys()
-        agent(.humanTouch)
+        takeOver()
         send(.text(text))
     }
 
     func press(_ button: PhoneButton) {
         guard touchIsReady() else { return }
-        agent(.humanTouch)
+        takeOver()
         send(.button(button))
     }
 

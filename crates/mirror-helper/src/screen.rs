@@ -18,6 +18,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 use tracing::warn;
 
+use crate::backend::Backend;
 use crate::protocol::{Event, ScreenState};
 
 /// A phone that was just plugged in needs a moment.
@@ -75,9 +76,10 @@ impl Screen {
     }
 
     /// The last call wins.
-    pub fn start(&mut self, id: String) {
-        self.start_with(id, |id, stale| async move {
-            AndroidLink::open(&id, stale).await
+    pub fn start(&mut self, id: String, backend: Backend) {
+        self.start_with(id, move |id, stale| {
+            let backend = backend.clone();
+            async move { backend.open_android(&id, stale).await }
         });
     }
 

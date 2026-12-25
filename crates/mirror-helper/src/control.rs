@@ -1,13 +1,16 @@
 //! At most one control session. The next one opens only after the last one let go of the phone.
 
+use std::collections::HashMap;
 use std::future::pending;
+use std::sync::Arc;
 use std::time::Duration;
 
-use mirror_input::{AndroidLink, ControlEvent, ControlSession, InputHandle};
+use mirror_input::{AndroidLink, Apps, ControlEvent, ControlSession, InputHandle};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use crate::agent::sight::{Lane, Sight};
 use crate::backend::Backend;
 
 /// Only for a stuck tunnel: the writes that lift fingers and keys have limits of their own.
@@ -18,6 +21,8 @@ pub struct Control {
     state: State,
     /// Device to open as soon as the current session is closed.
     wanted: Option<Target>,
+    /// Where the eyes of a phone start and end, by its id.
+    lanes: HashMap<String, Lane>,
     frame: Option<(u32, u32)>,
     /// Which turn of an Android phone the shown frame has.
     turn: u32,
@@ -27,7 +32,27 @@ pub struct Control {
 pub enum Target {
     /// By UDID.
     Iphone(String),
-    Android(AndroidLink),
+    Android {
+        serial: String,
+        link: AndroidLink,
+    },
+}
+
+impl Target {
+    fn id(&self) -> &str {
+        match self {
+            Self::Iphone(udid) => udid,
+            Self::Android { serial, .. } => serial,
+        }
+    }
+}
+
+/// What an outside agent uses of the connected phone, next to its input side.
+#[derive(Clone)]
+pub struct Reach {
+    pub eyes: Arc<Sight>,
+    pub apps: Arc<dyn Apps>,
+    pub android: bool,
 }
 
 enum State {
@@ -37,6 +62,7 @@ enum State {
         input: InputHandle,
         events: mpsc::UnboundedReceiver<ControlEvent>,
         android: Option<AndroidLink>,
+        reach: Reach,
     },
     Closing(JoinHandle<()>),
 }
@@ -47,6 +73,7 @@ impl Control {
             backend,
             state: State::Idle,
             wanted: None,
+            lanes: HashMap::new(),
             frame: None,
             turn: 0,
             ready: false,
@@ -88,6 +115,13 @@ impl Control {
         }
     }
 
+    pub fn reach(&self) -> Option<Reach> {
+        match &self.state {
+            State::Open { reach, .. } => Some(reach.clone()),
+            _ => None,
+        }
+    }
+
     /// Remembered like the frame. An iPhone never hears of it.
     pub fn set_turn(&mut self, turn: u32) {
         self.turn = turn;
@@ -121,11 +155,12 @@ impl Control {
             }
         };
         match event {
-            ControlEvent::AgentRevoked | ControlEvent::PasteRefused => {}
+            ControlEvent::AgentRevoked(_) | ControlEvent::PasteRefused => {}
             ControlEvent::Ready => self.ready = true,
             ControlEvent::Connecting => self.ready = false,
             ControlEvent::Unavailable(..) | ControlEvent::Closed => {
                 self.ready = false;
+                self.end_eyes();
                 self.state = State::Idle;
             }
         }
@@ -142,8 +177,26 @@ impl Control {
         true
     }
 
+    /// Nobody has the phone any more. Returns at once, see `eyes_ended`.
+    pub fn end_eyes(&self) {
+        if let State::Open { reach, .. } = &self.state {
+            reach.eyes.end();
+        }
+    }
+
+    /// Until nothing of them is left on any phone. Counts what was asked for until now.
+    pub fn eyes_ended(&self) -> impl Future<Output = ()> + use<> {
+        let lanes: Vec<Lane> = self.lanes.values().cloned().collect();
+        async move {
+            for lane in lanes {
+                lane.idle().await;
+            }
+        }
+    }
+
     fn close(&mut self) {
         self.ready = false;
+        self.end_eyes();
         self.state = match std::mem::replace(&mut self.state, State::Idle) {
             State::Open { session, .. } => State::Closing(tokio::spawn(async move {
                 let _ = timeout(CLOSE_TIMEOUT, session.close()).await;
@@ -160,9 +213,15 @@ impl Control {
             return;
         };
         let (tx, events) = mpsc::unbounded_channel();
+        let lane = self.lanes.entry(target.id().into()).or_default().clone();
+        let reach = Reach {
+            eyes: Arc::new(Sight::new(self.backend.eyes(&target), lane)),
+            apps: self.backend.apps(&target),
+            android: self.backend.is_android(&target),
+        };
         let (session, android) = match target {
             Target::Iphone(udid) => (self.backend.open_control(udid, tx), None),
-            Target::Android(link) => (
+            Target::Android { link, .. } => (
                 self.backend.open_android_control(link.clone(), tx),
                 Some(link),
             ),
@@ -179,6 +238,7 @@ impl Control {
             input,
             events,
             android,
+            reach,
         };
     }
 }

@@ -1,5 +1,6 @@
 //! Sidecar of the AgentMobile app. docs/protocol.md describes its stdio.
 
+mod agent;
 mod app;
 mod backend;
 mod control;
@@ -18,6 +19,7 @@ mod writer;
 use std::process::exit;
 
 use backend::Backend;
+use mirror_input::SimOptions;
 use tracing_subscriber::EnvFilter;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -28,7 +30,7 @@ fn main() {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         [] => run(app::serve(Backend::live())),
-        ["--simulate"] => run(app::serve(Backend::simulated())),
+        ["--simulate"] => run(app::serve(Backend::simulating(sim_options()))),
         ["probe"] => run(probe()),
         ["--version"] => println!("mirror-helper {VERSION}"),
         _ => {
@@ -36,6 +38,15 @@ fn main() {
             exit(2);
         }
     }
+}
+
+/// Tests say here what the simulated phone is and what goes wrong with it.
+fn sim_options() -> SimOptions {
+    let words = std::env::var_os("AGENT_MOBILE_SIM").unwrap_or_default();
+    words.to_string_lossy().parse().unwrap_or_else(|error| {
+        eprintln!("AGENT_MOBILE_SIM: {error}");
+        exit(2);
+    })
 }
 
 fn run(work: impl Future<Output = i32>) -> ! {

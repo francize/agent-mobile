@@ -19,13 +19,15 @@ use crate::adb::Adb;
 use crate::lane::{Lane, Picture};
 use crate::orientation::{Orientation, PanelPoint};
 use crate::owner::{Aim, Phone};
-use crate::packet::{AGENT_SCREEN, CONNECT, DEVICE, Packet, SCREEN, device, screen};
+use crate::packet::{AGENT_SCREEN, CONNECT, DEVICE, Packet, SCREEN, TREE, device, screen, tree};
 use crate::types::{Button, Unavailable};
 
 /// Built by android/build.sh. `make lint` builds it again where an Android SDK is installed,
 /// and fails when the bytes differ.
-const PROGRAM: &[u8] = include_bytes!("../../../android/agent-mobile.jar");
+pub(crate) const PROGRAM: &[u8] = include_bytes!("../../../android/agent-mobile.jar");
 const FOLDER: &str = "/data/local/tmp";
+/// In a folder of its own.
+pub(crate) const JAR: &str = "agent-mobile.jar";
 
 const BRING_UP: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_millis(30);
@@ -71,7 +73,24 @@ struct Shared {
 #[derive(Default)]
 struct Answers {
     last: u32,
-    waiting: HashMap<u32, oneshot::Sender<bool>>,
+    waiting: HashMap<u32, oneshot::Sender<Packet>>,
+}
+
+/// Whoever stops waiting takes the entry back, so that a late answer finds nobody.
+struct Question<'a> {
+    link: &'a AndroidLink,
+    kind: u8,
+    seq: u32,
+}
+
+impl Drop for Question<'_> {
+    fn drop(&mut self) {
+        let waited = lock(&self.link.shared.answers).waiting.remove(&self.seq);
+        // The phone may be waiting for an app, and would type or press afterwards.
+        if waited.is_some() && self.kind == TREE {
+            self.link.post(TREE, tree::CANCEL, self.seq);
+        }
+    }
 }
 
 enum Finger {
@@ -155,7 +174,11 @@ impl AndroidLink {
     }
 
     fn tell(&self, kind: u8, event: u8) {
-        let wire = Packet::new(kind, event, 0, Bytes::new()).encode();
+        self.post(kind, event, 0);
+    }
+
+    fn post(&self, kind: u8, event: u8, seq: u32) {
+        let wire = Packet::new(kind, event, seq, Bytes::new()).encode();
         let _ = self.packets.send(Outgoing {
             wire,
             written: None,
@@ -163,9 +186,13 @@ impl AndroidLink {
     }
 
     /// Returns when it is written. Dropping the future does not take it back.
-    async fn write(&self, event: u8, seq: u32, body: String) -> Result<(), String> {
+    async fn write(&self, event: u8, body: String) -> Result<(), String> {
+        self.send(Packet::new(DEVICE, event, 0, body)).await
+    }
+
+    async fn send(&self, packet: Packet) -> Result<(), String> {
         let (written, done) = oneshot::channel();
-        let wire = Packet::new(DEVICE, event, seq, body).encode();
+        let wire = packet.encode();
         let _ = self.packets.send(Outgoing {
             wire,
             written: Some(written),
@@ -173,18 +200,30 @@ impl AndroidLink {
         done.await.map_err(|_| gone())
     }
 
-    /// For the two requests that the phone answers.
-    async fn ask(&self, event: u8, body: String) -> Result<bool, String> {
-        let (seq, answer) = {
+    /// For the requests that the phone answers. Waits as long as there is a connection. Dropping
+    /// the future takes a question about the controls back.
+    pub(crate) async fn ask(&self, kind: u8, event: u8, body: String) -> Result<Packet, String> {
+        let (tx, answer) = oneshot::channel();
+        let seq = {
             let mut answers = lock(&self.shared.answers);
             answers.last = answers.last.wrapping_add(1).max(1);
-            let (tx, rx) = oneshot::channel();
             let seq = answers.last;
             answers.waiting.insert(seq, tx);
-            (seq, rx)
+            seq
         };
-        self.write(event, seq, body).await?;
+        let _question = Question {
+            link: self,
+            kind,
+            seq,
+        };
+        self.send(Packet::new(kind, event, seq, body)).await?;
         answer.await.map_err(|_| gone())
+    }
+
+    /// The phone says whether it did it.
+    async fn ask_device(&self, event: u8, body: String) -> Result<bool, String> {
+        let answer = self.ask(DEVICE, event, body).await?;
+        Ok(answer.body.first() == Some(&1))
     }
 
     fn finger(&self, finger: Finger) {
@@ -202,25 +241,46 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Puts the program on the phone, unless it is there already, and connects to it.
-async fn start(adb: &Adb<'_>, stale: bool) -> std::io::Result<TcpStream> {
-    let jar = format!("{FOLDER}/agent-mobile-{:016x}.jar", fingerprint(PROGRAM));
-    let size = adb.exec(&format!("stat -c %s {jar} 2>/dev/null")).await?;
-    if size.trim() != PROGRAM.len().to_string() {
-        adb.push(PROGRAM, &jar).await?;
-    }
-    let name = format!(
-        "agent-mobile-{:016x}",
-        RandomState::new().build_hasher().finish()
-    );
+/// Puts a copy of the program on the phone, in a new folder, and says which one. Whoever runs it
+/// deletes the folder, and so also the compiled code that Android 8 and 9 put beside the copy.
+///
+/// Nothing that lay there before is ever run: an agent that may copy files to the phone could
+/// have put it there. Nobody knows the new name before it runs, so nobody can replace it, nor
+/// put compiled code beside it, which Android would prefer.
+pub(crate) async fn place(adb: &Adb<'_>) -> std::io::Result<String> {
+    let folder = format!("{FOLDER}/{}", new_name());
+    // The phone makes the folder. How old that is, and not the copy, says what is left over.
+    adb.push(PROGRAM, &format!("{folder}/{JAR}"), 0).await?;
+    Ok(folder)
+}
+
+fn new_name() -> String {
+    let random = RandomState::new().build_hasher().finish();
+    format!("agent-mobile-{random:016x}")
+}
+
+/// The command that starts it in the background, where it waits for a connection to `name`.
+///
+/// Copies that nobody ran or deleted, because a connection ended, go after a day. Until then
+/// they may belong to somebody who is about to run them. `+1` is more than 24 hours there, and
+/// `+0` would be any age at all. Older versions of ours left files, not folders.
+pub(crate) fn run(folder: &str, name: &str, stale: bool) -> String {
     let stale = if stale { " stale" } else { "" };
+    let ours = format!("agent-mobile-{}", "?".repeat(16));
     // The shell ends at once, and its hang-up signal is often faster than `setsid`.
-    adb.exec(&format!(
-        "for old in {FOLDER}/agent-mobile-*.jar; do [ $old = {jar} ] || rm -f $old; done; \
-         trap '' HUP; CLASSPATH={jar} setsid app_process / agentmobile.Agent {name}{stale} \
-         </dev/null >/dev/null 2>&1 &"
-    ))
-    .await?;
+    format!(
+        "trap '' HUP; setsid sh -c '\
+         CLASSPATH={folder}/{JAR} app_process / agentmobile.Agent {name}{stale}; rm -rf {folder}; \
+         find {FOLDER} -maxdepth 1 \\( -name \"{ours}\" -o -name \"{ours}.jar\" \\) \
+         -mtime +1 -exec rm -rf {{}} \\;' </dev/null >/dev/null 2>&1 &"
+    )
+}
+
+/// Starts the program and connects to it.
+async fn start(adb: &Adb<'_>, stale: bool) -> std::io::Result<TcpStream> {
+    let folder = place(adb).await?;
+    let name = new_name();
+    adb.exec(&run(&folder, &name, stale)).await?;
     loop {
         match adb.connect(&name).await {
             // What adb says of a socket that nobody has opened. Anything else is about the phone.
@@ -233,14 +293,7 @@ async fn start(adb: &Adb<'_>, stale: bool) -> std::io::Result<TcpStream> {
     }
 }
 
-/// FNV-1a. The name of the file changes with its content.
-fn fingerprint(data: &[u8]) -> u64 {
-    data.iter().fold(0xCBF2_9CE4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01B3)
-    })
-}
-
-fn failure(error: &std::io::Error) -> AndroidFailure {
+pub(crate) fn failure(error: &std::io::Error) -> AndroidFailure {
     let detail = error.to_string();
     let says = |word: &str| detail.contains(word);
     let (reason, transient) = if error.kind() == std::io::ErrorKind::ConnectionRefused {
@@ -333,10 +386,10 @@ impl Shared {
         let lane = match packet.kind {
             SCREEN => &self.window,
             AGENT_SCREEN => &self.agent,
-            DEVICE => {
+            DEVICE | TREE => {
                 let waiting = lock(&self.answers).waiting.remove(&packet.seq);
                 if let Some(answer) = waiting {
-                    let _ = answer.send(packet.body.first() == Some(&1));
+                    let _ = answer.send(packet);
                 }
                 return false;
             }
@@ -378,7 +431,7 @@ impl AndroidPhone {
         if !down {
             return Ok(());
         }
-        self.0.write(device::KEYCODE, 0, code.to_string()).await
+        self.0.write(device::KEYCODE, code.to_string()).await
     }
 }
 
@@ -400,6 +453,7 @@ fn android_keycode(usage: u16) -> Option<u16> {
 
 impl Phone for AndroidPhone {
     const FRAME_POINTS: bool = true;
+    const TELLS_CANCEL: bool = true;
 
     fn press(button: Button) -> Option<(u16, Duration, u8)> {
         let code = match button {
@@ -421,9 +475,9 @@ impl Phone for AndroidPhone {
     async fn touch(&mut self, contact: bool, point: PanelPoint, _: u64) -> Result<(), String> {
         let place = Self::place(point);
         if contact {
-            return self.0.write(device::TOUCH_MOVE, 0, place).await;
+            return self.0.write(device::TOUCH_MOVE, place).await;
         }
-        self.0.write(device::TOUCH_UP, 0, place).await?;
+        self.0.write(device::TOUCH_UP, place).await?;
         self.0.finger(Finger::Lifted(Instant::now()));
         Ok(())
     }
@@ -432,13 +486,9 @@ impl Phone for AndroidPhone {
         self.0.finger(Finger::Down);
         let place = format!("{}_{}", Self::place(point), aim.turn);
         if !aim.wait {
-            return self
-                .0
-                .write(device::TOUCH_DOWN, 0, place)
-                .await
-                .map(|()| true);
+            return self.0.write(device::TOUCH_DOWN, place).await.map(|()| true);
         }
-        let pressed = self.0.ask(device::TOUCH_DOWN, place).await?;
+        let pressed = self.0.ask_device(device::TOUCH_DOWN, place).await?;
         if !pressed {
             self.0.finger(Finger::Up);
         }
@@ -446,7 +496,7 @@ impl Phone for AndroidPhone {
     }
 
     async fn cancel(&mut self, _: PanelPoint, _: u64) -> Result<(), String> {
-        self.0.write(device::TOUCH_CANCEL, 0, String::new()).await?;
+        self.0.write(device::TOUCH_CANCEL, String::new()).await?;
         self.0.finger(Finger::Lifted(Instant::now()));
         Ok(())
     }
@@ -463,7 +513,7 @@ impl Phone for AndroidPhone {
     }
 
     async fn paste(&mut self, text: &str) -> Option<Result<bool, String>> {
-        Some(self.0.ask(device::PASTE_TEXT, text.to_owned()).await)
+        Some(self.0.ask_device(device::PASTE_TEXT, text.to_owned()).await)
     }
 
     async fn set_clipboard(&mut self, _: &str) -> Result<(), String> {

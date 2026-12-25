@@ -2,6 +2,7 @@ import AppKit
 import CoreMedia
 import SwiftUI
 import XCTest
+import os
 @testable import AgentMobile
 @testable import MirrorKit
 
@@ -53,11 +54,20 @@ final class FakeAndroid: FakeSource, AndroidSource, @unchecked Sendable {
     func frame(_ w: Int, _ h: Int, turn: Int) { frame(w, h); onTurn?(turn) }
 }
 
+/// The clock of the agent rules. The test moves it, and the queue of the socket reads it as well.
+final class TestClock: Sendable {
+    private let ahead = OSAllocatedUnfairLock<TimeInterval>(initialState: 0)
+    var now: TimeInterval { uptime() + ahead.withLock { $0 } }
+    func pass(_ seconds: TimeInterval) { ahead.withLock { $0 += seconds } }
+}
+
 @MainActor
 class AppTestCase: XCTestCase {
     static let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     var log: URL!
     let files = FileManager.default.temporaryDirectory.appendingPathComponent("agentmobile-\(UUID().uuidString)")
+    /// Of what agents want to install.
+    lazy var copies = files.appendingPathExtension("copies")
     var source = FakeSource()
     var android = FakeAndroid()
     var model: AppModel!
@@ -65,6 +75,9 @@ class AppTestCase: XCTestCase {
     /// Of this process alone, so that test classes can run side by side.
     private static let domain = "agentmobile.tests.\(ProcessInfo.processInfo.processIdentifier)"
     let clipboard = NSPasteboard(name: .init(domain))
+    /// Short, because the path of a Unix socket holds 103 bytes.
+    let door = FileManager.default.temporaryDirectory.appendingPathComponent("am-\(UUID().uuidString.prefix(8))").path
+    let clock = TestClock()
     private var env: Set<String> = []
 
     override func setUp() async throws {
@@ -75,6 +88,8 @@ class AppTestCase: XCTestCase {
         set("FAKE_LOG", log.path)
         set("AGENT_MOBILE_HELPER", Self.folder.appendingPathComponent("Fixtures/mirror-helper").path)
         set("FAKE_READY_AFTER", "0.05")
+        // Never the socket of the app that the person has open.
+        set("AGENT_MOBILE_MCP_SOCKET", door)
         source = FakeSource()
         android = FakeAndroid()
         android.autoFrame = (720, 1600)
@@ -89,6 +104,7 @@ class AppTestCase: XCTestCase {
         env.forEach { unsetenv($0) }
         try? FileManager.default.removeItem(at: log)
         try? FileManager.default.removeItem(at: files)
+        try? FileManager.default.removeItem(at: copies)
     }
 
     func set(_ key: String, _ value: String) { setenv(key, value, 1); env.insert(key) }
@@ -100,6 +116,13 @@ class AppTestCase: XCTestCase {
         if auto { defaults.set(Dictionary(uniqueKeysWithValues: Self.phones.map { ($0, true) }), forKey: AppModel.autoMirrorKey) }
         model = AppModel(options: LaunchOptions(arguments: ["app"] + arguments), source: source, defaults: defaults, clipboard: clipboard, output: OutputFolder(folder: files), android: android)
         model.macOSRunsSkydive = { true }
+        model.appIsInFront = { true }
+        model.outsideClock = { [clock] in clock.now }
+        // The real one keeps the Mac busy for up to a minute when it is used for the first time.
+        model.words = ScreenText(limit: 5) { _, _ in [] }
+        model.callPerson = { _, _ in XCTFail("a real notification") }
+        model.pickFolder = { XCTFail("a real panel"); return nil }
+        model.copies = PrivateCopies(folder: copies)
         source.onCall = { [log] call in
             let h = try! FileHandle(forWritingTo: log!); h.seekToEndOfFile(); h.write(Data("{\"t\":\"\(call)\"}\n".utf8)); try! h.close()
         }
@@ -133,6 +156,8 @@ class AppTestCase: XCTestCase {
             case "skydive.start", "skydive.resize", "geometry": return "\(t).\(o["w"]!)x\(o["h"]!)"
             case "screen.geometry": return "\(t).\(o["w"]!)x\(o["h"]!)@\(o["turn"]!)"
             case "video": return "video.\(o["n"]!)"
+            case "agent.start": return "\(t).\(o["grant"]!).\(o["level"]!)"
+            case "agent.call": return "\(t).\(o["tool"]!).\(o["grant"]!)"
             case "proxy": return "proxy.\(o["value"]!)"
             default: return t
             }
@@ -149,9 +174,19 @@ class AppTestCase: XCTestCase {
         try await until("flush") { self.commands().contains("text.\(mark)") }
         return commands().filter { !$0.hasPrefix("text.mark-") }
     }
+    /// The middle of the picture, through the window. This process is never the active app, so it is always a "first" click.
+    func clickPicture(in window: NSWindow) throws {
+        let screen = try XCTUnwrap(model.screen)
+        let middle = screen.convert(NSPoint(x: screen.bounds.midX, y: screen.bounds.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: middle, modifierFlags: [], timestamp: uptime(), windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        }
+    }
     func openWindow(_ size: CGSize = Metrics.window) -> NSWindow {
         let window = KeyWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // The animation of opening keeps a dispatch thread for good. After 64 windows Vision gets none and hangs.
+        window.animationBehavior = .none
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = NSHostingView(rootView: RootView().environment(model).background(WindowSetup(model: model)))
         window.setContentSize(size)

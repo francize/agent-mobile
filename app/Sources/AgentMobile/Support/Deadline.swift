@@ -29,4 +29,4 @@ func onMain(_ body: @escaping @MainActor @Sendable () -> Void) {
     DispatchQueue.main.async { MainActor.assumeIsolated(body) }
 }
 
-func uptime() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+@Sendable func uptime() -> TimeInterval { ProcessInfo.processInfo.systemUptime }

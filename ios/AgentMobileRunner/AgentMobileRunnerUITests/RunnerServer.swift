@@ -5,7 +5,7 @@ import XCTest
 final class RunnerServer {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "com.francize.agent-mobile.runner.server")
-    private let router = GestureRouter()
+    private let router: GestureRouter
     private let encoder = H264Encoder()
     private let authToken: String
     private let maximumConnections = 32
@@ -14,12 +14,15 @@ final class RunnerServer {
     private var authenticatedConnections: Set<ObjectIdentifier> = []
     private var streamingConnections: Set<ObjectIdentifier> = []
     private var frameSendsInFlight: Set<ObjectIdentifier> = []
+    /// Read and written on the main queue.
+    private var failure: Error?
 
     init(port: UInt16, authToken: String) throws {
         guard !authToken.isEmpty else {
             throw RunnerRouteError.invalidArguments("Runner authentication token is empty")
         }
         self.authToken = authToken
+        router = GestureRouter(token: authToken)
         let webSocket = NWProtocolWebSocket.Options()
         webSocket.autoReplyPing = true
         let parameters = NWParameters.tcp
@@ -35,16 +38,18 @@ final class RunnerServer {
         listener.newConnectionHandler = { [weak self] connection in
             self?.accept(connection)
         }
-        listener.stateUpdateHandler = { state in
+        listener.stateUpdateHandler = { [weak self] state in
             if case .failed(let error) = state {
-                XCTFail("Runner listener failed: \(error)")
+                DispatchQueue.main.async { self?.failure = error }
             }
         }
         listener.start(queue: queue)
     }
 
-    func waitForConnections() {
+    /// Ends only when nobody can reach the Runner, for example because an older one still has the port.
+    func waitForConnections() throws {
         while true {
+            if let failure { throw failure }
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
         }
     }
@@ -158,8 +163,9 @@ final class RunnerServer {
         }
         let params = request["params"] as? [String: Any] ?? [:]
         DispatchQueue.main.async { [weak self, weak connection] in
+            // The connection is gone when whoever asked hung up, for example while an app held up the main queue.
             guard let self, let connection else { return }
-            let outcome = Result { try self.router.handle(method: method, params: params) }
+            let outcome = Result { try self.answer(method, params, on: connection) }
             self.queue.async { [weak self, weak connection] in
                 guard let self, let connection,
                       self.connections[ObjectIdentifier(connection)] != nil else { return }
@@ -173,12 +179,27 @@ final class RunnerServer {
         }
     }
 
+    /// On the main queue. What types asks again and again whether the connection is still there.
+    private func answer(_ method: String, _ params: [String: Any], on connection: NWConnection) throws -> Any {
+        let isThere = { self.queue.sync { self.connections[ObjectIdentifier(connection)] != nil } }
+        switch method {
+        case "/runner/enterText": return try AgentRoutes.enterText(params, on: router, while: isThere)
+        case "/runner/submit": return try AgentRoutes.submit(params, on: router, while: isThere)
+        default: return try router.handle(method: method, params: params)
+        }
+    }
+
     private func rpcError(_ code: Int, _ message: String) -> [String: Any] {
         ["code": code, "message": message]
     }
 
     private func sendJSON(_ value: [String: Any], on connection: NWConnection) {
-        guard let data = try? JSONSerialization.data(withJSONObject: value) else { return }
+        // Whoever asked would take silence for an app that hangs.
+        let failed: [String: Any] = [
+            "jsonrpc": "2.0", "id": value["id"] ?? NSNull(), "error": rpcError(-32603, "the answer is no valid JSON"),
+        ]
+        let written = [value, failed].compactMap { try? JSONSerialization.data(withJSONObject: $0) }
+        guard let data = written.first else { return }
         send(data, opcode: .text, on: connection)
     }
 

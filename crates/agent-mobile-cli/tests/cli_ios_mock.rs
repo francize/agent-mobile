@@ -89,6 +89,8 @@ fn start_stale_discovery_daemon(
         }
         match listener.accept() {
             Ok((mut stream, _)) => {
+                // On macOS it takes this over from the listener.
+                stream.set_nonblocking(false).unwrap();
                 let mut request = [0_u8; 4096];
                 let read = stream.read(&mut request).unwrap();
                 let request = String::from_utf8_lossy(&request[..read]);
@@ -141,6 +143,8 @@ fn devices_discovery_uses_the_current_binary_when_a_stale_daemon_exists() {
 
     let _ = stop.send(());
     stale_daemon.join().unwrap();
+    // The command replaced it with one of its own.
+    let _ = ios_command(home.path(), &endpoint).arg("close").assert();
     let devices = parse_json(&devices.get_output().stdout);
     assert!(
         devices["data"]["devices"]
@@ -256,6 +260,39 @@ fn ios_runner_build_dry_run_exposes_byo_signing_plan() {
         .unwrap()
         .iter()
         .any(|arg| arg == "-allowProvisioningUpdates"));
+}
+
+/// docs/runner.md has people call them like this.
+#[test]
+fn a_dry_run_and_the_doctor_show_what_they_found_without_json_too() {
+    let home = tempfile::tempdir().unwrap();
+    let (endpoint, _requests) = start_runner();
+    let printed = |args: &[&str]| {
+        let output = ios_command(home.path(), &endpoint)
+            .args(args)
+            .assert()
+            .success();
+        String::from_utf8(output.get_output().stdout.clone()).unwrap()
+    };
+    let dry_run = [
+        "ios",
+        "runner",
+        "build",
+        "--team-id",
+        "TEAM123",
+        "--dry-run",
+    ];
+    let plan = printed(&dry_run);
+    assert!(
+        plan.contains("xcodebuild") && plan.contains("TEAM123"),
+        "{plan}"
+    );
+    assert!(!plan.contains("iOS Runner built"), "{plan}");
+
+    let found = printed(&["--serial", "ios-local-001", "ios", "doctor"]);
+    for name in ["developer_mode", "runner_installed"] {
+        assert!(found.contains(name), "{name} in {found}");
+    }
 }
 
 #[test]

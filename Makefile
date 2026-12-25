@@ -2,7 +2,7 @@ NEW_CRATES := -p mirror-input -p skydive-session -p mirror-helper
 APP := dist/AgentMobile.app
 
 .DEFAULT_GOAL := help
-.PHONY: help doctor helper app app-intel run demo test test-rust test-swift test-android lint icon clean
+.PHONY: help doctor helper tools app app-intel run demo test test-rust test-swift test-android lint icon clean
 
 help:
 	@echo "make doctor  check the tools and print the fix for each missing one"
@@ -11,6 +11,7 @@ help:
 	@echo "make run     build, then open the app (closes a running copy)"
 	@echo "make demo    build, then open the app with a simulated iPhone"
 	@echo "make helper  debug build of mirror-helper only"
+	@echo "make tools   debug build of mirror-helper and agent-mobile"
 	@echo "make test    the suites side by side (test-rust, test-swift, test-android)"
 	@echo "make lint    rustfmt, clippy, plists, shell syntax and the Android jar"
 	@echo "make icon    redraw app/Support/AppIcon.icns"
@@ -21,6 +22,10 @@ doctor:
 
 helper:
 	cargo build --locked -p mirror-helper
+
+# What the app needs to serve an agent.
+tools:
+	cargo build --locked -p mirror-helper -p agent-mobile-cli
 
 app: doctor
 	scripts/build-app.sh
@@ -43,8 +48,8 @@ test-rust:
 	cargo test --locked --workspace --all-targets --no-fail-fast
 
 # Its own scratch path, because Xcode and Command Line Tools cannot share compiled modules.
-# The app tests also run against the helper with its simulated iPhone.
-test-swift: helper
+# The app tests also run against the helper with its simulated phone, and with a real `agent-mobile mcp`.
+test-swift: tools
 	@dir="$$(scripts/xcode-dir.sh)" && \
 	DEVELOPER_DIR="$$dir" swift test --package-path app --scratch-path app/.build/test
 

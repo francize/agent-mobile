@@ -21,6 +21,8 @@ stage="$out/.staging/AgentMobile.app"
 contents="$stage/Contents"
 main="$contents/MacOS/AgentMobile"
 helper="$contents/Helpers/mirror-helper"
+# What an outside agent runs. It has only the mcp command, see crates/agent-mobile-cli/src/bundled.rs.
+tool="$contents/Helpers/agent-mobile"
 
 export MACOSX_DEPLOYMENT_TARGET=15.0
 
@@ -40,12 +42,13 @@ check_arch() {
   export "CFLAGS_${target//-/_}=-ffile-prefix-map=${CARGO_HOME:-${HOME}/.cargo}=cargo"
 }
 
-build_helper() {
+build_helpers() {
   # The separator is 0x1f, so paths with spaces work. The last matching prefix wins.
   local flags="--remap-path-prefix=${HOME}=user"
   flags+=$'\x1f'"--remap-path-prefix=${CARGO_HOME:-${HOME}/.cargo}=cargo"
   flags+=$'\x1f'"--remap-path-prefix=${root}=workspace"
-  CARGO_ENCODED_RUSTFLAGS="$flags" cargo build --release --locked --target "$target" -p mirror-helper
+  CARGO_ENCODED_RUSTFLAGS="$flags" cargo build --release --locked --target "$target" \
+    -p mirror-helper -p agent-mobile-cli --bin mirror-helper --bin agent-mobile-mcp
 }
 
 # ConciseMagicFile keeps absolute source paths out of fatalError and friends.
@@ -55,27 +58,29 @@ swift_app() {
 }
 
 assemble() {
-  local products="$1"
+  local products="$1" built="${CARGO_TARGET_DIR:-target}/$target/release"
   rm -rf "$stage"
   mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Resources"
   cp "$products/AgentMobile" "$main"
-  cp "${CARGO_TARGET_DIR:-target}/$target/release/mirror-helper" "$helper"
+  cp "$built/mirror-helper" "$helper"
+  cp "$built/agent-mobile-mcp" "$tool"
   # Not next to Contents, where Bundle.module looks: codesign rejects files in the bundle root.
   cp -R "$products/AgentMobile_AgentMobile.bundle" "$contents/Resources/"
   cp -R app/Support/en.lproj app/Support/zh-Hans.lproj app/Support/AppIcon.icns "$contents/Resources/"
   cp LICENSE NOTICE.md "$contents/Resources/"
-  scripts/third-party-licenses.py mirror-helper "$target" \
+  scripts/third-party-licenses.py mirror-helper agent-mobile-cli "$target" \
     >"$contents/Resources/THIRD-PARTY-LICENSES.txt"
   sed "s/__VERSION__/${version}/g" app/Support/Info.plist >"$contents/Info.plist"
-  strip -Sx "$main" "$helper"
+  strip -Sx "$main" "$helper" "$tool"
   xattr -cr "$stage"
 }
 
 sign() {
   local options=(--force --sign "$identity")
-  if [[ "$identity" != "-" ]]; then
-    options+=(--options runtime --entitlements app/Support/AgentMobile.entitlements)
-  fi
+  [[ "$identity" == "-" ]] || options+=(--options runtime)
+  # Before the entitlements: it needs neither the camera nor the microphone.
+  codesign "${options[@]}" --identifier dev.francize.agentmobile.mcp "$tool"
+  [[ "$identity" == "-" ]] || options+=(--entitlements app/Support/AgentMobile.entitlements)
   codesign "${options[@]}" --identifier dev.francize.agentmobile.helper "$helper"
   codesign "${options[@]}" "$stage"
 }
@@ -83,7 +88,7 @@ sign() {
 verify() {
   local binary
   codesign --verify --strict --deep "$stage" || fail "signature does not verify"
-  for binary in "$main" "$helper"; do
+  for binary in "$main" "$helper" "$tool"; do
     [[ "$(lipo -archs "$binary")" == "$arch" ]] || fail "$(basename "$binary") is not built for $arch"
     if otool -L "$binary" | grep -E '/opt/homebrew|/usr/local'; then
       fail "$(basename "$binary") links a library that other Macs do not have"
@@ -93,11 +98,13 @@ verify() {
     fi
   done
   "$helper" --version >/dev/null || fail "the helper does not start"
+  # An agent is told to restart when its version is not the one of the app.
+  [[ "$("$tool" --version)" == "agent-mobile $version" ]] || fail "agent-mobile does not start as version $version"
 }
 
 [[ -n "$version" ]] || fail "no version in Cargo.toml"
 check_arch
-build_helper
+build_helpers
 swift_app
 assemble "$(swift_app --show-bin-path)"
 sign

@@ -8,7 +8,7 @@ extension HelperCommand {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         // Only strings, integers and finite numbers reach the encoder, so it cannot fail.
-        var line = try! encoder.encode(WireCommand(self))
+        var line = try! encoder.encode(WireLine(command: self))
         line.append(0x0A)
         return line
     }
@@ -17,7 +17,27 @@ extension HelperCommand {
 /// JSON has no NaN. A phase must still reach the helper, or a finger could stay down.
 private func finite(_ value: Double) -> Double { value.isFinite ? value : 0 }
 
-/// Every field any command uses. Absent ones are left out of the JSON.
+private struct WireLine: Encodable {
+    let command: HelperCommand
+
+    func encode(to encoder: Encoder) throws {
+        if case .outsideCall(let id, let grant, let tool, let args) = command {
+            return try WireCall(id: id, grant: grant, tool: tool, args: args).encode(to: encoder)
+        }
+        try WireCommand(command).encode(to: encoder)
+    }
+}
+
+/// Its `id` is a number. Elsewhere it is that of a phone.
+private struct WireCall: Encodable {
+    var t = "agent.call"
+    var id: UInt64
+    var grant: UInt64
+    var tool: String
+    var args: JSON
+}
+
+/// Every field any other command uses. Absent ones are left out of the JSON.
 private struct WireCommand: Encodable {
     var t: String
     var udid: String?
@@ -36,6 +56,8 @@ private struct WireCommand: Encodable {
     var ts: UInt64?
     var key: Bool?
     var len: Int?
+    var grant: UInt64?
+    var level: AgentLevel?
     var dir: String?
     var replace: Bool?
 
@@ -65,6 +87,9 @@ private struct WireCommand: Encodable {
         case .agentResume: t = "skydive.resume"
         case .agentResize(let width, let height): t = "skydive.resize"; w = width; h = height
         case .video(let timestamp, let key, let length): t = "video"; ts = timestamp; self.key = key; len = length
+        case .outsideStart(let grant, let level): t = "agent.start"; self.grant = grant; self.level = level
+        case .outsideStop: t = "agent.stop"
+        case .outsideCall: t = "agent.call"
         case .screenStart(let id): t = "screen.start"; self.id = id
         case .screenStop: t = "screen.stop"
         case .screenGeometry(let width, let height, let turn):
@@ -83,7 +108,7 @@ extension HelperEvent {
 private struct WireEvent: Decodable {
     enum Key: String, CodingKey {
         case t, `protocol`, version, devices, state, reason, detail, email, plan, url, error, code
-        case name, status, active, phase, x, y, on, rms, windows, socket, udid
+        case name, status, active, phase, x, y, on, rms, windows, socket, udid, id, grant, ok, text
         case signedIn = "signed_in"
     }
 
@@ -134,6 +159,16 @@ private struct WireEvent: Decodable {
                          error: try line.decodeIfPresent(String.self, forKey: .error))
         case "skydive.level":
             event = .micLevel(try line.decode(Double.self, forKey: .rms))
+        case "agent.result":
+            event = .outsideResult(id: try line.decode(UInt64.self, forKey: .id),
+                                   grant: try line.decode(UInt64.self, forKey: .grant), try Self.result(line))
+        case "agent.revoked":
+            event = .outsideRevoked(grant: try line.decode(UInt64.self, forKey: .grant))
+        case "agent.touch":
+            event = .outsideTouch(grant: try line.decode(UInt64.self, forKey: .grant),
+                                  try line.decode(TouchPhase.self, forKey: .phase),
+                                  x: try line.decode(Double.self, forKey: .x),
+                                  y: try line.decode(Double.self, forKey: .y))
         case "screen":
             event = .screen(try Self.screen(line))
         case "paste.refused":
@@ -167,6 +202,12 @@ private struct WireEvent: Decodable {
                                 detail: try line.decodeIfPresent(String.self, forKey: .detail))
         case let other: throw unknownState(other, line)
         }
+    }
+
+    private static func result(_ line: Line) throws -> ToolResult {
+        if let error = try line.decodeIfPresent(ToolError.self, forKey: .error) { return .failed(error) }
+        return .done(try line.decode(JSON.self, forKey: .ok),
+                     text: try line.decodeIfPresent(String.self, forKey: .text) ?? "")
     }
 
     private static func login(_ line: Line) throws -> LoginEvent {
@@ -203,6 +244,9 @@ private struct WireEvent: Decodable {
 /// Reassembles lines from a byte stream that is cut at arbitrary places.
 struct WireLineSplitter {
     private var partial = Data()
+
+    /// Bytes of a line that has not ended yet.
+    var pendingCount: Int { partial.count }
 
     mutating func append(_ chunk: Data) -> [Data] {
         var pieces = (partial + chunk).split(separator: 0x0A, omittingEmptySubsequences: false)

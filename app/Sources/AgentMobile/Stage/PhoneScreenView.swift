@@ -106,8 +106,9 @@ final class PhoneScreenNSView: NSView {
 
     // MARK: Mouse
 
-    /// The click that activates the window must not tap the phone.
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
+    /// The click that activates the window must not tap the phone, unless it stops an agent. The person is usually in
+    /// another app then.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { model.agentIsBusy || model.outside.mayLook }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)

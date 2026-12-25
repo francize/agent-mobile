@@ -18,8 +18,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tungstenite::{Message, WebSocket};
+
+/// The Runner takes a whole screenshot to tell its size.
+const CONNECT_LIMIT: Duration = Duration::from_secs(15);
 
 type VideoSubscribers = Arc<Mutex<Vec<(u64, SyncSender<Vec<u8>>)>>>;
 
@@ -136,6 +139,16 @@ pub trait IosHostStack: Send + Sync {
         self.attach(serial)
     }
 
+    /// Whether the Runner could start. Starts nothing on the phone.
+    fn check_runner(&self, _serial: &str) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
+    /// `Ok` when no Runner is left on the phone, also if none was there.
+    fn stop_runner(&self, _serial: &str) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
     fn doctor(&self, serial: &str) -> Result<IosDoctorReport, DeviceError> {
         Ok(IosDoctorReport {
             serial: serial.to_string(),
@@ -151,7 +164,6 @@ pub struct IosDevice {
     host: Arc<dyn IosHostStack>,
     runner_access: Arc<Mutex<()>>,
     metrics: Mutex<Option<IosScreenMetrics>>,
-    request_id: AtomicU64,
     stream_on: Arc<AtomicBool>,
     video_worker_alive: Arc<AtomicBool>,
     video_worker_started: AtomicBool,
@@ -177,7 +189,6 @@ impl IosDevice {
             host,
             runner_access: Arc::new(Mutex::new(())),
             metrics: Mutex::new(None),
-            request_id: AtomicU64::new(1),
             stream_on: Arc::new(AtomicBool::new(false)),
             video_worker_alive: Arc::new(AtomicBool::new(true)),
             video_worker_started: AtomicBool::new(false),
@@ -279,54 +290,15 @@ impl IosDevice {
         method: &str,
         params: Value,
     ) -> Result<Value, DeviceError> {
-        let mut socket = connect_ws(&attachment.endpoint, attachment.auth_token.as_deref())?;
-        let timeout = rpc_timeout(&params);
-        let _ = socket.get_mut().set_read_timeout(Some(timeout));
-        let _ = socket.get_mut().set_write_timeout(Some(timeout));
-        let id = self.request_id.fetch_add(1, Ordering::SeqCst);
-        socket
-            .send(Message::Text(
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "method": method,
-                    "params": params,
-                })
-                .to_string()
-                .into(),
-            ))
-            .map_err(|error| DeviceError::msg(format!("send iOS Runner request: {error}")))?;
-        loop {
-            let message = socket
-                .read()
-                .map_err(|error| DeviceError::msg(format!("read iOS Runner response: {error}")))?;
-            match message {
-                Message::Text(text) => {
-                    let value: Value = serde_json::from_str(&text).map_err(|error| {
-                        DeviceError::msg(format!("invalid iOS Runner JSON response: {error}"))
-                    })?;
-                    if value.get("id").and_then(Value::as_u64) != Some(id) {
-                        continue;
-                    }
-                    if let Some(error) = value.get("error") {
-                        return Err(DeviceError::msg(format!("iOS Runner error: {error}")));
-                    }
-                    return value
-                        .get("result")
-                        .cloned()
-                        .ok_or_else(|| DeviceError::msg("iOS Runner response has no result"));
-                }
-                Message::Ping(bytes) => {
-                    let _ = socket.send(Message::Pong(bytes));
-                }
-                Message::Close(_) => {
-                    return Err(DeviceError::msg(
-                        "iOS Runner closed before returning a response",
-                    ));
-                }
-                _ => {}
-            }
-        }
+        let limit = rpc_timeout(&params);
+        let token = attachment.auth_token.as_deref();
+        Ok(call_runner(
+            &attachment.endpoint,
+            token,
+            method,
+            params,
+            limit,
+        )?)
     }
 
     fn gesture_params(metrics: IosScreenMetrics, x: i32, y: i32) -> Value {
@@ -612,110 +584,180 @@ fn connect_ws(
     auth_token: Option<&str>,
 ) -> Result<WebSocket<TcpStream>, DeviceError> {
     validate_ws_endpoint(endpoint)?;
-    let uri: http::Uri = endpoint
-        .parse()
-        .map_err(|error| DeviceError::msg(format!("invalid iOS Runner endpoint: {error}")))?;
-    let host = uri
-        .host()
-        .ok_or_else(|| DeviceError::msg("iOS Runner endpoint has no host"))?;
+    Ok(greet_runner(
+        endpoint,
+        auth_token,
+        Instant::now() + CONNECT_LIMIT,
+    )?)
+}
+
+/// Why a request to the Runner has no result.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(super) enum CallError {
+    /// It was not sent.
+    #[error("connect iOS Runner: {0}")]
+    Gone(String),
+    /// Not sent either: a Runner answers, but it was started by somebody else.
+    #[error("iOS Runner authentication failed")]
+    Stranger,
+    /// It was sent, and the connection closed before the answer.
+    #[error("read iOS Runner response: {0}")]
+    Lost(String),
+    /// It was sent, and the time is over.
+    #[error("the iOS Runner did not answer in time")]
+    Slow,
+    /// The Runner is there and answered, but in a way this side cannot read.
+    #[error("read iOS Runner response: {0}")]
+    Garbled(String),
+    #[error("iOS Runner error: {0}")]
+    Refused(Value),
+}
+
+impl From<CallError> for DeviceError {
+    fn from(error: CallError) -> Self {
+        Self::msg(error.to_string())
+    }
+}
+
+/// One request over a connection of its own. Ends within `limit`.
+pub(super) fn call_runner(
+    endpoint: &str,
+    auth_token: Option<&str>,
+    method: &str,
+    params: Value,
+    limit: Duration,
+) -> Result<Value, CallError> {
+    let deadline = Instant::now() + limit;
+    let mut socket = greet_runner(endpoint, auth_token, deadline)?;
+    ask_runner(&mut socket, method, params, deadline)
+}
+
+/// Over a connection that has been greeted.
+pub(super) fn ask_runner(
+    socket: &mut WebSocket<TcpStream>,
+    method: &str,
+    params: Value,
+    deadline: Instant,
+) -> Result<Value, CallError> {
+    const ID: u64 = 1;
+    let request = json!({"jsonrpc": "2.0", "id": ID, "method": method, "params": params});
+    let lost = |error: tungstenite::Error| CallError::Lost(error.to_string());
+    socket
+        .send(Message::Text(request.to_string().into()))
+        .map_err(lost)?;
+    loop {
+        let Some(text) = next_text(socket, deadline)? else {
+            return Err(CallError::Lost("closed before the answer".into()));
+        };
+        let mut answer: Value = serde_json::from_str(&text)
+            .map_err(|error| CallError::Garbled(format!("invalid JSON: {error}")))?;
+        if answer["id"] != ID {
+            continue;
+        }
+        if let Some(error) = answer.get_mut("error") {
+            return Err(CallError::Refused(error.take()));
+        }
+        return match answer.get_mut("result") {
+            Some(result) => Ok(result.take()),
+            None => Err(CallError::Garbled("no result in the answer".into())),
+        };
+    }
+}
+
+/// Connects and proves who is asking.
+pub(super) fn greet_runner(
+    endpoint: &str,
+    auth_token: Option<&str>,
+    deadline: Instant,
+) -> Result<WebSocket<TcpStream>, CallError> {
+    let gone = |error: &dyn std::fmt::Display| CallError::Gone(error.to_string());
+    let address = loopback_address(endpoint)?;
+    let stream = TcpStream::connect(address).map_err(|error| gone(&error))?;
+    let _ = stream.set_read_timeout(time_left(deadline));
+    let _ = stream.set_write_timeout(time_left(deadline));
+    let (mut socket, _) = tungstenite::client(endpoint, stream).map_err(|error| gone(&error))?;
+    let Some(auth_token) = auth_token else {
+        return Ok(socket);
+    };
+    socket
+        .send(Message::Text(format!("auth:{auth_token}").into()))
+        .map_err(|error| gone(&error))?;
+    loop {
+        let answer = next_text(&mut socket, deadline).map_err(|error| gone(&error))?;
+        match answer.as_deref() {
+            Some("auth_ok") => return Ok(socket),
+            Some("auth_failed") => return Err(CallError::Stranger),
+            Some(_) => {}
+            None => return Err(CallError::Gone("closed during authentication".into())),
+        }
+    }
+}
+
+fn loopback_address(endpoint: &str) -> Result<SocketAddr, CallError> {
+    let gone = |error: &dyn std::fmt::Display| CallError::Gone(error.to_string());
+    let uri: http::Uri = endpoint.parse().map_err(|error| gone(&error))?;
+    let host = uri.host().unwrap_or_default().trim_matches(['[', ']']);
     let address = if host.eq_ignore_ascii_case("localhost") {
         IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
     } else {
-        host.trim_matches(['[', ']'])
-            .parse::<IpAddr>()
-            .map_err(|error| {
-                DeviceError::msg(format!("invalid iOS Runner loopback host: {error}"))
-            })?
+        host.parse().map_err(|error| gone(&error))?
     };
-    let port = uri.port_u16().unwrap_or(80);
-    let stream = TcpStream::connect(SocketAddr::new(address, port))
-        .map_err(|error| DeviceError::msg(format!("connect iOS Runner: {error}")))?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
-    let mut socket = tungstenite::client(endpoint, stream)
-        .map(|(socket, _)| socket)
-        .map_err(|error| DeviceError::msg(format!("open iOS Runner WebSocket: {error}")))?;
-    if let Some(auth_token) = auth_token {
-        socket
-            .send(Message::Text(format!("auth:{auth_token}").into()))
-            .map_err(|error| DeviceError::msg(format!("authenticate iOS Runner: {error}")))?;
-        loop {
-            match socket.read().map_err(|error| {
-                DeviceError::msg(format!("read iOS Runner authentication: {error}"))
-            })? {
-                Message::Text(text) if text == "auth_ok" => break,
-                Message::Text(text) if text == "auth_failed" => {
-                    return Err(DeviceError::msg("iOS Runner authentication failed"));
-                }
-                Message::Ping(bytes) => {
-                    let _ = socket.send(Message::Pong(bytes));
-                }
-                Message::Close(_) => {
-                    return Err(DeviceError::msg("iOS Runner closed during authentication"));
-                }
-                _ => {}
+    Ok(SocketAddr::new(address, uri.port_u16().unwrap_or(80)))
+}
+
+/// `None`: the other side closed.
+fn next_text(
+    socket: &mut WebSocket<TcpStream>,
+    deadline: Instant,
+) -> Result<Option<String>, CallError> {
+    loop {
+        let left = time_left(deadline).ok_or(CallError::Slow)?;
+        let _ = socket.get_mut().set_read_timeout(Some(left));
+        match socket.read() {
+            Ok(Message::Text(text)) => return Ok(Some(text.to_string())),
+            Ok(Message::Ping(bytes)) => {
+                let _ = socket.send(Message::Pong(bytes));
             }
+            Ok(Message::Close(_)) => return Ok(None),
+            Ok(_) => {}
+            Err(error) if is_timeout(&error) => return Err(CallError::Slow),
+            Err(error) => return Err(CallError::Lost(error.to_string())),
         }
     }
-    Ok(socket)
+}
+
+fn time_left(deadline: Instant) -> Option<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+}
+
+fn is_timeout(error: &tungstenite::Error) -> bool {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    matches!(error, tungstenite::Error::Io(error) if matches!(error.kind(), TimedOut | WouldBlock))
 }
 
 pub(crate) fn query_runner_metrics(
     endpoint: &str,
     auth_token: Option<&str>,
 ) -> Result<IosScreenMetrics, DeviceError> {
-    let mut socket = connect_ws(endpoint, auth_token)?;
-    socket
-        .send(Message::Text(
-            json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "/runner/deviceInfo",
-                "params": {},
-            })
-            .to_string()
-            .into(),
-        ))
-        .map_err(|error| DeviceError::msg(format!("query iOS screen metrics: {error}")))?;
-    loop {
-        match socket
-            .read()
-            .map_err(|error| DeviceError::msg(format!("read iOS screen metrics: {error}")))?
-        {
-            Message::Text(text) => {
-                let response: Value = serde_json::from_str(&text).map_err(|error| {
-                    DeviceError::msg(format!("invalid iOS deviceInfo response: {error}"))
-                })?;
-                if response.get("id").and_then(Value::as_u64) != Some(1) {
-                    continue;
-                }
-                if let Some(error) = response.get("error") {
-                    return Err(DeviceError::msg(format!("iOS deviceInfo failed: {error}")));
-                }
-                let result = response
-                    .get("result")
-                    .ok_or_else(|| DeviceError::msg("iOS deviceInfo response has no result"))?;
-                return IosScreenMetrics {
-                    width_pixels: value_u32(result, "widthPixels")?,
-                    height_pixels: value_u32(result, "heightPixels")?,
-                    scale: result
-                        .get("scale")
-                        .and_then(Value::as_f64)
-                        .ok_or_else(|| DeviceError::msg("iOS deviceInfo has no scale"))?,
-                }
-                .validate();
-            }
-            Message::Ping(bytes) => {
-                let _ = socket.send(Message::Pong(bytes));
-            }
-            Message::Close(_) => {
-                return Err(DeviceError::msg(
-                    "iOS Runner closed during deviceInfo query",
-                ));
-            }
-            _ => {}
-        }
+    validate_ws_endpoint(endpoint)?;
+    let result = call_runner(
+        endpoint,
+        auth_token,
+        "/runner/deviceInfo",
+        json!({}),
+        CONNECT_LIMIT,
+    )?;
+    IosScreenMetrics {
+        width_pixels: value_u32(&result, "widthPixels")?,
+        height_pixels: value_u32(&result, "heightPixels")?,
+        scale: result
+            .get("scale")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| DeviceError::msg("iOS deviceInfo has no scale"))?,
     }
+    .validate()
 }
 
 fn value_u32(value: &Value, key: &str) -> Result<u32, DeviceError> {
@@ -773,11 +815,7 @@ fn ios_video_worker(
                     }
                     Ok(Message::Close(_)) => break,
                     Ok(_) => {}
-                    Err(tungstenite::Error::Io(error))
-                        if matches!(
-                            error.kind(),
-                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                        ) => {}
+                    Err(error) if is_timeout(&error) => {}
                     Err(error) => return Err(DeviceError::msg(error.to_string())),
                 }
             }
@@ -785,7 +823,7 @@ fn ios_video_worker(
             Ok(())
         })();
         if let Err(error) = result {
-            tracing::warn!(%error, %serial, "iOS Runner video disconnected; reattaching");
+            tracing::warn!(%error, "iOS Runner video disconnected; reattaching");
         }
         if worker_alive.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(100));

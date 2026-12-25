@@ -47,6 +47,13 @@
 {"dir":"event","json":{"t":"screen","state":"ready","socket":"/tmp/example/screen"}}
 {"dir":"event","json":{"t":"screen","state":"unavailable","reason":"device_gone","detail":"device offline"}}
 {"dir":"event","json":{"t":"paste.refused"}}
+{"dir":"command","json":{"t":"agent.start","grant":7,"level":"act"}}
+{"dir":"command","json":{"t":"agent.stop"}}
+{"dir":"command","json":{"t":"agent.call","id":3,"grant":7,"tool":"tap_text","args":{"text":"蓝牙"}}}
+{"dir":"event","json":{"t":"agent.result","id":3,"grant":7,"ok":{"sent":true,"changed":true},"text":"Tapped “蓝牙” (switch). It is on."}}
+{"dir":"event","json":{"t":"agent.result","id":4,"grant":7,"error":{"code":"NOT_FOUND","message":"Nothing on the screen says that.","data":{"candidates":[]}}}}
+{"dir":"event","json":{"t":"agent.revoked","grant":7}}
+{"dir":"event","json":{"t":"agent.touch","grant":7,"phase":"down","x":0.5,"y":0.25}}
 {"dir":"command","json":{"t":"image.install","udid":"X","dir":"/tmp/example/Restore","replace":true}}
 {"dir":"command","json":{"t":"developer_mode.reveal","udid":"X"}}
 {"dir":"event","json":{"t":"image.install","udid":"X"}}

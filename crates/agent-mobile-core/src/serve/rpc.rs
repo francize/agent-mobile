@@ -85,21 +85,27 @@ fn current_snapshot_for_ref(
     let current = build_snapshot(tree);
     let mut candidates: Vec<_> = current
         .refs
-        .values()
-        .filter(|candidate| {
+        .iter()
+        .filter(|(_, candidate)| {
             if let Some(resource_id) = old.resource_id.as_deref() {
                 return candidate.resource_id.as_deref() == Some(resource_id);
             }
             candidate.role == old.role && candidate.name == old.name
         })
-        .cloned()
         .collect();
     if candidates.len() > 1 && old.bounds.is_some() {
-        candidates.retain(|candidate| candidate.bounds == old.bounds);
+        candidates.retain(|(_, candidate)| candidate.bounds == old.bounds);
     }
-    let fresh = match candidates.as_slice() {
-        [only] => only.clone(),
-        [] => {
+    // A button may be several nested ones of the same size, and a tap hits the same point in each of them.
+    let are_twins = old.bounds.is_some()
+        && candidates
+            .iter()
+            .all(|(_, candidate)| candidate.role == old.role && candidate.name == old.name);
+    let same_ref = candidates.iter().find(|(other, _)| *other == key);
+    let fresh = match (candidates.as_slice(), same_ref) {
+        ([(_, only)], _) => (*only).clone(),
+        ([_, ..], Some((_, twin))) | ([(_, twin), ..], None) if are_twins => (*twin).clone(),
+        ([], _) => {
             return Err(json_err(format!(
                 "ref {target} is no longer present; run snapshot again"
             )))
@@ -717,6 +723,65 @@ mod tests {
             .unwrap_or_default()
             .contains("run snapshot again"));
         assert!(!fake.actions().iter().any(|action| action.name == "tap"));
+    }
+
+    /// A button of React Native: several nested ones that are the same.
+    fn nested_twins(checked: [bool; 3]) -> ControlNode {
+        let mut root = shifting_tree(false);
+        let mut button = root.children[0].clone();
+        button.text = Some("Login".into());
+        let twins = checked.map(|checked| ControlNode {
+            checked: Some(checked),
+            ..button.clone()
+        });
+        let nest = |inside: ControlNode, mut around: ControlNode| {
+            around.children = vec![inside];
+            around
+        };
+        let nested = twins.into_iter().rev().reduce(nest).unwrap();
+        root.children[0] = nested;
+        root
+    }
+
+    #[test]
+    fn a_control_inside_one_that_looks_the_same_can_be_used() {
+        let fake = FakeDevice::default();
+        fake.set_control_tree(nested_twins([false, true, false]));
+        let state = AppState::new(0, Some("fake-device-001".into()));
+        *state.device.lock() = Some(Arc::new(fake.clone()));
+        let ask = |verb: &str, params: Value| {
+            let verb = verb.into();
+            execute_rpc(&state, RpcRequest { verb, params })
+        };
+        let snapshot = ask("snapshot", json!({}));
+        assert_eq!(snapshot["data"]["refs"]["e4"]["name"], "Login");
+        for (target, checked) in [("@e2", false), ("@e3", true), ("@e4", false)] {
+            let read = ask("is", json!({"property": "checked", "target": target}));
+            assert_eq!(read["data"]["value"], checked, "{target}: {read}");
+            let tap = ask("tap", json!({"target": target}));
+            assert_eq!(tap["success"], true, "{tap}");
+        }
+        let actions = fake.actions();
+        assert_eq!(
+            actions.iter().filter(|action| action.name == "tap").count(),
+            3
+        );
+
+        // Of two that are not the same nobody knows which one is meant.
+        let mut other = nested_twins([false, true, false]);
+        for (button, name) in [(0, "Login"), (1, "Pay")] {
+            other.children[button].text = Some(name.into());
+            other.children[button].children.clear();
+            other.children[button].bounds = None;
+            other.children[button].resource_id = Some("com.example:id/action".into());
+        }
+        fake.set_control_tree(other);
+        ask("snapshot", json!({}));
+        let tap = ask("tap", json!({"target": "@e2"}));
+        assert!(
+            tap["error"].as_str().unwrap().contains("ambiguous"),
+            "{tap}"
+        );
     }
 
     #[test]

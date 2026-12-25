@@ -58,13 +58,34 @@ make run      # 没有手机时用 make demo，打开一台模拟的 iPhone
 3. 连接 iPhone 时，macOS 会询问相机权限，请允许。系统把 USB iPhone 的画面归为相机，应用不会使用 Mac 的摄像头。
 4. 应用提示需要[开发者磁盘镜像](#开发者磁盘镜像)时，点“安装”。
 
+## 让 Claude Code 和 Codex 使用手机
+
+支持 MCP 的 agent 可以查看并操作正在投屏的手机：读出屏幕上的控件，点击、滑动、输入，打开和安装 App，读日志和崩溃记录。需要的命令已经在应用里。
+
+1. 把 AgentMobile 放进“应用程序”文件夹，打开它并开始投屏。
+2. 点底部栏的“MCP”，拷贝对应的命令，在终端里运行，然后重新启动 agent。命令是这样的：
+
+```bash
+claude mcp add --scope user agent-mobile -- /Applications/AgentMobile.app/Contents/Helpers/agent-mobile mcp
+codex mcp add agent-mobile -- /Applications/AgentMobile.app/Contents/Helpers/agent-mobile mcp
+```
+
+3. agent 第一次使用手机时，应用会问你：“拒绝”“仅查看”还是“可操作”。
+
+Android 能投屏和触控就能用。iPhone 要先装上用你自己的证书签名的 [Runner](docs/runner.md)，没有它时投屏和触控照常。
+
+- **怎么叫停**：在电脑上点一下手机画面，或点“停止”。直接摸手机不会让 agent 停下。
+- **授权多久有效**：只对这次连接和这台手机有效。3 分钟没有调用，agent 就待命，不再看屏幕。下一次调用会自动继续，除非你在这期间动过画面。
+- 移动应用后要重新拷贝命令。以前加过同名的 `agent-mobile`，要[先删掉它](docs/mcp.md#接入)。
+
 ## 隐私与风险
 
 - **不用 Skydive 时**，画面和操作只经过 USB。截屏和录屏保存在 `~/Pictures/AgentMobile`。应用没有统计和遥测，日志不含画面、剪贴板、设备标识和凭据。
 - **登录 Skydive** 在浏览器里的 OpenAI 页面完成，凭据保存在 `~/.sky4iphone/auth.json`，仅当前用户可读。登录后，应用会定时带着凭据和账号 ID 向 ChatGPT 查询剩余额度，不含画面和指令，退出登录后停止。
-- **Skydive 会话中**，手机画面、你的指令和动作结果会发给 OpenAI。画面四周的蓝色光边亮着，就表示画面正在发送。麦克风默认关闭，打开后声音也会发送。
+- **Skydive 会话中**，手机画面、你的指令和动作结果会发给 OpenAI。画面四周的蓝色光边亮着，就表示画面正在发送，或者外部 agent 能看到它。麦克风默认关闭，打开后声音也会发送。
 - **在电脑上点一下手机画面就能接管**，AI 立即停手，画面和麦克风停止上传。直接摸手机屏幕不会让 AI 停下。继续会话时，之前开着的麦克风会恢复。“停止”按钮只停下动作并关闭麦克风，画面仍在发送，关闭控制条才会结束会话。
-- **动作直接执行，不会逐步请你确认。** 不要让它处理支付、密码或发消息，也请先关闭通知预览。
+- **外部 agent 获准后**，即使只是“仅查看”，也能得到手机的画面、屏幕上的文字、App 列表、日志和崩溃记录，通常会再发给自己的模型服务商。应用只把它们交给这台 Mac 上的 agent，此时画面四周的光边也会亮起。没有获准时，它只能得到手机的名称、型号和系统版本。
+- **动作直接执行，不会逐步请你确认。** Skydive 和外部 agent 都是这样，只有安装和卸载 App 每次都会问你。不要让它们处理支付、密码或发消息，也请先关闭通知预览。
 - **账号风险由你承担。** Skydive 连接的是 ChatGPT 的未公开接口，登录使用 OpenAI 的 Codex 命令行工具的客户端标识。OpenAI 没有提供或认可这种用法，它可能随时失效，也可能不符合服务条款。
 - **额度与网络**：Pro 等套餐里，Skydive 与 Codex、ChatGPT Work 共用额度，执行动作和聆听都会消耗，没人说话也算。画面和声音不走系统代理，需要能直连 OpenAI 的网络。
 - 粘贴会覆盖手机的剪贴板。
@@ -95,6 +116,6 @@ make run      # 没有手机时用 make demo，打开一台模拟的 iPhone
 
 ## 更多
 
-[架构](docs/architecture.md) · [交互设计](docs/design.md) · [协议](docs/protocol.md) · [开发指南](docs/development.md) · [Android](docs/android.md) · [验收记录](docs/verification.md)
+[架构](docs/architecture.md) · [交互设计](docs/design.md) · [协议](docs/protocol.md) · [外部 agent（MCP）](docs/mcp.md) · [iPhone 的 Runner](docs/runner.md) · [开发指南](docs/development.md) · [Android](docs/android.md) · [验收记录](docs/verification.md)
 
 代码使用 [MIT 许可](LICENSE)，第三方组件见 [NOTICE.md](NOTICE.md)。本项目与 OpenAI、Apple、Google 没有关联。

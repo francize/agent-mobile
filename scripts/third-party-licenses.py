@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Prints the licence texts of every crate linked into a package.
+"""Prints the licence texts of every crate linked into one or more packages.
 
-usage: scripts/third-party-licenses.py PACKAGE TARGET > THIRD-PARTY-LICENSES.txt
+usage: scripts/third-party-licenses.py PACKAGE... TARGET > THIRD-PARTY-LICENSES.txt
 
 The texts come from the sources Cargo built, so they always match the lock file.
 """
@@ -19,9 +19,10 @@ def cargo(*arguments):
     return subprocess.run(["cargo", *arguments], check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
 
 
-def linked_crates(package, target):
-    """(name, version) of the package's normal dependencies, without this workspace's own crates."""
-    lines = cargo("tree", "--locked", "-p", package, "-e", "normal", "--target", target,
+def linked_crates(packages, target):
+    """(name, version) of the packages' normal dependencies, without this workspace's own crates."""
+    chosen = [argument for package in packages for argument in ("-p", package)]
+    lines = cargo("tree", "--locked", *chosen, "-e", "normal", "--target", target,
                   "--prefix", "none", "-f", "{p}").splitlines()
     found = {tuple(line.split()[:2]) for line in lines if line.strip()}
     return {(name, version.removeprefix("v")) for name, version in found}
@@ -44,15 +45,16 @@ def describe(crate):
     ])
 
 
-def main(package, target):
-    wanted = linked_crates(package, target)
+def main(packages, target):
+    names = " and ".join(packages)
+    wanted = linked_crates(packages, target)
     metadata = json.loads(cargo("metadata", "--locked", "--format-version", "1", "--filter-platform", target))
     own = set(metadata["workspace_members"])
     crates = sorted((c for c in metadata["packages"]
                      if (c["name"], c["version"]) in wanted and c["id"] not in own),
                     key=lambda c: (c["name"], c["version"]))
     if not crates:
-        sys.exit(f"no dependencies found for {package}")
+        sys.exit(f"no dependencies found for {names}")
 
     # The same text is printed once, below all crates that carry it.
     by_text, bare = {}, []
@@ -65,7 +67,7 @@ def main(package, target):
             text = path.read_text(encoding="utf-8", errors="replace").strip()
             by_text.setdefault(text, []).append(crate)
 
-    print(f"Third-party crates in {package} ({target}): {len(crates)}\n")
+    print(f"Third-party crates in {names} ({target}): {len(crates)}\n")
     if bare:
         print("These packages contain no licence file. Their licence is the one declared here. The MIT")
         print("and Apache-2.0 texts are printed below with other crates.\n")
@@ -78,8 +80,8 @@ def main(package, target):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) < 3:
         sys.exit(__doc__)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-    main(*sys.argv[1:])
+    main(sys.argv[1:-1], sys.argv[-1])

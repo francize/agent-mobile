@@ -20,7 +20,13 @@ struct StageView: View {
             }
             phoneArea
                 .clipped()
-                .overlay(alignment: .top) { StageMessages().padding(.top, 10) }
+                .overlay(alignment: .top) {
+                    VStack(spacing: 8) {
+                        OutsideCards()
+                        StageMessages()
+                    }
+                    .padding(.top, 10)
+                }
             Group { if model.setupCard == nil { BottomSlot() } else { Color.clear } }
                 .frame(height: Metrics.slot)
                 .padding(.top, 4)
@@ -80,7 +86,8 @@ struct PhoneView: View {
 
     var body: some View {
         ZStack {
-            StreamingGlow(radius: model.showsBezel ? layout.outerRadius : layout.screenRadius, strength: model.bar.glow)
+            StreamingGlow(radius: model.showsBezel ? layout.outerRadius : layout.screenRadius, strength: glow,
+                          label: L(model.bar.isStreaming ? "a11y.streaming" : "outside.a11y.glow"))
                 .frame(width: layout.body.width, height: layout.body.height)
             if model.showsBezel { PhoneBezel(layout: layout, isFocused: model.focus == .phone) }
             RoundedRectangle(cornerRadius: layout.screenRadius, style: .continuous)
@@ -94,8 +101,11 @@ struct PhoneView: View {
         }
         .frame(width: layout.body.width, height: layout.body.height)
         .animation(Motion.swap, value: model.focus)
-        .animation(.easeOut(duration: model.bar.glow == 0 ? 0.12 : 0.22), value: model.bar.glow)
+        .animation(.easeOut(duration: glow == 0 ? 0.12 : 0.22), value: glow)
     }
+
+    /// Of whoever sees the picture. Never both.
+    private var glow: Double { max(model.bar.glow, model.outside.glow) }
 
     private var pictureOpacity: Double {
         guard model.hasVideo else { return 0 }
@@ -103,11 +113,13 @@ struct PhoneView: View {
     }
 }
 
-/// On exactly while frames leave this Mac. Outside the phone, where no picture can wash it out.
+/// On exactly while frames leave this Mac, or an outside agent may take one. Outside the phone, where no picture can
+/// wash it out.
 private struct StreamingGlow: View {
     private static let width: CGFloat = 2.5
     let radius: CGFloat
     let strength: Double
+    let label: String
 
     var body: some View {
         RoundedRectangle(cornerRadius: radius + Self.width, style: .continuous)
@@ -117,7 +129,7 @@ private struct StreamingGlow: View {
             .opacity(strength)
             .allowsHitTesting(false)
             .accessibilityElement()
-            .accessibilityLabel(L("a11y.streaming"))
+            .accessibilityLabel(label)
             .accessibilityHidden(strength == 0)
     }
 }

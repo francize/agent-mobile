@@ -21,11 +21,32 @@ hardware evidence required before importing more private XCTest behavior.
   `applicationProcessTracker`. When XCTest reports multiple active processes,
   it asks the test-runner daemon for the accessibility element at WDA's default
   top-left detection point and matches that PID before using the most-recent
-  fallback. It catches private-API drift and finally falls back to the public
+  fallback. When SpringBoard is there, it asks at a second point near the left
+  edge, which the banner of a notification does not cover. Not yet tried on a
+  phone. It catches private-API drift and finally falls back to the public
   SpringBoard handle. The owned Runner does not link WDA.
 - Migration gate: the signed M1/M2 matrix must prove that a session started
   while a third-party app is already foregrounded can immediately snapshot,
   inspect, type, and tap that app before `/runner/launchApp` is called.
+
+### 0a. Private XCTest names used beside it — own work, not imported
+
+- `_XCT_requestBundleIDForPID:reply:` of the test-runner daemon and `bundleID` of
+  `XCUIApplication` name the application to bring back after a start, and the one
+  a control tree belongs to. `hasKeyboardFocus` of a snapshot tells which field
+  the keyboard types into; XCTest checks the same property before it types.
+- `_performWithInteractionOptions:block:` of `XCUIApplication` skips the waits for
+  an app that never stops moving, before and after typing. Without it, XCTest
+  waits up to a minute each time.
+- `isTruncatedValue` and `setDataSource:` of a snapshot, and `accessibilityInterface`
+  of `XCUIDevice`, get the rest of a text of more than 512 characters.
+- `deviceEventAndStateInterface` of `XCUIDevice` and its
+  `updateDeviceOrientation:completion:` turn the phone without the same wait,
+  which took a minute in Safari. Without them the public `orientation` is set.
+- All of them are looked up at run time. Without them the Runner still works: it
+  shows the home screen after a start, sends no bundle id, and refuses to type
+  through `/runner/enterText`. A long text is then cut in what it reads.
+- Status: run on an iPhone 14 Plus with iOS 27.3, built with Xcode 27.3.
 
 ### 1. Keep the long-lived Runner alive after an XCTest issue — adopted public part
 

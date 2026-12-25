@@ -193,6 +193,10 @@ async fn settle_closed() {
     sleep(ARRIVAL * 2).await;
 }
 
+fn revoked(agent: &InputHandle) -> ControlEvent {
+    ControlEvent::AgentRevoked(agent.grant().unwrap())
+}
+
 /// Something the human does.
 type Act = fn(&InputHandle);
 
@@ -281,13 +285,13 @@ async fn stamps_always_grow() {
     rig.input.touch(Down, 0.1, 0.1);
     settle().await;
     let stamps = rig.phone.with(|script| script.stamps.clone());
-    assert_eq!(stamps.len(), 5);
+    assert_eq!(stamps.len(), 6);
     assert!(
         stamps.windows(2).all(|pair| pair[0] < pair[1]),
         "{stamps:?}"
     );
     // The pause between two taps survives, or the phone would see the wrong speed.
-    assert!(stamps[4] - stamps[3] >= 15_000_000);
+    assert!(stamps[5] - stamps[4] >= 15_000_000);
 }
 
 #[tokio::test(start_paused = true)]
@@ -342,7 +346,7 @@ async fn agent_is_refused_until_granted() {
 #[tokio::test(start_paused = true)]
 async fn human_down_lifts_the_agent_first_and_revokes_it_once() {
     let mut rig = Rig::new().await;
-    rig.input.grant_agent();
+    let agent = rig.input.grant_agent();
     rig.input.agent_touch(Down, 0.5, 0.5).await.unwrap();
     rig.input.agent_touch(Move, 0.5, 0.6).await.unwrap();
     rig.input.touch(Down, 0.1, 0.1);
@@ -366,22 +370,37 @@ async fn human_down_lifts_the_agent_first_and_revokes_it_once() {
         Touch(true, at(0.2, 0.2)),
     ];
     assert_eq!(rig.phone.writes(), expected);
-    assert_eq!(rig.seen(), [ControlEvent::AgentRevoked]);
+    assert_eq!(rig.seen(), [revoked(&agent)]);
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_idle_agent_is_revoked_too_and_can_be_granted_again() {
     let mut rig = Rig::new().await;
-    rig.input.grant_agent();
+    let agent = rig.input.grant_agent();
     rig.input.touch(Down, 0.1, 0.1);
     rig.input.touch(Up, 0.1, 0.1);
     settle().await;
-    assert_eq!(rig.seen(), [ControlEvent::AgentRevoked]);
-    rig.input.grant_agent();
+    assert_eq!(rig.seen(), [revoked(&agent)]);
+    let agent = rig.input.grant_agent();
     assert_eq!(rig.input.agent_touch(Down, 0.5, 0.5).await, Ok(()));
     rig.input.touch(Down, 0.1, 0.1);
     settle().await;
-    assert_eq!(rig.seen(), [ControlEvent::AgentRevoked]);
+    assert_eq!(rig.seen(), [revoked(&agent)]);
+}
+
+/// Lifting a finger can take longer than a person needs to let the agent go on.
+#[tokio::test(start_paused = true)]
+async fn the_news_of_a_takeover_names_the_grant_that_it_ended() {
+    let mut rig = Rig::new().await;
+    let first = rig.input.grant_agent();
+    first.agent_touch(Down, 0.5, 0.5).await.unwrap();
+    rig.phone
+        .with(|script| script.latency = Duration::from_millis(50));
+    rig.input.touch(Down, 0.1, 0.1);
+    let second = rig.input.grant_agent();
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(rig.seen(), [revoked(&first)]);
+    assert_ne!(first.grant(), second.grant());
 }
 
 #[tokio::test(start_paused = true)]
@@ -394,23 +413,24 @@ async fn human_keys_buttons_and_paste_stop_the_agent_like_a_touch() {
     for (act, first) in cases {
         // Between two steps, with no agent finger on the screen.
         let mut rig = Rig::new().await;
-        rig.input.grant_agent();
+        let agent = rig.input.grant_agent();
         act(&rig.input);
         settle().await;
         let next = rig.input.agent_touch(Down, 0.5, 0.5).await;
         assert_eq!(next, Err(InputError::Revoked), "{first:?}");
-        assert_eq!(rig.seen(), [ControlEvent::AgentRevoked], "{first:?}");
+        assert_eq!(rig.seen(), [revoked(&agent)], "{first:?}");
         assert_eq!(rig.phone.writes()[0], first);
 
         // In the middle of a drag.
         let mut rig = Rig::new().await;
-        rig.input.grant_agent();
+        let agent = rig.input.grant_agent();
         rig.input.agent_touch(Down, 0.5, 0.5).await.unwrap();
+        rig.input.agent_touch(Move, 0.5, 0.3).await.unwrap();
         act(&rig.input);
         settle().await;
-        let lifted_first = [Touch(false, at(0.5, 0.5)), first];
-        assert_eq!(rig.phone.writes()[1..3], lifted_first);
-        assert_eq!(rig.seen(), [ControlEvent::AgentRevoked]);
+        let lifted_first = [Touch(false, at(0.5, 0.3)), first];
+        assert_eq!(rig.phone.writes()[2..4], lifted_first);
+        assert_eq!(rig.seen(), [revoked(&agent)]);
     }
 }
 
@@ -418,7 +438,7 @@ async fn human_keys_buttons_and_paste_stop_the_agent_like_a_touch() {
 async fn a_modifier_alone_or_a_released_key_does_not_stop_the_agent() {
     let mut rig = Rig::new().await;
     rig.input.key(0x04, true);
-    rig.input.grant_agent();
+    let agent = rig.input.grant_agent();
     rig.input.key(0x04, false);
     // Option+Space toggles the microphone on the Mac, and only Option reaches the phone.
     for modifier in 0xE0..=0xE7 {
@@ -433,7 +453,31 @@ async fn a_modifier_alone_or_a_released_key_does_not_stop_the_agent() {
     rig.input.key(0xE3, true);
     rig.input.key(0x04, true);
     settle().await;
-    assert_eq!(rig.seen(), [ControlEvent::AgentRevoked]);
+    assert_eq!(rig.seen(), [revoked(&agent)]);
+}
+
+/// Before anything of it is written, so that nobody goes on with what the agent still had.
+#[tokio::test(start_paused = true)]
+async fn that_a_human_took_over_is_known_at_once() {
+    let acts: [Act; 4] = [
+        |human| human.touch(Down, 0.1, 0.1),
+        |human| human.key(0x04, true),
+        |human| human.button(Button::Home),
+        |human| human.text("hi".into()),
+    ];
+    for act in acts {
+        let rig = Rig::new().await;
+        let agent = rig.input.grant_agent();
+        rig.input.touch(Down, 1.5, 0.1);
+        rig.input.touch(Up, 0.1, 0.1);
+        rig.input.key(0xE3, true);
+        assert!(!agent.is_taken(), "none of these counts");
+        act(&rig.input);
+        assert!(agent.is_taken());
+        settle().await;
+        assert!(agent.is_taken());
+        assert!(!rig.input.grant_agent().is_taken());
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -454,10 +498,76 @@ async fn agent_calls_queued_behind_a_human_down_never_reach_the_phone() {
     );
     let expected = [
         Touch(true, at(0.5, 0.5)),
-        Touch(false, at(0.5, 0.5)),
+        Touch(true, at(0.5, 0.46)),
+        Touch(false, at(0.5, 0.46)),
         Touch(true, at(0.1, 0.1)),
     ];
     assert_eq!(rig.phone.writes(), expected);
+}
+
+/// An iPhone takes a finger for a tap that is lifted close to where it landed.
+#[tokio::test(start_paused = true)]
+async fn an_agent_finger_moves_aside_before_it_is_taken_away() {
+    // Where it lands, where it goes, and where it is lifted.
+    let cases = [
+        ((0.5, 0.5), &[][..], (0.5, 0.46)),
+        ((0.5, 0.5), &[(0.5, 0.49)], (0.5, 0.46)),
+        ((0.5, 0.5), &[(0.5, 0.4)], (0.5, 0.4)),
+        ((0.5, 0.5), &[(0.6, 0.5)], (0.6, 0.5)),
+        // It went back, and is no tap any more.
+        ((0.5, 0.5), &[(0.5, 0.4), (0.5, 0.5)], (0.5, 0.5)),
+        // Upwards from here is the way home.
+        ((0.5, 0.96), &[], (0.5, 1.0)),
+        ((0.5, 0.03), &[], (0.5, 0.0)),
+        // Not even 10 points are left there.
+        ((0.5, 0.01), &[], (0.46, 0.01)),
+        ((0.0, 0.99), &[], (0.04, 0.99)),
+    ];
+    for (from, way, to) in cases {
+        let rig = Rig::new().await;
+        rig.input.grant_agent();
+        rig.input.agent_touch(Down, from.0, from.1).await.unwrap();
+        for (x, y) in way {
+            rig.input.agent_touch(Move, *x, *y).await.unwrap();
+        }
+        rig.input.revoke_agent();
+        settle().await;
+        let writes = rig.phone.writes();
+        let last = way.last().copied().unwrap_or(from);
+        let moved = usize::from(last != to);
+        assert_eq!(writes.len(), 2 + way.len() + moved, "{writes:?}");
+        let end = [Touch(true, at(to.0, to.1)), Touch(false, at(to.0, to.1))];
+        assert_eq!(writes[writes.len() - 2..], end);
+    }
+
+    // Up is up as the picture shows it. Its height is the short side now, so a part of it is less.
+    for (from, to) in [
+        ((0.5, 0.5), (0.5, 0.46)),
+        ((0.5, 0.95), (0.5, 0.91)),
+        ((0.5, 0.03), (0.46, 0.03)),
+        ((0.3, 0.02), (0.34, 0.02)),
+        ((0.3, 0.98), (0.34, 0.98)),
+    ] {
+        let rig = landscape_rig(Orientation::Left).await;
+        rig.input.agent_touch(Down, 0.5, 0.5).await.unwrap_err();
+        rig.input.grant_agent();
+        rig.input.agent_touch(Down, from.0, from.1).await.unwrap();
+        rig.input.revoke_agent();
+        settle().await;
+        let in_panel = |(x, y)| Orientation::Left.to_panel(x, y);
+        let end = [Touch(true, in_panel(to)), Touch(false, in_panel(to))];
+        assert_eq!(rig.phone.writes()[1..], end, "{from:?}");
+    }
+
+    // What a human does stays as it is, and so does a lift that the agent asked for.
+    let rig = Rig::new().await;
+    rig.input.touch(Down, 0.5, 0.5);
+    rig.input.touch(Cancel, 0.5, 0.5);
+    rig.input.grant_agent();
+    rig.input.agent_touch(Down, 0.5, 0.5).await.unwrap();
+    rig.input.agent_touch(Up, 0.5, 0.5).await.unwrap();
+    let tap = [Touch(true, at(0.5, 0.5)), Touch(false, at(0.5, 0.5))];
+    assert_eq!(rig.phone.writes(), [&tap[..], &tap[..]].concat());
 }
 
 #[tokio::test(start_paused = true)]
@@ -470,10 +580,12 @@ async fn revoke_by_the_caller_lifts_silently() {
         rig.input.agent_touch(Move, 0.5, 0.6).await,
         Err(InputError::Revoked)
     );
-    assert_eq!(
-        rig.phone.writes(),
-        [Touch(true, at(0.5, 0.5)), Touch(false, at(0.5, 0.5))]
-    );
+    let expected = [
+        Touch(true, at(0.5, 0.5)),
+        Touch(true, at(0.5, 0.46)),
+        Touch(false, at(0.5, 0.46)),
+    ];
+    assert_eq!(rig.phone.writes(), expected);
     assert_eq!(rig.seen(), []);
 }
 
@@ -791,6 +903,64 @@ async fn a_human_touch_ends_an_agent_button() {
     sleep(Duration::from_secs(1)).await;
     let expected = [Hw(0x40, true), Hw(0x40, false), Touch(true, at(0.1, 0.1))];
     assert_eq!(rig.phone.writes(), expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_lets_go_drops_its_presses_and_may_go_on() {
+    let rig = Rig::new().await;
+    rig.input.button(Button::VolumeUp);
+    let agent = rig.input.grant_agent();
+    // Before its first press, and in the middle of it.
+    for wait in [50, 170] {
+        let press = agent.agent_button(Button::AppSwitcher);
+        assert!(timeout(Duration::from_millis(wait), press).await.is_err());
+        agent.agent_lets_go();
+        settle().await;
+    }
+    agent.agent_touch(Down, 0.5, 0.5).await.unwrap();
+    agent.agent_lets_go();
+    agent.agent_button(Button::VolumeDown).await.unwrap();
+    sleep(Duration::from_secs(1)).await;
+    let expected = [
+        Hw(0xE9, true),
+        Hw(0xE9, false),
+        Hw(0x40, true),
+        Hw(0x40, false),
+        Touch(true, at(0.5, 0.5)),
+        Touch(true, at(0.5, 0.46)),
+        Touch(false, at(0.5, 0.46)),
+        Hw(0xEA, true),
+        Hw(0xEA, false),
+    ];
+    assert_eq!(rig.phone.writes(), expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handle_ends_with_its_grant() {
+    let rig = Rig::new().await;
+    let old = rig.input.grant_agent();
+    old.agent_touch(Down, 0.1, 0.1).await.unwrap();
+    old.agent_touch(Up, 0.1, 0.1).await.unwrap();
+    let new = rig.input.grant_agent();
+    new.agent_touch(Down, 0.5, 0.5).await.unwrap();
+    let late = [
+        old.agent_touch(Cancel, 0.5, 0.5).await,
+        old.agent_button(Button::Home).await,
+    ];
+    assert_eq!(late, [Err(InputError::Revoked), Err(InputError::Revoked)]);
+    old.agent_lets_go();
+    settle().await;
+    let expected = [
+        Touch(true, at(0.1, 0.1)),
+        Touch(false, at(0.1, 0.1)),
+        Touch(true, at(0.5, 0.5)),
+    ];
+    assert_eq!(rig.phone.writes(), expected, "the finger stays");
+    // The handle of the session counts on no grant in particular.
+    rig.input.agent_touch(Up, 0.5, 0.5).await.unwrap();
+    rig.input.revoke_agent();
+    let after = new.agent_touch(Down, 0.5, 0.5).await;
+    assert_eq!(after, Err(InputError::Revoked));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1140,10 +1310,10 @@ async fn the_simulated_session_arbitrates_like_a_real_one() {
         input.agent_touch(Down, 0.5, 0.5).await,
         Err(InputError::Revoked)
     );
-    input.grant_agent();
+    let agent = input.grant_agent();
     assert_eq!(input.agent_touch(Down, 0.5, 0.5).await, Ok(()));
     input.touch(Down, 0.1, 0.1);
-    assert_eq!(events.recv().await, Some(ControlEvent::AgentRevoked));
+    assert_eq!(events.recv().await, Some(revoked(&agent)));
     assert_eq!(
         input.agent_touch(Up, 0.5, 0.5).await,
         Err(InputError::Revoked)
@@ -1153,7 +1323,8 @@ async fn the_simulated_session_arbitrates_like_a_real_one() {
 }
 
 /// Everything an iPhone is told, with its moment. The recording is older than the Android
-/// support, and must not change because of it.
+/// support, and must not change because of it. Only a finger of the agent that is taken away
+/// moves aside since then.
 #[tokio::test(start_paused = true)]
 async fn an_iphone_is_told_the_same_as_before_android() {
     let rig = Rig::new().await;
@@ -1254,7 +1425,7 @@ fn iphone_script() -> Vec<(&'static str, Scene)> {
                 input.text("你好 👋\n".into());
                 input.key(0xE1, false);
                 input.text(String::new());
-                input.text("a".repeat(MAX_TEXT + 1));
+                input.text("a".repeat(LONGEST_PASTE + 1));
                 for button in BUTTONS {
                     input.button(button);
                     sleep(Duration::from_millis(1500)).await;

@@ -86,8 +86,8 @@ impl AdbClient {
     }
 
     fn try_start_server(&self) -> Result<(), AdbError> {
-        // Capture adb's "* daemon started successfully" banner: callers such
-        // as the stdio MCP server must keep stdout protocol-only.
+        // Capture adb's "* daemon started successfully" banner: stdout belongs
+        // to the output of the caller, which may be JSON.
         let status = Command::new("adb")
             .arg("start-server")
             .stdout(std::process::Stdio::null())

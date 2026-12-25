@@ -336,6 +336,35 @@ async fn the_two_pictures_do_not_disturb_each_other() {
     assert_eq!(window.recv().await, None);
 }
 
+#[tokio::test(start_paused = true)]
+async fn touches_and_pictures_do_not_wait_for_a_reading() {
+    let mut rig = Rig::new().await;
+    let mut window = rig.link.window();
+    assert_eq!(rig.heard().await.kind, SCREEN);
+    let link = rig.link.clone();
+    let reading = tokio::spawn(async move { link.ask(TREE, 1, "{}".into()).await });
+    let question = rig.heard().await;
+    assert_eq!(question.kind, TREE);
+
+    rig.input.touch(Down, 0.0, 0.0);
+    assert_eq!(rig.heard_text().await.0, device::TOUCH_DOWN);
+    rig.input.touch(Up, 0.0, 0.0);
+    assert_eq!(rig.heard_text().await.0, device::TOUCH_UP);
+    rig.input.grant_agent();
+    let input = rig.input.clone();
+    let touch = tokio::spawn(async move { input.agent_touch(Down, 0.0, 0.0).await });
+    let asked = rig.heard().await;
+    rig.answer(&asked, true).await;
+    assert_eq!(touch.await.unwrap(), Ok(()), "its own answer");
+    rig.say(SCREEN, screen::FORMAT, 0, &FORMAT).await;
+    rig.say(SCREEN, screen::FRAME, 0, &frame(true)).await;
+    assert!(window.recv().await.is_some());
+
+    assert!(!reading.is_finished());
+    rig.say(TREE, question.event, question.seq, b"{}").await;
+    assert_eq!(&reading.await.unwrap().unwrap().body[..], b"{}");
+}
+
 /// A server on this machine. Each connection first picks the phone, then asks for one service.
 async fn fake_adb(answer: fn(&str) -> Result<String, &'static str>) -> (u16, Services) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -365,7 +394,13 @@ async fn fake_adb(answer: fn(&str) -> Result<String, &'static str>) -> (u16, Ser
             }
             if picked == "sync:" {
                 let mut file = Vec::new();
-                while !file.ends_with(b"DONE\0\0\0\0") {
+                // The time follows, in four bytes.
+                while !file
+                    .windows(4)
+                    .rev()
+                    .nth(4)
+                    .is_some_and(|end| end == b"DONE")
+                {
                     stream.read_buf(&mut file).await.unwrap();
                 }
                 stream.write_all(b"OKAY").await.unwrap();
@@ -396,25 +431,42 @@ async fn started(answer: fn(&str) -> Result<String, &'static str>, stale: bool) 
     std::iter::from_fn(|| services.try_recv().ok()).collect()
 }
 
+/// Also when a file of the right size is there. An agent may have put it there.
 #[tokio::test]
-async fn the_program_is_pushed_once_per_version() {
-    let services = started(|_| Ok(String::new()), false).await;
-    assert!(services[0].starts_with("exec:stat"));
-    assert_eq!(services[1], "sync:");
-    let run = &services[2];
-    assert!(run.contains("setsid app_process / agentmobile.Agent agent-mobile-"));
-    // Without this about half of the starts are killed on a real phone.
-    assert!(run.contains("trap '' HUP; CLASSPATH="));
-    assert!(!run.contains("stale"));
-    let socket = services[3].strip_prefix("localabstract:").unwrap();
-    assert!(run.contains(socket));
-    assert!(!run.contains("DEMO-1"));
+async fn every_start_runs_a_copy_of_its_own() {
+    let here = |service: &str| match service.strip_prefix("exec:") {
+        Some(_) => Ok(PROGRAM.len().to_string()),
+        None => Ok(String::new()),
+    };
+    let mut copies = Vec::new();
+    for _ in 0..2 {
+        let services = started(here, false).await;
+        assert_eq!(services[0], "sync:");
+        let run = &services[1];
+        let (_, copy) = run.split_once("CLASSPATH=").unwrap();
+        let (copy, command) = copy.split_once(' ').unwrap();
+        assert!(copy.starts_with("/data/local/tmp/agent-mobile-"), "{copy}");
+        assert!(command.starts_with("app_process / agentmobile.Agent agent-mobile-"));
+        let folder = copy.strip_suffix("/agent-mobile.jar").unwrap();
+        assert!(
+            run.contains(&format!("; rm -rf {folder};")),
+            "and leaves nothing"
+        );
+        // Without this about half of the starts are killed on a real phone.
+        assert!(run.contains("trap '' HUP; setsid sh -c '"));
+        assert!(!run.contains("stale"));
+        let socket = services[2].strip_prefix("localabstract:").unwrap();
+        assert!(run.contains(socket));
+        assert!(!run.contains("DEMO-1"));
+        copies.push(copy.to_owned());
+    }
+    assert_ne!(copies[0], copies[1], "nobody can know the name before");
 }
 
 #[tokio::test]
 async fn a_dead_finger_is_cancelled_by_the_next_program() {
     let services = started(|_| Ok(String::new()), true).await;
-    assert!(services.iter().any(|service| service.contains(" stale ")));
+    assert!(services.iter().any(|service| service.contains(" stale; ")));
 }
 
 #[test]

@@ -18,6 +18,7 @@ fn owned_runner_is_neutral_dependency_free_and_protocol_complete() {
     let project = read("ios/AgentMobileRunner/AgentMobileRunner.xcodeproj/project.pbxproj");
     let server = read("ios/AgentMobileRunner/AgentMobileRunnerUITests/RunnerServer.swift");
     let gestures = read("ios/AgentMobileRunner/AgentMobileRunnerUITests/GestureRouter.swift");
+    let control_tree = read("ios/AgentMobileRunner/AgentMobileRunnerUITests/ControlTree.swift");
     let foreground_resolver =
         read("ios/AgentMobileRunner/AgentMobileRunnerUITests/ForegroundApplicationResolver.m");
     let video = read("ios/AgentMobileRunner/AgentMobileRunnerUITests/H264Encoder.swift");
@@ -39,6 +40,12 @@ fn owned_runner_is_neutral_dependency_free_and_protocol_complete() {
     assert!(
         !server.contains("DispatchQueue.main.sync"),
         "a long XCTest gesture must not block close, stop, or keyframe messages"
+    );
+    assert!(
+        server.contains(
+            "guard let self, let connection else { return }\n            let outcome = Result {"
+        ),
+        "what waited behind an app that hangs must not happen after its caller hung up"
     );
     assert!(server.contains("private var streamingConnections"));
     assert!(server.contains("removeConnection(identifier)"));
@@ -81,6 +88,11 @@ fn owned_runner_is_neutral_dependency_free_and_protocol_complete() {
         "/runner/screenshot",
         "/runner/getUITree",
         "/runner/deviceInfo",
+        "/runner/hello",
+        "/runner/bringBack",
+        "/runner/setOrientation",
+        "/runner/enterText",
+        "/runner/submit",
     ] {
         assert!(gestures.contains(route), "missing Runner route {route}");
     }
@@ -93,6 +105,7 @@ fn owned_runner_is_neutral_dependency_free_and_protocol_complete() {
         "applicationProcessTracker",
         "monitoredApplicationWithProcessIdentifier:",
         "_XCT_requestElementAtPoint:reply:",
+        "_XCT_requestBundleIDForPID:reply:",
     ] {
         assert!(
             foreground_resolver.contains(selector),
@@ -123,7 +136,25 @@ fn owned_runner_is_neutral_dependency_free_and_protocol_complete() {
         gestures.contains("XCUIGestureVelocity(rawValue: velocity)"),
         "drag duration must control movement velocity instead of destination hold time"
     );
-    assert!(gestures.contains("info[\"checked\"]"));
+    assert!(project.contains("ControlTree.swift in Sources"));
+    assert!(control_tree.contains("XCUIElementSnapshot"));
+    assert!(
+        gestures.contains(
+            "activeApplication = ForegroundApplicationResolver.foregroundApplication() ?? activeApplication\n        return try activeApplication.snapshot()"
+        ),
+        "every read must look for the application in front, then capture it once"
+    );
+    assert_eq!(
+        gestures.matches(".snapshot()").count(),
+        1,
+        "one reading of the screen is one snapshot"
+    );
+    assert!(gestures
+        .contains("let screen = try readScreen()\n        var tree = ControlTree.encode(screen)"));
+    assert!(
+        !gestures.contains("allElementsBoundByIndex"),
+        "asking live elements one by one captures the whole screen for every attribute"
+    );
     assert!(video.contains("VTCompressionSession"));
     assert!(video.contains("requestKeyframe"));
     assert!(
@@ -176,26 +207,62 @@ fn xctest_compatibility_patch_provenance_is_explicit() {
 #[test]
 fn host_launches_custom_module_with_its_installed_target_app() {
     let host = read("crates/agent-mobile-core/src/device/ios_host.rs");
-    assert!(host.contains("Some(&target_bundle_id)"));
+    let usb = read("crates/agent-mobile-core/src/device/ios_usb.rs");
+    assert!(usb.contains("Some(&target_bundle_id)"));
     assert!(host.contains("runner_target_app_for_install"));
     assert!(host.contains("self.install_app(serial, target_app"));
-    assert!(host.contains("config.runner_env = Some(runner_env)"));
+    assert!(usb.contains("config.runner_env = Some(runner_env)"));
     assert!(
         host.contains("attachment.metrics =")
             && host.contains("query_runner_metrics(&attachment.endpoint"),
         "a live attachment must refresh rotated screen metrics"
     );
-    assert!(host.contains("AGENT_MOBILE_RUNNER_TOKEN"));
+    assert!(usb.contains("AGENT_MOBILE_RUNNER_TOKEN"));
+}
+
+/// The number inside `before` and `after`, each time they appear.
+fn numbers(text: &str, before: &str, after: &str) -> Vec<u32> {
+    let rest = text.split(before).skip(1);
+    rest.map(|rest| rest.split(after).next().unwrap().parse().unwrap())
+        .collect()
+}
+
+#[test]
+fn the_runner_the_project_and_the_host_agree_on_one_version() {
+    let runner = read("ios/AgentMobileRunner/AgentMobileRunnerUITests/RunnerVersion.swift");
+    let project = read("ios/AgentMobileRunner/AgentMobileRunner.xcodeproj/project.pbxproj");
+    let gestures = read("ios/AgentMobileRunner/AgentMobileRunnerUITests/GestureRouter.swift");
+
+    // The host reads the one of the project before a start, and asks the Runner after it.
+    let needed = agent_mobile_core::device::RUNNER_VERSION;
+    assert_eq!(numbers(&runner, "static let number = ", "\n"), [needed]);
+    assert_eq!(
+        numbers(&project, "CURRENT_PROJECT_VERSION = ", ";"),
+        [needed; 2]
+    );
+    assert!(gestures.contains("[\"version\": RunnerVersion.number, \"token\": token]"));
+    for source in [
+        "RunnerVersion.swift",
+        "FocusedField.swift",
+        "AgentRoutes.swift",
+    ] {
+        assert!(
+            project.contains(&format!("{source} in Sources")),
+            "{source}"
+        );
+    }
 }
 
 #[test]
 fn doctor_probes_the_ios17_userspace_tunnel_instead_of_only_inferring_it() {
     let device = read("crates/agent-mobile-core/src/device/ios.rs");
     let host = read("crates/agent-mobile-core/src/device/ios_host.rs");
+    let usb = read("crates/agent-mobile-core/src/device/ios_usb.rs");
 
     assert!(device.contains("pub tunnel_available: Option<bool>"));
-    assert!(host.contains("CoreDeviceProxy::connect(provider)"));
-    assert!(host.contains("RsdHandshake::new(rsd_stream)"));
+    assert!(host.contains("open_tunnel(provider)"));
+    assert!(usb.contains("CoreDeviceProxy::connect(provider)"));
+    assert!(usb.contains("RsdHandshake::new(rsd_stream)"));
     assert!(host.contains("report.tunnel_available = Some(true)"));
     assert!(host.contains("report.tunnel_available = Some(false)"));
 }

@@ -50,6 +50,127 @@ final class FramePipelineTests: XCTestCase {
         XCTAssertNotEqual(pipeline.displayLayer.sampleBufferRenderer.status, .failed)
     }
 
+    // MARK: The newest frame
+
+    private let everything = CGRect(x: 0, y: 0, width: 1, height: 1)
+    /// Whether the picture of this moment moves by itself.
+    private var moves: Bool { moves(pipeline) }
+    private func moves(_ pipeline: FramePipeline) -> Bool { pipeline.moment?.moved(in: [everything]) == [true] }
+    private func pass(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
+
+    func testTheMomentOfAStillPicture() throws {
+        pipeline.remembers = true
+        XCTAssertNil(pipeline.moment)
+        let (first, second) = (Frame.solid(100, 200, luma: 20), Frame.solid(100, 200, luma: 200))
+        feed(first)
+        XCTAssertIdentical(pipeline.moment?.now, first)
+        XCTAssertEqual(moves, false)
+        feed(Frame.solid(100, 200, luma: 20))
+        XCTAssertEqual(moves, false, "the same picture came again")
+        feed(second)
+        XCTAssertIdentical(pipeline.moment?.now, second)
+        XCTAssertEqual(moves, true, "something else was there until just now")
+        pass(1.6)
+        XCTAssertEqual(moves, false, "nothing has moved since")
+        feed(first)
+        XCTAssertEqual(moves, true)
+        pipeline.reset()
+        XCTAssertNil(pipeline.moment)
+        feed(second)
+        XCTAssertEqual(moves, false, "nothing is left of the phone before")
+    }
+
+    func testNothingIsKeptForNobody() throws {
+        let (first, second) = (Frame.solid(100, 200, luma: 20), Frame.solid(100, 200, luma: 200))
+        feed(first)
+        feed(second)
+        XCTAssertIdentical(pipeline.moment?.now, second)
+        XCTAssertEqual(moves, false)
+        pipeline.remembers = true
+        feed(first)
+        XCTAssertEqual(moves, true)
+        pipeline.remembers = false
+        XCTAssertEqual(moves, false)
+    }
+
+    func testOnlyTheAreaThatMoves() throws {
+        pipeline.remembers = true
+        for ball in [300.0, 1500] {
+            var screen = DrawnScreen()
+            screen.fill(CGRect(x: 300, y: ball, width: 200, height: 200), .systemRed)
+            feed(try screen.frame())
+        }
+        let halves = [0.0, 0.5].map { CGRect(x: 0, y: $0, width: 1, height: 0.4) } + [CGRect(x: 0.6, y: 0, width: 0.4, height: 1)]
+        XCTAssertEqual(pipeline.moment?.moved(in: halves), [true, true, false])
+    }
+
+    /// A clock with seconds, in a video that goes on all the time and in one that stops in between, looked at in every
+    /// moment of a second.
+    func testAClockWithSecondsMoves() {
+        for step in [0.05, 1.0] {
+            pipeline.remembers = false
+            pipeline.remembers = true
+            let start = ProcessInfo.processInfo.systemUptime
+            var (shown, still) = (-1.0, [Double]())
+            while true {
+                let time = ProcessInfo.processInfo.systemUptime - start
+                guard time < 3.3 else { break }
+                if time - shown >= step {
+                    shown = (time / step).rounded(.down) * step
+                    feed(Frame.solid(100, 200, luma: Int(time) % 2 == 0 ? 20 : 200))
+                }
+                // From then on there was a whole second to see.
+                if time > 1.3, moves == false { still.append(time) }
+                pass(0.01)
+            }
+            XCTAssertEqual(still, [], "a frame every \(step) s")
+        }
+    }
+
+    /// The picture of one moment before says nothing about these, if it was taken just then. From four a second to one.
+    func testAMovementThatRepeats() {
+        let videos = [5, 6, 7, 8, 9, 10, 20].map { (period: $0, pipeline: FramePipeline()) }
+        let still = Log<Int>()
+        DispatchQueue.concurrentPerform(iterations: videos.count) { video in
+            let (period, pipeline) = videos[video]
+            pipeline.remembers = true
+            for index in 0..<100 {
+                pipeline.consume(Frame.solid(100, 200, luma: UInt8(20 + 200 * (index % period) / period)), at: Frame.now)
+                if index > 25, !moves(pipeline) { still.add(period) }
+                pass(0.05)
+            }
+        }
+        XCTAssertEqual(still.all, [])
+    }
+
+    /// What an action did is over when it has its answer. A video goes on after that.
+    func testAMovementWithAReason() {
+        pipeline.remembers = true
+        feed(Frame.solid(100, 200, luma: 20))
+        feed(Frame.solid(100, 200, luma: 200))
+        XCTAssertEqual(moves, true)
+        pipeline.forgetMovement()
+        XCTAssertEqual(moves, false)
+        feed(Frame.solid(100, 200, luma: 100))
+        XCTAssertEqual(moves, true, "at once")
+    }
+
+    /// The capture has only so many buffers.
+    func testNoFrameIsHeld() {
+        pipeline.remembers = true
+        weak var first: CVPixelBuffer?
+        autoreleasepool {
+            let frame = Frame.solid(100, 200, luma: 20)
+            first = frame
+            feed(frame)
+            for luma: UInt8 in [100, 200] { feed(Frame.solid(100, 200, luma: luma)) }
+        }
+        XCTAssertEqual(moves, true)
+        let end = Date().addingTimeInterval(2)
+        while first != nil, Date() < end { pass(0.02) }   // the display lets go of it a little later
+        XCTAssertNil(first)
+    }
+
     // MARK: Snapshot
 
     func testASnapshotIsTheNewestFrameInFullSize() async throws {
@@ -58,6 +179,20 @@ final class FramePipelineTests: XCTestCase {
         let image = try Picture(png: try await pipeline.snapshotPNG())
         XCTAssertEqual([image.width, image.height], [1284, 2778])
         XCTAssertEqual(image.brightness(), try Frame.brightness(200), accuracy: 1)
+    }
+
+    /// What an outside agent gets: never larger than asked, never blown up.
+    func testAPictureForAnAgentHasALongestSide() async throws {
+        for (width, height, expected) in [(1284, 2778, [740, 1600]), (2778, 1284, [1600, 740]), (720, 1600, [720, 1600]), (300, 600, [300, 600])] {
+            feed(Frame.solid(width, height, luma: 200))
+            let data = try await pipeline.snapshotJPEG(longSide: 1600, quality: 0.8)
+            let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+            XCTAssertEqual(CGImageSourceGetType(source) as String?, "public.jpeg")
+            let image = Picture(try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil)))
+            XCTAssertEqual(Double(image.width), Double(expected[0]), accuracy: 1)
+            XCTAssertEqual(Double(image.height), Double(expected[1]), accuracy: 1)
+            XCTAssertEqual(image.brightness(), try Frame.brightness(200), accuracy: 2)
+        }
     }
 
     func testASnapshotNeedsAFrame() async throws {

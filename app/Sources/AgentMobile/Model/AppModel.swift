@@ -4,8 +4,8 @@ import MirrorKit
 import Observation
 import os
 
-/// The one owner of the helper process, the capture source, the frame pipeline and the AI bar.
-/// Who is mirrored is in AppModel+Connecting, how in +Mirroring, what touch on an iPhone needs in +DeveloperImage, the way to Android phones in +Adb, input in +Input, the AI bar in +Agent, files in +Files.
+/// The one owner of the helper process, the capture source, the frame pipeline, the AI bar and the outside agent.
+/// Who is mirrored is in AppModel+Connecting, how in +Mirroring, what touch on an iPhone needs in +DeveloperImage, the way to Android phones in +Adb, input in +Input, the AI bar in +Agent, agents of other programs in +Outside, +OutsideEyes, +OutsideAsks and +OutsideFiles, files in +Files.
 @MainActor
 @Observable
 final class AppModel {
@@ -25,7 +25,7 @@ final class AppModel {
     var devices: [Device] = []
     /// The phone on the stage. Without `wantsMirror` it is only looked at.
     var selectedID: String?
-    var wantsMirror = false
+    var wantsMirror = false { didSet { phoneMayHaveChanged() } }
     /// Another phone that the user looks at while this one is mirrored.
     var inspectedID: String?
     /// Plugged in while nothing was mirrored, and nobody has clicked it yet.
@@ -41,10 +41,10 @@ final class AppModel {
     var missingDevice: Device?
     /// The user asked for the Trust dialog and there is no answer yet.
     var isPairing = false
-    var capture = CaptureState.idle
-    var control = ControlState.closed
+    var capture = CaptureState.idle { didSet { phoneMayHaveChanged() } }
+    var control = ControlState.closed { didSet { phoneMayHaveChanged() } }
     /// Nil exactly while there is no picture.
-    var frameSize: CGSize? { didSet { keepMacAwake(hasVideo) } }
+    var frameSize: CGSize? { didSet { keepMacAwake(hasVideo); phoneMayHaveChanged() } }
     var fps = 0.0
     var askingForCamera = false
     var controlBannerHidden = false
@@ -78,6 +78,19 @@ final class AppModel {
     var signIn = SignInState.idle
     var activity = ActivityLog()
 
+    // Outside agent
+    var outside = OutsideAgent(buttons: .init(stop: L("bar.stop"), goOn: L("outside.continue"), disconnect: L("menu.disconnect")))
+    /// Everybody who came through `agent-mobile mcp` and is still there, by connection.
+    var agentClients: [Int: OutsideAgent.Client] = [:]
+    var showsPausedPill = false
+    /// Whether the person wants to see all of a help card. Without it, `isFolded` decides.
+    var helpChoice: (handoff: String, isFolded: Bool)?
+    /// Behind the card that asks for an installation.
+    var askWork: AskWork?
+    /// Set only in the menu, never stored. See +OutsideFiles.
+    var sharedFolder: SharedFolder?
+    var agentMayUseShell = false
+
     // Allowances of the ChatGPT plan
     var limits: PlanLimits?
     var limitsFailed = false
@@ -85,6 +98,15 @@ final class AppModel {
     /// Moves once a minute, so that a reading grows old on screen.
     var limitsClock = Date()
     @ObservationIgnored var limitsTimer: Deadline?
+
+    // The way in for outside agents
+    /// Of the agent that is connected now, as it calls itself.
+    var outsideAgentName: String?
+    var showsMcp = false
+    /// Just copied, so its button says so.
+    var copiedMcp: McpClient?
+    @ObservationIgnored var copiedMcpTimer: Deadline?
+    @ObservationIgnored var findMcpTool = { McpTool.find() }
 
     @ObservationIgnored let source: FrameSource
     @ObservationIgnored let android: AndroidSource
@@ -150,8 +172,6 @@ final class AppModel {
     @ObservationIgnored var lastTouch = CGPoint.zero
     @ObservationIgnored var heldKeys: Set<UInt16> = []
     @ObservationIgnored var scrollGesture = ScrollGesture()
-    @ObservationIgnored var scrollTravel = 0.0
-    @ObservationIgnored var scrollWaitsForTravel = false
     @ObservationIgnored var lastWheel: TimeInterval = 0
     @ObservationIgnored var scrollTimer: Deadline?
     @ObservationIgnored var touchHintTimer: Deadline?
@@ -165,7 +185,33 @@ final class AppModel {
     /// macOS refused, so a permission granted in System Settings changes something.
     @ObservationIgnored var microphoneWasDenied = false
     @ObservationIgnored var recordingClock: Timer?
+    /// The agent that started the recording that runs. Nil: the person did.
+    @ObservationIgnored var recordingOwner: Int?
+    /// Closes the file of the last one.
+    @ObservationIgnored var recordingEnd: Task<Void, Never>?
+    @ObservationIgnored var agentRecording: AgentRecording?
     @ObservationIgnored var toastTimer: Deadline?
+
+    // Outside agent
+    @ObservationIgnored var agentSocket: AgentSocket?
+    @ObservationIgnored var outsideCalls: [UInt64: OutsideCall] = [:]
+    @ObservationIgnored var lastOutsideID: UInt64 = 0
+    @ObservationIgnored var readyCheck: UInt64?
+    /// What the agent saw of the picture without controls.
+    @ObservationIgnored var words = ScreenText()
+    /// What the helper last said is wrong with the Runner on the phone in the picture.
+    @ObservationIgnored var runnerProblem: ToolError?
+    /// The last card with a yes and a no.
+    @ObservationIgnored var questionCameUp: TimeInterval = 0
+    @ObservationIgnored var outsideTimer: Deadline?
+    @ObservationIgnored var pausedPillTimer: Deadline?
+    /// Also asked on the queue of the socket.
+    @ObservationIgnored var outsideClock: @Sendable () -> TimeInterval = uptime
+    @ObservationIgnored var appIsInFront = { NSApp.isActive }
+    @ObservationIgnored var callPerson = PersonCall.send
+    @ObservationIgnored var withdrawCall = PersonCall.withdraw
+    @ObservationIgnored var copies = PrivateCopies()
+    @ObservationIgnored var pickFolder = FolderPanel.ask
 
     init(options: LaunchOptions, source: FrameSource? = nil, defaults: UserDefaults = .standard,
          clipboard: NSPasteboard = .general, output: OutputFolder = OutputFolder(),
@@ -217,8 +263,10 @@ final class AppModel {
         helperRunningSince = nil
         let client = HelperClient(executable: executable, arguments: options.demo ? ["--simulate"] : [],
                                   environment: helperEnvironment)
-        client.onEvent = { [weak self] event in
-            onMain { [weak self] in if self?.helperRun == run { self?.handle(event) } }
+        client.onEvent = { [weak self, pipeline] event in
+            // When a busy main thread gets to it, the picture may show already what the finger did.
+            let moment = event.isAgentLanding ? pipeline.moment : nil
+            onMain { [weak self] in if self?.helperRun == run { self?.handle(event, moment) } }
         }
         client.onExit = { [weak self] status in
             onMain { [weak self] in if self?.helperRun == run { self?.helperExited(status) } }
@@ -260,6 +308,9 @@ final class AppModel {
         helperStatus = .failed(problem)
         controlLostWithHelper()
         if hasVideo { adoptControl(Self.touchFailed) }
+        phoneMayHaveChanged()
+        // An agent still gets to know what is wrong.
+        openAgentSocket(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
     }
 
     private func helperExited(_ status: Int32) {
@@ -274,6 +325,9 @@ final class AppModel {
 
     private func controlLostWithHelper() {
         cancelInput()
+        // The next helper knows nothing of a finger that this one had down.
+        agentTouched(.cancel, .zero)
+        tellOutside(.helperGone)
         cancelImageSetup()
         controlRetry = nil
         control = .closed
@@ -282,20 +336,22 @@ final class AppModel {
         agent(.session(.closed(AgentError(code: .service, message: "helper exited"))))
     }
 
-    private func helloReceived(protocolVersion: Int) {
+    private func helloReceived(protocolVersion: Int, version: String) {
         helloTimeout = nil
         guard protocolVersion == helperProtocolVersion else { return helperFailed(.incompatible) }
         helperStatus = .running
         helperRunningSince = uptime()
+        phoneMayHaveChanged()
+        openAgentSocket(version: version)
         if signIn == .opening { send(.login) }
         // The picture of an Android phone came through the last helper. Touch follows it.
         if isAndroid { return android.helperStarted() }
         if isCapturing, frameSize != nil { connectControl() }
     }
 
-    private func handle(_ event: HelperEvent) {
+    private func handle(_ event: HelperEvent, _ moment: FrameMoment?) {
         switch event {
-        case .hello(let version, _): helloReceived(protocolVersion: version)
+        case .hello(let number, let version): helloReceived(protocolVersion: number, version: version)
         case .devices(let list): devicesChanged(list)
         case .control(let state): controlChanged(state)
         case .imageInstalled(let id, let error): imageInstalled(on: id, error: error)
@@ -314,6 +370,9 @@ final class AppModel {
         case .micLevel(let level): agent(.micLevel(level))
         case .screen(let state): android.handle(state)
         case .pasteRefused: show(Toast(message: L("toast.paste.refused"), isError: true))
+        case .outsideResult(let id, let grant, let result): outsideResult(id, grant, result)
+        case .outsideRevoked(let grant): tellOutside(.revoked(grant))
+        case .outsideTouch(let grant, let phase, let x, let y): outsideTouched(grant, phase, CGPoint(x: x, y: y), moment)
         case .unknown: break
         }
     }
@@ -329,6 +388,7 @@ final class AppModel {
         RunLoop.main.add(limit, forMode: .common)
         shutDownLimit = limit
         closeAgent()
+        closeAgentSocket()
         cancelInput()
         send(.disconnect)
         Task {

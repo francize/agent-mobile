@@ -47,7 +47,8 @@ enum Metrics {
     static let slot: CGFloat = 44
     static let stageMargin: CGFloat = 12
     static let bar = CGSize(width: 340, height: 44)
-    /// Below this stage width the Home and App Switcher capsule makes room for the AI bar and its log button.
+    /// Below this stage width the Home and App Switcher capsule makes room for the AI bar and its log button, or for
+    /// the strip of an outside agent.
     static let navigationMinStage: CGFloat = 580
     static let toolsWidth: CGFloat = 38
     static let hit: CGFloat = 28

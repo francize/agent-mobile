@@ -9,6 +9,8 @@ class BaseMessage {
     static final byte DEVICE = 3;
     /** Skydive's own picture. Its events are those of SCREEN. */
     static final byte AGENT_SCREEN = 6;
+    /** What is on the screen, as controls. See TreeMessage. */
+    static final byte TREE = 7;
 
     final byte type;
     final byte event;

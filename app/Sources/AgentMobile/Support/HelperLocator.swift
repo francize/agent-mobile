@@ -5,12 +5,20 @@ enum HelperLocator {
 
     /// App bundle first, then AGENT_MOBILE_HELPER, then the cargo output of the checkout this binary was built in.
     static func locate(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
-        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(name)")
         let override = environment["AGENT_MOBILE_HELPER"].map { URL(fileURLWithPath: $0) }
-        return ([bundled, override].compactMap { $0 } + developmentBuilds()).first(where: isExecutable)
+        return ([bundled(name), override].compactMap { $0 } + developmentBuilds(name)).first(where: isExecutable)
     }
 
-    private static func developmentBuilds() -> [URL] {
+    /// What an outside agent runs. The app bundle first, then the cargo output.
+    static func agentTool() -> URL? {
+        ([bundled("agent-mobile")] + developmentBuilds("agent-mobile")).first(where: isExecutable)
+    }
+
+    private static func bundled(_ name: String) -> URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(name)")
+    }
+
+    private static func developmentBuilds(_ name: String) -> [URL] {
         let executable = Bundle.main.executableURL?.resolvingSymlinksInPath()
         let working = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         return [executable, working].compactMap { $0 }.flatMap(ancestors)

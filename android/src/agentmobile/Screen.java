@@ -30,6 +30,18 @@ final class Screen {
         return new Screen(info.invoke(displays, MAIN_DISPLAY));
     }
 
+    boolean isLandscape() {
+        return width > height;
+    }
+
+    /** The status bar and the navigation bar: strips along a whole side. */
+    boolean isBar(int left, int top, int right, int bottom) {
+        int thin = Math.min(width, height) / 6;
+        boolean across = right - left >= width * 3 / 4 && bottom - top <= thin && (top <= 0 || bottom >= height);
+        boolean along = bottom - top >= height * 3 / 4 && right - left <= thin && (left <= 0 || right >= width);
+        return across || along;
+    }
+
     boolean same(Screen other) {
         return other != null && width == other.width && height == other.height && rotation == other.rotation;
     }

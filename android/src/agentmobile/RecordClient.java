@@ -23,6 +23,7 @@ final class RecordClient {
     private final Clipboard clipboard;
     private final ScreenRecorder window;
     private final ScreenRecorder agent;
+    private final TreeReader tree;
     private volatile long heard = SystemClock.uptimeMillis();
 
     RecordClient(LocalSocket socket, Input input, Clipboard clipboard) throws IOException {
@@ -32,6 +33,7 @@ final class RecordClient {
         this.clipboard = clipboard;
         window = new ScreenRecorder(BaseMessage.SCREEN, this, input);
         agent = new ScreenRecorder(BaseMessage.AGENT_SCREEN, this, input);
+        tree = new TreeReader(this, input);
     }
 
     /** Returns when the host is gone, with no finger left down. */
@@ -87,6 +89,9 @@ final class RecordClient {
                 break;
             case BaseMessage.DEVICE:
                 device(message);
+                break;
+            case BaseMessage.TREE:
+                tree.ask(message);
                 break;
             default:
                 Log.w(Agent.TAG, "unknown type " + message.type);

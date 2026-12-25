@@ -6,7 +6,7 @@
 
 ```text
 ┌─ AgentMobile.app（Swift）──────────────┐        ┌─ mirror-helper（Rust）──────────────┐
-│ 界面、状态机                           │ stdin  │ mirror-input     发现、信任、触控    │
+│ 界面、状态机、外部 agent 的授权        │ stdin  │ mirror-input     发现、信任、触控    │
 │ MirrorKit  采集 → 显示 / 截屏 / 录屏   │ ─────▶ │ skydive-session  实时会话            │
 │            └─ H.264 编码（仅 AI 会话） │ ◀───── │                                      │
 └───────────────┬────────────────────────┘ stdout └──────┬───────────────────┬───────────┘
@@ -17,19 +17,19 @@
 
 采集、显示和编码都要用 Apple 框架，放在 Swift。设备协议和 Skydive 会话已有 Rust 实现，放在 helper。分成两个进程还有一个直接的好处：helper 崩溃时画面不断，应用崩溃时 stdin 关闭，helper 会抬起所有手指再退出。
 
-消息格式见 [protocol.md](protocol.md)。
+消息格式见 [protocol.md](protocol.md)。外部 agent 经第三个进程 `agent-mobile mcp` 和一个 Unix socket 找到应用，见 [mcp.md](mcp.md)。
 
 ## 模块
 
 | 模块 | 职责 | 不负责 |
 | --- | --- | --- |
-| `MirrorKit` | 采集、帧管线、编码、录制、helper 通信、手势换算、AI 控制条状态机 | 任何界面 |
+| `MirrorKit` | 采集、帧管线、编码、录制、helper 通信、手势换算、AI 控制条状态机、外部 agent 的 socket 和授权状态机 | 任何界面 |
 | `AgentMobile` | 窗口、画布、侧栏、检查器、首次使用引导 | 设备协议 |
 | `mirror-helper` | 协议收发、会话编排、`probe` 命令 | 手势语义 |
 | `mirror-input` | USB 设备发现、信任、CoreDevice 通道、触控和键盘、人与 AI 的仲裁 | 画面 |
 | `skydive-session` | 登录、套餐额度、WebRTC、指令执行与回执、麦克风 | 具体是哪台手机。它只认识 `PhoneInput` 接口 |
 
-`agent-mobile-core` 与 `agent-mobile-cli` 是沿用的设备运行时。应用只用到其中的 ADB 列表，XCTest Runner 和 MCP 保留给命令行使用。
+`agent-mobile-core` 与 `agent-mobile-cli` 是沿用的设备运行时。应用用到其中的 ADB 列表，以及读 iPhone 控件树的 Runner，见 [runner.md](runner.md)。`agent-mobile mcp` 不碰手机，只让外部 agent 连到正在运行的应用，见 [mcp.md](mcp.md)。
 
 ## 画面路径
 
@@ -64,6 +64,8 @@ Android 手机不经过 `AVCaptureSession`。手机上的程序编码，helper �
 3. 会话进入 `paused`，画面和麦克风停止上传。
 
 恢复必须由人触发，不会自动继续。
+
+外部 agent 也这样让路，另外多一道核对：应用在人的输入发出之前就让授权编号失效，之后到达的结果，包括已经在编码的截图，都不会离开应用。授权只在应用的内存里，helper 只认当前编号。唯一的例外是待命：agent 3 分钟没有调用，期间也没有人碰过画面，它再来时自己恢复。
 
 ## 谁开始投屏
 
@@ -121,7 +123,7 @@ helper 只连接已经在运行的 adb server，不启动它。发现手机和�
 | 开发者模式关闭 | 正常 | 提示原因，可让 iPhone 显示这个选项，可重新检测 | 不可用 |
 | 镜像缺失或过旧 | 正常 | 提示原因，点击后安装或更换 | 不可用 |
 | 数据线松动 | 保留最后一帧 2.5 秒，再回到引导 | 立即释放 | 会话停止 |
-| helper 退出 | 正常 | 自动重启一次并重连，再次退出时提示 | 会话停止，可重试 |
+| helper 退出 | 正常 | 自动重启一次并重连，再次退出时提示 | 会话停止，可重试。外部 agent 的授权保留，触控恢复后继续 |
 | Skydive 断开 | 正常 | 正常 | 显示原因，可重试 |
 | Android 手机端程序退出 | 正在重连，约 1 秒后恢复 | 先取消残留的触点，画面恢复后重连 | 会话停止，可重试 |
 | Android 手机插着，adb 没有运行或没有安装 | 侧栏和引导卡片提供启动或安装说明 | 不启动 | 不可用 |

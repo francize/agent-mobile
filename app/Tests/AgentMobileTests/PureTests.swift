@@ -41,6 +41,15 @@ final class PureTests: XCTestCase {
             for m in text.matches(of: try Regex("\"([a-z0-9]+(?:\\.[A-Za-z0-9_]+)+)\"", as: (Substring, Substring).self)) { used.insert(String(m.1)) }
         }
         AgentActionName.allCases.forEach { used.insert("action.\($0.rawValue)"); used.insert("done.\($0.rawValue)") }
+        for tool in AgentTool.allCases.map(\.rawValue) + ["other"] {
+            let calls: [JSON] = tool == "scroll" ? ["above", "below", "left", "right"].map { ["show": .string($0)] } : [[:]]
+            for step in calls.map({ OutsideStep(tool: tool, args: $0) }) {
+                XCTAssertFalse(step.runningTitle.contains("."), "no words for \(tool)"); XCTAssertFalse(step.finishedTitle.contains("."), "no words for \(tool)")
+                XCTAssertNotNil(NSImage(systemSymbolName: step.symbol, accessibilityDescription: nil), step.symbol)
+            }
+            if en["outside.now.\(tool)"] != nil { used.insert("outside.now.\(tool)"); used.insert("outside.done.\(tool)") }
+        }
+        for n in ["view", "act", "refused", "paused", "resumed", "standby", "stopped", "disconnected", "help", "helpDone", "helpRefused"] { used.insert("outside.log.\(n)") }
         for r in ["developer_mode_off", "ddi_missing", "ddi_outdated", "untrusted", "locked", "busy", "error"] { used.insert("banner.\(r).title"); used.insert("banner.\(r).step") }
         for c in ["signed_out", "not_allowed", "rate_limited", "network", "microphone", "device", "service"] { used.insert("error.\(c)") }
         for c in used.filter({ $0.hasPrefix("card.") && en[$0] == nil }) { used.remove(c); used.insert(c + ".title"); used.insert(c + ".detail") }
@@ -74,6 +83,12 @@ final class PureTests: XCTestCase {
                 // 344 pt bar less icon, button, spacing and padding.
                 let limit = key.hasPrefix("error.") || key == "bar.paused" ? 210.0 : 250
                 XCTAssertLessThan((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 14)]).width, limit, "\(language) \(key): \(text)")
+            }
+            // 290 pt strip of an outside agent less icon, button, spacing and padding.
+            let strip = table.filter { $0.key.hasPrefix("outside.now.") || $0.key.hasPrefix("action.") || ["outside.view", "outside.act", "outside.away", "outside.standby", "outside.waits"].contains($0.key) }
+            XCTAssertGreaterThan(strip.count, 30)
+            for (key, text) in strip {
+                XCTAssertLessThan((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width, key == "outside.standby" ? 130 : 160, "\(language) \(key): \(text)")
             }
         }
     }

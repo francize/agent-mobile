@@ -13,6 +13,8 @@ final class WireTests: XCTestCase {
             .agentText("open Settings"), .agentMic(true), .agentHalt, .agentPause, .agentResume,
             .agentResize(width: 1056, height: 488), .video(timestamp: 1_000_000_000, key: true, length: 5),
             .screenStart(id: "X"), .screenStop, .screenGeometry(width: 720, height: 1600, turn: 3), .button(.back),
+            .outsideStart(grant: 7, level: .act), .outsideStop,
+            .outsideCall(id: 3, grant: 7, tool: "tap_text", args: ["text": "蓝牙"]),
             .installImage(udid: "X", folder: "/tmp/example/Restore", replace: true), .revealDeveloperMode(udid: "X"),
         ]
         let samples = try ProtocolSamples.load("command")
@@ -63,6 +65,9 @@ final class WireTests: XCTestCase {
             .keyframeNeeded, .mic(on: false, error: "no input device"), .micLevel(0.5),
             .screen(.connecting), .screen(.ready(socket: "/tmp/example/screen")),
             .screen(.unavailable(.deviceGone, detail: "device offline")), .pasteRefused,
+            .outsideResult(id: 3, grant: 7, .done(["sent": true, "changed": true], text: "Tapped “蓝牙” (switch). It is on.")),
+            .outsideResult(id: 4, grant: 7, .failed(ToolError(code: "NOT_FOUND", message: "Nothing on the screen says that.", data: ["candidates": []]))),
+            .outsideRevoked(grant: 7), .outsideTouch(grant: 7, .down, x: 0.5, y: 0.25),
             .imageInstalled(udid: "X", error: nil), .imageInstalled(udid: "X", error: .deviceGone),
             .developerModeRevealed(udid: "X", error: nil),
         ]
@@ -97,7 +102,8 @@ final class WireTests: XCTestCase {
     func testBrokenLinesThrow() {
         for line in ["", "x", "[]", "{}", #"{"t":1}"#, #"{"t":"hello"}"#, #"{"t":"control","state":"dancing"}"#,
                      #"{"t":"control","state":"unavailable"}"#, #"{"t":"skydive.action","name":"tap","status":"?"}"#,
-                     #"{"t":"skydive.touch","phase":"move","x":"a","y":0}"#, #"{"t":"screen","state":"ready"}"#] {
+                     #"{"t":"skydive.touch","phase":"move","x":"a","y":0}"#, #"{"t":"screen","state":"ready"}"#,
+                     #"{"t":"agent.result","id":1,"grant":1}"#] {
             XCTAssertThrowsError(try decode(line), line)
         }
     }

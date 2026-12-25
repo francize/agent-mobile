@@ -6,7 +6,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use tokio::sync::{Notify, oneshot};
 use tokio::time::Instant;
 
+use crate::orientation::in_frame;
 use crate::types::{Button, InputError, TouchPhase};
+
+/// Usages of the modifier keys.
+const MODIFIERS: std::ops::RangeInclusive<u16> = 0xE0..=0xE7;
 
 pub(crate) type Reply = oneshot::Sender<Result<(), InputError>>;
 
@@ -40,6 +44,16 @@ impl Action {
             }
         )
     }
+
+    /// Whether this ends the grant of the agent when a human does it. A modifier alone does not: it may belong to a
+    /// shortcut of the Mac.
+    pub fn takes_over(&self) -> bool {
+        match self {
+            Self::Key { usage, down } => *down && !MODIFIERS.contains(usage),
+            Self::Stroke { .. } | Self::Button(_) | Self::Text(_) => true,
+            Self::Touch { phase, x, y } => *phase == TouchPhase::Down && in_frame(*x, *y),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -49,7 +63,8 @@ pub(crate) enum Item {
     Turn(u32),
     /// The same for the frames that the agent gets.
     AgentTurn(u32),
-    Grant,
+    /// With its number, which no other grant has.
+    Grant(u64),
     Revoke,
     Human {
         action: Action,
@@ -58,7 +73,13 @@ pub(crate) enum Item {
     Agent {
         action: Action,
         at: Instant,
+        /// The grant it counts on. `None`: any.
+        grant: Option<u64>,
         reply: Reply,
+    },
+    /// Whatever the agent holds goes up, and it may go on.
+    LetGo {
+        grant: Option<u64>,
     },
 }
 
@@ -72,7 +93,7 @@ impl Item {
     fn is_setting(&self) -> bool {
         matches!(
             self,
-            Self::Frame(..) | Self::Turn(_) | Self::AgentTurn(_) | Self::Grant | Self::Revoke
+            Self::Frame(..) | Self::Turn(_) | Self::AgentTurn(_) | Self::Grant(_) | Self::Revoke
         )
     }
 }
@@ -88,6 +109,8 @@ enum Link {
 struct State {
     link: Link,
     items: VecDeque<Item>,
+    /// A human did something that ends the last grant.
+    taken: bool,
 }
 
 /// Many producers, one consumer.
@@ -102,6 +125,7 @@ impl Queue {
         let state = State {
             link: Link::Connecting,
             items: VecDeque::new(),
+            taken: false,
         };
         Self {
             state: Mutex::new(state),
@@ -120,12 +144,22 @@ impl Queue {
         if !accepted {
             return;
         }
+        match &item {
+            Item::Grant(_) => state.taken = false,
+            Item::Human { action, .. } => state.taken |= action.takes_over(),
+            _ => {}
+        }
         match state.items.back_mut() {
             Some(last) if last.is_human_move() && item.is_human_move() => *last = item,
             _ => state.items.push_back(item),
         }
         drop(state);
         self.wake.notify_one();
+    }
+
+    /// Known as soon as the human did it, before the owner of the finger gets to it.
+    pub fn is_taken(&self) -> bool {
+        self.lock().taken
     }
 
     pub fn ready(&self) {

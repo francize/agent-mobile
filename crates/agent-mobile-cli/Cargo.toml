@@ -4,10 +4,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "agent-mobile CLI binary (CLI + JSON/WebSocket device sidecar)"
+default-run = "agent-mobile"
 
 [[bin]]
 name = "agent-mobile"
 path = "src/main.rs"
+
+# Goes into the app, under the name agent-mobile.
+[[bin]]
+name = "agent-mobile-mcp"
+path = "src/bundled.rs"
 
 [dependencies]
 agent-mobile-core = { path = "../agent-mobile-core" }
@@ -15,13 +21,11 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
 tokio = { workspace = true }
-tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 clap = { workspace = true }
 uuid = { workspace = true }
 parking_lot = { workspace = true }
 dirs = { workspace = true }
-ctrlc = { workspace = true }
 tempfile = { workspace = true }
 async-trait = { workspace = true }
 shell-words = { workspace = true }

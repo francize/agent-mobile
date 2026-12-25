@@ -11,12 +11,22 @@ use tracing::warn;
 
 use crate::protocol::{Command, MAX_VIDEO};
 
-/// Longest accepted line. Only pasted text comes anywhere near it.
+/// Longest accepted line. Only the calls of an outside agent come anywhere near it.
 const MAX_LINE: usize = 1024 * 1024;
+const TOO_LONG: &str = "This call is longer than 1 MiB, and nothing of it was done. Send less at \
+                        once: a drawing can be split.";
+const UNREADABLE: &str = "The arguments cannot be read, and nothing was done. They are nested too \
+                          deep, or a number or a character in them does not exist.";
 
 #[derive(Debug)]
 pub enum Inbound {
     Command(Command),
+    /// An `agent.call` that cannot be read. Somebody waits for its answer all the same.
+    BadCall {
+        id: u64,
+        grant: u64,
+        why: &'static str,
+    },
     Video(VideoFrame),
 }
 
@@ -53,9 +63,16 @@ fn next(input: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Option<Inbou
     loop {
         match read_line(input, line)? {
             Line::End => return Ok(None),
-            Line::TooLong => warn!("skipped a line over {MAX_LINE} bytes"),
+            Line::TooLong => {
+                warn!("skipped a line over {MAX_LINE} bytes");
+                let call = bad_call(line.chain(Rest(input)), TOO_LONG);
+                input.skip_until(b'\n')?;
+                if call.is_some() {
+                    return Ok(call);
+                }
+            }
             Line::Complete => match parse(line)? {
-                Some(Command::Video { ts, key, len }) => {
+                Some(Inbound::Command(Command::Video { ts, key, len })) => {
                     let data = read_payload(input, len)?;
                     return Ok(Some(Inbound::Video(VideoFrame {
                         ts_ns: ts,
@@ -63,7 +80,7 @@ fn next(input: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Option<Inbou
                         data,
                     })));
                 }
-                Some(command) => return Ok(Some(Inbound::Command(command))),
+                Some(message) => return Ok(Some(message)),
                 None => {}
             },
         }
@@ -72,6 +89,7 @@ fn next(input: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Option<Inbou
 
 enum Line {
     Complete,
+    /// Only its beginning was read.
     TooLong,
     /// End of input. An unfinished last line is dropped.
     End,
@@ -84,11 +102,25 @@ fn read_line(input: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Line> {
     if line.last() == Some(&b'\n') {
         return Ok(Line::Complete);
     }
-    if line.len() < limit {
-        return Ok(Line::End);
+    match line.len() < limit {
+        true => Ok(Line::End),
+        false => Ok(Line::TooLong),
     }
-    input.skip_until(b'\n')?;
-    Ok(Line::TooLong)
+}
+
+/// What is left of a line, without its end.
+struct Rest<'a, R>(&'a mut R);
+
+impl<R: BufRead> Read for Rest<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let there = self.0.fill_buf()?;
+        let there = &there[..there.len().min(buf.len())];
+        let end = there.iter().position(|byte| *byte == b'\n');
+        let count = end.unwrap_or(there.len());
+        buf[..count].copy_from_slice(&there[..count]);
+        self.0.consume(count);
+        Ok(count)
+    }
 }
 
 #[derive(Deserialize)]
@@ -96,21 +128,35 @@ struct Tag {
     t: String,
 }
 
+/// All that is needed to answer a call.
+#[derive(Deserialize)]
+struct Head {
+    t: String,
+    id: u64,
+    grant: u64,
+}
+
+/// `None`: something else. Reads over the arguments without keeping them.
+fn bad_call(line: impl Read, why: &'static str) -> Option<Inbound> {
+    let Head { t, id, grant } = serde_json::from_reader(line).ok()?;
+    (t == "agent.call").then_some(Inbound::BadCall { id, grant, why })
+}
+
 /// `None` for a line to ignore. Never logs the line: it can hold what the user typed.
-fn parse(line: &[u8]) -> io::Result<Option<Command>> {
+fn parse(line: &[u8]) -> io::Result<Option<Inbound>> {
     if line.trim_ascii().is_empty() {
         return Ok(None);
     }
     let error = match serde_json::from_slice(line) {
-        Ok(command) => return Ok(Some(command)),
+        Ok(command) => return Ok(Some(Inbound::Command(command))),
         Err(error) => error,
     };
     match serde_json::from_slice::<Tag>(line) {
         // Its payload length is unknown, so the next line cannot be found.
         Ok(tag) if tag.t == "video" => Err(io::Error::other("bad video header")),
         Ok(tag) => {
-            warn!("ignored command {:.32?}: {:?}", tag.t, error.classify());
-            Ok(None)
+            warn!("cannot read command {:.32?}: {:?}", tag.t, error.classify());
+            Ok(bad_call(line, UNREADABLE))
         }
         Err(_) => {
             warn!(
@@ -245,6 +291,55 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert!(matches!(&got[0], Inbound::Command(Command::Text { .. })));
         assert_halt(&got[1]);
+    }
+
+    fn assert_bad_call(message: &Inbound, expected: (u64, u64)) {
+        let Inbound::BadCall { id, grant, .. } = message else {
+            panic!("{message:?}")
+        };
+        assert_eq!((*id, *grant), expected);
+    }
+
+    #[test]
+    fn a_call_that_cannot_be_read_still_has_its_id() {
+        let long = "9 ".repeat(MAX_LINE);
+        let deep = [&"[".repeat(200)[..], &"]".repeat(200)].concat();
+        let mut input = Vec::new();
+        for args in [
+            format!("\"{long}\""),
+            deep,
+            "1e999".into(),
+            r#""\ud800""#.into(),
+        ] {
+            // The app sorts the keys, which is why the end of the line matters.
+            input.extend(format!(
+                "{{\"args\":{args},\"grant\":7,\"id\":3,\"t\":\"agent.call\",\"tool\":\"draw\"}}\n\
+                 {{\"t\":\"agent.call\",\"id\":4,\"grant\":8,\"tool\":\"draw\",\"args\":{args}}}\r\n"
+            ).bytes());
+            input.extend(HALT);
+        }
+        let got = collect(&mut BufReader::with_capacity(4096, &input[..]));
+        assert_eq!(got.len(), 12);
+        for got in got.chunks(3) {
+            assert_bad_call(&got[0], (3, 7));
+            assert_bad_call(&got[1], (4, 8));
+            assert_halt(&got[2]);
+        }
+    }
+
+    #[test]
+    fn long_lines_that_nobody_can_answer_are_skipped() {
+        let long = "9 ".repeat(MAX_LINE);
+        for line in [
+            format!("{{\"args\":\"{long}\",\"id\":3,\"t\":\"agent.call\",\"tool\":\"draw\"}}"),
+            format!("{{\"id\":3,\"grant\":7,\"text\":\"{long}\",\"t\":\"text\"}}"),
+            format!("{{\"id\":3,\"grant\":7,\"t\":\"agent.call\",\"args\":\"{long}"),
+            long.clone(),
+        ] {
+            let got = read(&[line.as_bytes(), b"\n", HALT].concat());
+            assert_eq!(got.len(), 1);
+            assert_halt(&got[0]);
+        }
     }
 
     #[test]

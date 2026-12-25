@@ -58,7 +58,7 @@ extension AppModel {
     }
 
     /// While capture is still trying, its own timeout decides.
-    private func dropMissingDevice() {
+    func dropMissingDevice() {
         guard missingTooLong, let missing = missingDevice else { return }
         switch capture {
         case .live, .starting, .waitingForDevice: return
@@ -177,9 +177,10 @@ extension AppModel {
         isCapturing = false
         isStoppingCapture = true
         let controlWasOpen = control == .ready || control == .connecting
+        // The picture first: an outside agent would read the other two as a connection that broke and comes back.
+        frameSize = nil
         capture = .idle
         control = .closed
-        frameSize = nil
         fps = 0
         askingForCamera = false
         send(.disconnect)

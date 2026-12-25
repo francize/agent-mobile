@@ -14,6 +14,8 @@ pub enum DeviceError {
     #[error("not supported on this platform: {0}")]
     Unsupported(String),
     #[error(transparent)]
+    Runner(#[from] super::RunnerError),
+    #[error(transparent)]
     Other(#[from] anyhow::Error),
 }
 

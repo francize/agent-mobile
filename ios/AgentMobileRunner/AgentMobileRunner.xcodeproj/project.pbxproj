@@ -12,6 +12,10 @@
 		A10000000000000000000004 /* GestureRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* GestureRouter.swift */; };
 		A10000000000000000000005 /* H264Encoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* H264Encoder.swift */; };
 		A10000000000000000000006 /* ForegroundApplicationResolver.m in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* ForegroundApplicationResolver.m */; };
+		A10000000000000000000007 /* ControlTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000B /* ControlTree.swift */; };
+		A10000000000000000000008 /* FocusedField.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000C /* FocusedField.swift */; };
+		A10000000000000000000009 /* RunnerVersion.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000D /* RunnerVersion.swift */; };
+		A1000000000000000000000A /* AgentRoutes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* AgentRoutes.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -35,6 +39,10 @@
 		A20000000000000000000008 /* ForegroundApplicationResolver.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ForegroundApplicationResolver.m; sourceTree = "<group>"; };
 		A20000000000000000000009 /* ForegroundApplicationResolver.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ForegroundApplicationResolver.h; sourceTree = "<group>"; };
 		A2000000000000000000000A /* AgentMobileRunnerUITests-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "AgentMobileRunnerUITests-Bridging-Header.h"; sourceTree = "<group>"; };
+		A2000000000000000000000B /* ControlTree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlTree.swift; sourceTree = "<group>"; };
+		A2000000000000000000000C /* FocusedField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusedField.swift; sourceTree = "<group>"; };
+		A2000000000000000000000D /* RunnerVersion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerVersion.swift; sourceTree = "<group>"; };
+		A2000000000000000000000E /* AgentRoutes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRoutes.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -64,6 +72,10 @@
 				A20000000000000000000002 /* AgentMobileRunnerUITests.swift */,
 				A20000000000000000000003 /* RunnerServer.swift */,
 				A20000000000000000000004 /* GestureRouter.swift */,
+				A2000000000000000000000B /* ControlTree.swift */,
+				A2000000000000000000000C /* FocusedField.swift */,
+				A2000000000000000000000D /* RunnerVersion.swift */,
+				A2000000000000000000000E /* AgentRoutes.swift */,
 				A20000000000000000000005 /* H264Encoder.swift */,
 				A20000000000000000000008 /* ForegroundApplicationResolver.m */,
 				A20000000000000000000009 /* ForegroundApplicationResolver.h */,
@@ -155,6 +167,10 @@
 				A10000000000000000000002 /* AgentMobileRunnerUITests.swift in Sources */,
 				A10000000000000000000003 /* RunnerServer.swift in Sources */,
 				A10000000000000000000004 /* GestureRouter.swift in Sources */,
+				A10000000000000000000007 /* ControlTree.swift in Sources */,
+				A10000000000000000000008 /* FocusedField.swift in Sources */,
+				A10000000000000000000009 /* RunnerVersion.swift in Sources */,
+				A1000000000000000000000A /* AgentRoutes.swift in Sources */,
 				A10000000000000000000005 /* H264Encoder.swift in Sources */,
 				A10000000000000000000006 /* ForegroundApplicationResolver.m in Sources */,
 			);
@@ -169,8 +185,8 @@
 /* Begin XCBuildConfiguration section */
 		AC0000000000000000000001 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_TESTABILITY = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; SDKROOT = iphoneos; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)"; SWIFT_OPTIMIZATION_LEVEL = "-Onone";}; name = Debug; };
 		AC0000000000000000000002 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; IPHONEOS_DEPLOYMENT_TARGET = 15.0; SDKROOT = iphoneos; SWIFT_COMPILATION_MODE = wholemodule;}; name = Release; };
-		AC0000000000000000000003 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {AGENT_MOBILE_RUNNER_HOST_BUNDLE_ID = "com.francize.agent-mobile.runner"; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = "$(AGENT_MOBILE_RUNNER_HOST_BUNDLE_ID)"; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2";}; name = Debug; };
-		AC0000000000000000000004 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {AGENT_MOBILE_RUNNER_HOST_BUNDLE_ID = "com.francize.agent-mobile.runner"; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = "$(AGENT_MOBILE_RUNNER_HOST_BUNDLE_ID)"; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2";}; name = Release; };
+		AC0000000000000000000003 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {AGENT_MOBILE_RUNNER_HOST_BUNDLE_ID = "com.francize.agent-mobile.runner"; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 3; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = "$(AGENT_MOBILE_RUNNER_HOST_BUNDLE_ID)"; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2";}; name = Debug; };
+		AC0000000000000000000004 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {AGENT_MOBILE_RUNNER_HOST_BUNDLE_ID = "com.francize.agent-mobile.runner"; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 3; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = "$(AGENT_MOBILE_RUNNER_HOST_BUNDLE_ID)"; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2";}; name = Release; };
 		AC0000000000000000000005 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {AGENT_MOBILE_RUNNER_TEST_BUNDLE_ID = "com.francize.agent-mobile.runner.tests"; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; PRODUCT_BUNDLE_IDENTIFIER = "$(AGENT_MOBILE_RUNNER_TEST_BUNDLE_ID)"; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_OBJC_BRIDGING_HEADER = "AgentMobileRunnerUITests/AgentMobileRunnerUITests-Bridging-Header.h"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; TEST_TARGET_NAME = AgentMobileRunner;}; name = Debug; };
 		AC0000000000000000000006 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {AGENT_MOBILE_RUNNER_TEST_BUNDLE_ID = "com.francize.agent-mobile.runner.tests"; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 15.0; PRODUCT_BUNDLE_IDENTIFIER = "$(AGENT_MOBILE_RUNNER_TEST_BUNDLE_ID)"; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_OBJC_BRIDGING_HEADER = "AgentMobileRunnerUITests/AgentMobileRunnerUITests-Bridging-Header.h"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; TEST_TARGET_NAME = AgentMobileRunner;}; name = Release; };
 /* End XCBuildConfiguration section */

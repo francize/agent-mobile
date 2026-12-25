@@ -35,6 +35,7 @@ struct AppCommands: Commands {
         Divider()
         Button(model.phoneText("menu.ai", android: "menu.ai.android")) { model.openAgent() }
             .keyboardShortcut("k")
+        if model.isAndroid { AgentAccessItems(model: model) }
         Divider()
         Button(L(model.wantsMirror ? "menu.reconnect" : "menu.connect")) { model.reconnect() }
             .keyboardShortcut("r", modifiers: [.command, .shift])

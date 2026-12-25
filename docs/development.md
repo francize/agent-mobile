@@ -19,6 +19,7 @@ make doctor
 | `make demo` | 打包并打开模拟的 iPhone。不访问真机、网络和凭据 |
 | `make run` | 打包并连接真机。会先关闭正在运行的 AgentMobile |
 | `make helper` | 只编译调试版 helper |
+| `make tools` | 编译调试版 helper 和 `agent-mobile`，Swift 测试需要它们。`make test-swift` 会先运行它 |
 | `make test` | Rust 与 Swift 测试并行运行，也可以分别用 `test-rust`、`test-swift`、`test-android` |
 | `make lint` | rustfmt、clippy、plist、脚本语法，并核对 Android 设备端的 jar |
 | `make icon` | 修改 `scripts/make-icon.swift` 后重新生成图标 |
@@ -58,6 +59,94 @@ printf '{"t":"connect","udid":"demo"}\n' | cargo run -p mirror-helper -- --simul
 
 诊断日志写到 stderr，级别由 `RUST_LOG` 控制。`idevice` 的 debug 日志包含配对信息，默认压在 `warn`，不要把打开后的日志贴到公开的地方。
 
+## 单独调试 MCP
+
+`agent-mobile mcp` 也用标准输入输出通信，一行一个 JSON-RPC 消息。stdin 关闭时它立即退出，不等还没回答的调用，所以手动试的时候要让 stdin 开着：
+
+```bash
+cargo build -p agent-mobile-cli
+(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"phone_status","arguments":{}}}'; sleep 1) \
+  | target/debug/agent-mobile mcp
+```
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `AGENT_MOBILE_MCP_SOCKET` | 应用的 socket 的位置。整个路径不能超过 103 字节 |
+| `AGENT_MOBILE_MCP_OPEN` | 代替 `/usr/bin/open` 来启动应用的程序，参数相同。测试用它，避免打开用户的应用 |
+
+全部 28 个工具和给 agent 看的说明在 `crates/agent-mobile-core/src/mcp/tools.rs`，总的用法在同一文件夹的 `server.rs`，不能超过 2048 个字符。
+
+### 端到端测试
+
+`EndToEndTests` 把真的程序接成一条线：`agent-mobile mcp` 进程、带窗口的应用、`mirror-helper --simulate`。只有手机是模拟的，画面由测试提供。测试像 agent 一样调用工具，像人一样点卡片和画面，再核对 agent 读到的文字和窗口里的文字。写法见 [EndToEndHarness.swift](../app/Tests/AgentMobileTests/EndToEndHarness.swift) 开头的例子，一个场景通常只要几行。
+
+| 文件 | 内容 |
+| --- | --- |
+| [EndToEndTests](../app/Tests/AgentMobileTests/EndToEndTests.swift) | 授权、接管、断线和重启 |
+| [EndToEndScenesTests](../app/Tests/AgentMobileTests/EndToEndScenesTests.swift) | 六个完整的场景，iPhone 和 Android 各一遍：画图、边用 App 边看请求、装刚编译的包、注册、查崩溃、看视频写评论 |
+| [EndToEndToolsTests](../app/Tests/AgentMobileTests/EndToEndToolsTests.swift) | 场景里用不到的工具和它们拒绝时说的话 |
+
+测试只能用 agent 已经读到的内容：引用、坐标、`handoff_id` 都从上一个回答里取，取法在 [EndToEndPhone.swift](../app/Tests/AgentMobileTests/EndToEndPhone.swift)。已知还没改的问题用 `XCTExpectFailure` 标出来，改好以后测试会失败，提醒删掉它。
+
+```bash
+make tools
+DEVELOPER_DIR="$(scripts/xcode-dir.sh)" swift test --package-path app --scratch-path app/.build/test --filter EndToEnd
+```
+
+窗口放在屏幕外，socket 用临时位置，不打开也不影响用户的应用。每个测试最多 45 秒，结束时检查没有留下进程和 socket。
+
+## 模拟手机
+
+`mirror-helper --simulate` 里有一部画面会变化的手机，代码在 [sim](../crates/mirror-input/src/sim/mod.rs)。触控、按键、粘贴，以及外部 agent 的读屏和 App 工具用的是同一部。手指按控件树里的位置命中，下一次读屏就能看到结果。内容全是虚构的，只在内存里。时间取自 tokio 的时钟，Rust 测试可以暂停它。
+
+应用的演示画面是另外画的，与这棵控件树无关。
+
+### 上面有什么
+
+| 位置 | 内容 |
+| --- | --- |
+| 桌面 | `Demo`、`Settings`、`Shop` 三个图标，标识是 `com.example.demo` 这样的形式 |
+| Demo 首页 | `Count` 和旁边的 `Count: 0`；`Load`，300 毫秒后出现 `Loaded: 1`；禁用的 `Unavailable`；点了没反应的 `Nothing`；`Wi-Fi` 一行，开关自己没有文字，标识是 `wifi`；`Notifications`、`Sounds`、`Privacy` 三行，各有一个 `Edit`，点了显示 `Editing: Sounds` |
+| Demo → `Fields` | 输入框的标识：`name` 普通，`password` 密码，`amount` 只收数字，`nickname` 截成 10 个字，`code` 转成大写，`notes` 只能粘贴，`account` 禁用。提交一次，`Submits: 0` 加一。模拟的 iPhone 与真机一样不区分这些种类：每个都直接输入，但要先点它，让它获得焦点 |
+| Demo → `List` | 60 行，`Row 1` 到 `Row 60`，只给出看得见的。滑动没有惯性。点一行显示 `Chosen: Row 12` |
+| Demo → `Stopwatch` | 一直在走的秒表，标识 `elapsed`；`Nothing` |
+| Demo → `Drawing` | 按钮下面是画板，控件树里没有它，画了什么树也不变。`Show strokes` 列出最近 20 笔的起点、终点、范围和点数 |
+| Demo → `Gestures` | `Double tap here`；`Photo`，长按出现 `Copy` 和 `Delete`；`Parcel`，按住半秒再拖到 `box` |
+| Demo → `Sign up` | 两页的注册流程，最后显示 `Welcome, 名字` |
+| Settings | 中文界面：开关 `蓝牙`；`WLAN，MyNet` 一行只有一个标签，点了出现 `已连接` |
+| Shop | `Crash` 让 App 退出，留下崩溃记录和日志；`Freeze` 之后 3 秒内开始的读屏都得不到回答；`shop://` 和 `https://shop.example/` 链接由它打开 |
+
+- 子页左上角有 `Back`。返回键只有 Android 有。
+- 只有 Demo 可以横屏。模拟的 iPhone 也按竖屏的面板坐标收触控，所以横屏后要发送新的 `geometry`，否则 agent 按控件操作会得到 `PHONE_NOT_READY`。它没有画面，测试要自己发。
+- 锁屏后只剩 `Locked`，向上滑解锁。
+- 离开一页时，输入框失去焦点，长按菜单关闭，正在进行的手势到此为止，已经画出的部分留下。锁屏和安装确认盖住 App 时也一样。
+- 触控被取消时（例如人在 agent 画到一半时接管），已经画出的部分同样留下。Android 上这不算点击；iPhone 分不清取消和抬起，没移动过的手指会算一次点击。
+- 安装包是扩展名为 `.apk`（Android）或 `.ipa`（iPhone）的文本文件，每行一项：`name=Basil`、`id=com.example.basil`、`version=1.2`。加上 `signed=no` 时安装被拒绝，加上 `quits=yes` 时一打开就退出。
+- 读屏的开始、休息和结束在画面上看不出来，所以记在 Settings 的日志里：`eyes open`、`eyes at rest`、`eyes closed`。只在变化时记一行。
+- `shell` 只认 `echo`、`sleep` 和 `yes`（输出被截断）。
+
+### 换平台和制造故障
+
+环境变量 `AGENT_MOBILE_SIM`，用逗号隔开，例如 `AGENT_MOBILE_SIM=platform=android,tree=busy`。不认识的词会让 helper 报错退出，退出码 2。
+
+| 词 | 作用 |
+| --- | --- |
+| `platform=android` | 设备列表里换成一部 Android 手机，标识 `DROID-0001`。它没有画面，`screen.start` 立即失败。应用的测试用 `FakeAndroid` 补上画面 |
+| `tree=busy` | 控件树一直被别的程序占着 |
+| `tree=cut` | 只读到前 12 个控件，标明不完整 |
+| `runner=missing`、`runner=outdated`、`runner=failed` | iPhone 没装 Runner、版本太旧、起不来 |
+| `runner=slow` | 第一次读屏之前要等 1 秒。这时关闭会取消启动 |
+| `turned=left`、`turned=right` | 从一开始就横着拿，上边朝左或朝右。打开 Demo 就是横屏，主屏幕仍是竖的 |
+| `install=ask` | 安装时手机上出现 `Install Basil?`，等人点 `Install` 或 `Cancel`，Android 的返回键等于 `Cancel`。同时装几个时逐个问，先来的先问。发起方放弃时，它的那一问消失 |
+| `link=drops_after:N` | 手机收下 N 次写入后断开，各种操作算几次见下表。重新连接后从头数，手机上的状态不变 |
+
+| 操作 | iPhone | Android |
+| --- | --- | --- |
+| 按下、每次移动、抬起 | 各 1 次，点一下是 2 次 | 同左 |
+| 键盘的一个键、一个按钮 | 按下和松开各 1 次 | 同左 |
+| 切换 App 的按钮 | 4 次，它是按两下 Home | 2 次 |
+| 粘贴 | 5 次：写剪贴板，再加 Command V 的四下。第 3 次时文字出现 | 1 次 |
+
 ## 修改协议
 
 1. 改 [protocol.rs](../crates/mirror-helper/src/protocol.rs) 和 [Protocol.swift](../app/Sources/MirrorKit/Protocol.swift)。
@@ -68,12 +157,20 @@ printf '{"t":"connect","udid":"demo"}\n' | cargo run -p mirror-helper -- --simul
 
 `make app` 调用 `scripts/build-app.sh`：
 
-1. 编译 helper 和应用。最低系统版本固定为 macOS 15。
-2. 在 `dist/.staging` 组装。helper 在 `Contents/Helpers`，资源包在 `Contents/Resources`。
-3. 去掉符号，先签 helper，再签应用。
-4. 检查签名、动态库和路径，最后才替换 `dist/AgentMobile.app`。任何一步失败，旧的应用都保持不变。
+1. 编译 helper、`agent-mobile` 和应用。最低系统版本固定为 macOS 15。
+2. 在 `dist/.staging` 组装。helper 和 `agent-mobile` 在 `Contents/Helpers`，资源包在 `Contents/Resources`。
+3. 去掉符号，先签这两个程序，再签应用。
+4. 检查签名、动态库和路径，并各启动一次，最后才替换 `dist/AgentMobile.app`。任何一步失败，旧的应用都保持不变。
 
 第 4 步会拒绝三种产物：链接了 `/opt/homebrew` 或 `/usr/local` 的，包含编译者目录路径的，以及架构不对的。
+
+### 应用里的 `agent-mobile`
+
+它给外部 agent 使用，只有 `mcp` 一个子命令。源码是 [bundled.rs](../crates/agent-mobile-cli/src/bundled.rs)，编译出来叫 `agent-mobile-mcp`，打包时改名。完整的命令行工具能绕过应用直接操作手机，agent 会在 `--help` 里看到这些子命令，所以不放进应用。从源码编译的 `agent-mobile` 不变，子命令一个不少。
+
+它的版本必须和应用一致，否则 agent 会被要求重新启动。打包时会检查。
+
+不打包运行界面时，“MCP”里的命令指向 `target/debug/agent-mobile`，要先运行 `make tools`。
 
 ### 在 Apple Silicon 上打 Intel 包
 
@@ -83,7 +180,7 @@ rustup target add x86_64-apple-darwin
 make app-intel      # 产物在 dist/x86_64/AgentMobile.app，不影响 dist/AgentMobile.app
 ```
 
-Homebrew 的 `opus` 只有本机架构，所以这时用 CMake 编译 `audiopus_sys` 自带的源码。最后一步会启动一次 helper，需要 Rosetta。在 Intel Mac 上直接用 `make app`，不需要这些。
+Homebrew 的 `opus` 只有本机架构，所以这时用 CMake 编译 `audiopus_sys` 自带的源码。最后一步会启动 helper 和 `agent-mobile`，需要 Rosetta。在 Intel Mac 上直接用 `make app`，不需要这些。
 
 ### 不要使用 `Bundle.module`
 

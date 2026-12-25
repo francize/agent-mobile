@@ -1,2068 +1,803 @@
-//! Typed device-tool layer (ADR 0009 decisions 4–8): registry with schemas,
-//! argument validation, policy enforcement, observation identity and the
-//! mapping from daemon results to structured outputs and error codes.
+//! The tools: their names, and what the agent is told about them. All of them are always listed.
+//! One that this phone or this consent does not have answers with an error that says why.
 
-use super::backend::Backend;
-use super::policy::{Policy, Tier};
-use crate::device::ControlNode;
-use crate::snapshot::SnapshotData;
-use base64::Engine;
-use once_cell::sync::Lazy;
-use parking_lot::Mutex;
-use serde::Deserialize;
-use serde_json::{json, Value};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use serde_json::{json, Map, Value};
 
-pub const CONTRACT_VERSION: &str = "1.0.0-alpha.1";
-pub const ERROR_CODES: [&str; 8] = [
-    "STALE_OBSERVATION",
-    "AMBIGUOUS_TARGET",
-    "NOT_FOUND",
-    "POLICY_DENIED",
-    "DEVICE_UNAVAILABLE",
-    "DEVICE_BUSY",
-    "TIMEOUT",
-    "INDETERMINATE",
+use super::args::{self, may, must, Arg, Kind, ROLES};
+use super::error::{ToolError, INVALID_ARGUMENT};
+
+/// These wait for a person, are not about the phone, or need the app and its settings, so they
+/// cannot be a step of `batch`. The helper refuses them as well.
+const NEVER_A_STEP: &[&str] = &[
+    "list_phones",
+    "phone_status",
+    "batch",
+    "ask_human",
+    "install_app",
+    "uninstall_app",
+    "record_screen",
+    "push_file",
+    "pull_file",
+    "shell",
 ];
-const WAIT_FOR_MAX_MS: u64 = 30_000;
-const LOGCAT_MAX_LINES: u64 = 2_000;
-const CLEAR_MAX_CHARS: usize = 200;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolError {
-    pub code: &'static str,
-    pub message: String,
-    /// Structured context such as completed batch steps.
-    pub details: Option<Value>,
-}
-
-impl ToolError {
-    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-            details: None,
-        }
-    }
-    fn denied(tool: &str) -> Self {
-        Self::new(
-            "POLICY_DENIED",
-            format!("tool {tool} is not permitted by the active profile"),
-        )
-    }
-    pub fn to_json(&self) -> Value {
-        let mut value = json!({ "code": self.code, "message": self.message });
-        if let Some(details) = &self.details {
-            value["details"] = details.clone();
-        }
-        value
-    }
-}
-
-#[derive(Debug)]
-pub enum CallError {
-    UnknownTool(String),
-    InvalidParams(String),
-    Tool(ToolError),
-}
-
-impl From<ToolError> for CallError {
-    fn from(error: ToolError) -> Self {
-        Self::Tool(error)
-    }
-}
-
-pub struct ImageBlock {
-    pub data_base64: String,
-    pub mime_type: String,
-}
-
-pub struct ToolOutput {
-    pub structured: Value,
-    pub image: Option<ImageBlock>,
-}
-
-impl ToolOutput {
-    fn data(structured: Value) -> Self {
-        Self {
-            structured,
-            image: None,
-        }
-    }
-}
-
-pub struct ToolSpec {
+pub struct Tool {
     pub name: &'static str,
-    pub description: &'static str,
-    pub tier: Tier,
-    pub input_schema: Value,
-    pub output_schema: Value,
-    pub annotations: Value,
+    about: &'static str,
+    pub args: &'static [Arg],
+    /// It changes something, so a lost answer leaves open whether it did.
+    pub acts: bool,
+    /// It can take away something that was there.
+    destroys: bool,
+    /// What happens depends on more than this phone.
+    reaches_out: bool,
 }
 
-// ----- schema helpers -------------------------------------------------------
-
-fn obj(properties: Value, required: &[&str]) -> Value {
-    json!({
-        "type": "object",
-        "properties": properties,
-        "required": required,
-        "additionalProperties": false,
-    })
-}
-
-fn string(description: &str) -> Value {
-    json!({ "type": "string", "description": description })
-}
-
-fn integer(description: &str, min: i64, max: i64) -> Value {
-    json!({ "type": "integer", "description": description, "minimum": min, "maximum": max })
-}
-
-fn boolean(description: &str) -> Value {
-    json!({ "type": "boolean", "description": description })
-}
-
-fn annotations(read_only: bool, destructive: bool, idempotent: bool) -> Value {
-    json!({
-        "readOnlyHint": read_only,
-        "destructiveHint": destructive,
-        "idempotentHint": idempotent,
-        "openWorldHint": false,
-    })
-}
-
-fn locator_schema() -> Value {
-    json!({
-        "type": "object",
-        "description": "Semantic locator; must match exactly one node in a fresh snapshot.",
-        "properties": {
-            "resource_id": string("Exact resource id."),
-            "text": string("Exact visible text."),
-            "content_desc": string("Exact content description."),
-            "role": string("Class name suffix, e.g. Button or EditText."),
-        },
-        "additionalProperties": false,
-        "minProperties": 1,
-    })
-}
-
-fn target_schema() -> Value {
-    json!({
-        "type": "object",
-        "description": "Exactly one of: {observation_id, ref} from the current snapshot; {locator}; or {x, y} device pixels.",
-        "properties": {
-            "observation_id": string("observation_id returned by the snapshot that produced ref."),
-            "ref": { "type": "string", "pattern": "^@?e[0-9]+$", "description": "Ref like @e12." },
-            "locator": locator_schema(),
-            "x": integer("Device pixel x.", 0, 100_000),
-            "y": integer("Device pixel y.", 0, 100_000),
-        },
-        "additionalProperties": false,
-    })
-}
-
-fn action_output() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "action_id": string("Host-side action identifier."),
-            "status": { "type": "string", "enum": ["confirmed"] },
-            "x": { "type": "integer" },
-            "y": { "type": "integer" },
-        },
-        "required": ["action_id", "status"],
-    })
-}
-
-fn node_schema() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "ref": { "type": "string" },
-            "depth": { "type": "integer" },
-            "role": { "type": ["string", "null"] },
-            "name": { "type": ["string", "null"] },
-            "label": { "type": ["string", "null"], "description": "name, or descendant text for unnamed clickable containers." },
-            "resource_id": { "type": ["string", "null"] },
-            "content_desc": { "type": ["string", "null"] },
-            "bounds": { "type": ["object", "null"] },
-            "clickable": { "type": "boolean" },
-            "enabled": { "type": "boolean" },
-            "checked": { "type": ["boolean", "null"] },
-        },
-        "required": ["ref", "depth", "clickable", "enabled"],
-    })
-}
-
-fn snapshot_output() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "observation_id": { "type": "string" },
-            "foreground": { "type": ["object", "null"] },
-            "node_count": { "type": "integer" },
-            "returned": { "type": "integer" },
-            "truncated": { "type": "boolean" },
-            "nodes": { "type": "array", "items": node_schema() },
-        },
-        "required": ["observation_id", "node_count", "returned", "truncated", "nodes"],
-    })
-}
-
-fn ok_output(extra: Value) -> Value {
-    let mut properties = json!({ "ok": { "type": "boolean" } });
-    if let (Some(base), Some(add)) = (properties.as_object_mut(), extra.as_object()) {
-        for (key, value) in add {
-            base.insert(key.clone(), value.clone());
-        }
-    }
-    json!({ "type": "object", "properties": properties, "required": ["ok"] })
-}
-
-static REGISTRY: Lazy<Vec<ToolSpec>> = Lazy::new(|| {
-    vec![
-        ToolSpec {
-            name: "device_info",
-            description: "Describe the bound device, the active capability profile and the contract version.",
-            tier: Tier::Observe,
-            input_schema: obj(json!({}), &[]),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "serial": { "type": "string" },
-                    "session": { "type": "string" },
-                    "contract_version": { "type": "string" },
-                    "profile": { "type": "string" },
-                    "allow_shell": { "type": "boolean" },
-                    "host_root": { "type": ["string", "null"] },
-                    "device_ready": { "type": "boolean" },
-                },
-                "required": ["serial", "contract_version", "profile", "device_ready"],
-            }),
-            annotations: annotations(true, false, true),
-        },
-        ToolSpec {
-            name: "snapshot",
-            description: "Read the current accessibility tree. Returns observation_id and refs. Refs are valid only with this observation_id; re-snapshot after every input. Prefer this over screenshot.",
-            tier: Tier::Observe,
-            input_schema: obj(
-                json!({
-                    "interactive_only": boolean("Keep only clickable nodes and text fields."),
-                    "max_nodes": integer("Cap on returned nodes (default 200).", 1, 2000),
-                    "filter": locator_schema(),
-                }),
-                &[],
-            ),
-            output_schema: snapshot_output(),
-            annotations: annotations(true, false, true),
-        },
-        ToolSpec {
-            name: "screenshot",
-            description: "Capture the screen as an inline image. Use only when the tree is insufficient. max_size is best effort; the result states original and returned dimensions so coordinates can be scaled.",
-            tier: Tier::Observe,
-            input_schema: obj(
-                json!({ "max_size": integer("Longest edge in pixels (best effort).", 128, 4096) }),
-                &[],
-            ),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "mime_type": { "type": "string" },
-                    "width": { "type": "integer" },
-                    "height": { "type": "integer" },
-                    "screen_width": { "type": "integer" },
-                    "screen_height": { "type": "integer" },
-                    "scale": { "type": "number", "description": "Multiply image coordinates by this to get device pixels." },
-                },
-                "required": ["mime_type", "width", "height", "scale"],
-            }),
-            annotations: annotations(true, false, true),
-        },
-        ToolSpec {
-            name: "foreground_app",
-            description: "Report the foreground app, activity and lock state. Also refreshes the observation.",
-            tier: Tier::Observe,
-            input_schema: obj(json!({}), &[]),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "app_id": { "type": ["string", "null"] },
-                    "activity": { "type": ["string", "null"] },
-                    "locked": { "type": ["boolean", "null"] },
-                    "observation_id": { "type": "string" },
-                },
-                "required": ["observation_id"],
-            }),
-            annotations: annotations(true, false, true),
-        },
-        ToolSpec {
-            name: "list_apps",
-            description: "List installed app ids. Exposes what the user has installed; third-party apps only unless include_system is true.",
-            tier: Tier::Observe,
-            input_schema: obj(json!({ "include_system": boolean("Include system packages.") }), &[]),
-            output_schema: json!({
-                "type": "object",
-                "properties": { "apps": { "type": "array", "items": { "type": "string" } } },
-                "required": ["apps"],
-            }),
-            annotations: annotations(true, false, true),
-        },
-        ToolSpec {
-            name: "is",
-            description: "Assert a boolean property (visible, enabled, checked) of a target. A false value is a normal result, not an error.",
-            tier: Tier::Observe,
-            input_schema: obj(
-                json!({
-                    "target": target_schema(),
-                    "property": { "type": "string", "enum": ["visible", "enabled", "checked"] },
-                }),
-                &["target", "property"],
-            ),
-            output_schema: json!({
-                "type": "object",
-                "properties": { "property": { "type": "string" }, "ref": { "type": "string" }, "value": { "type": "boolean" } },
-                "required": ["property", "ref", "value"],
-            }),
-            annotations: annotations(true, false, true),
-        },
-        ToolSpec {
-            name: "get",
-            description: "Read a field (text, role, resource_id, bounds) of a target.",
-            tier: Tier::Observe,
-            input_schema: obj(
-                json!({
-                    "target": target_schema(),
-                    "field": { "type": "string", "enum": ["text", "role", "resource_id", "bounds"] },
-                }),
-                &["target", "field"],
-            ),
-            output_schema: json!({
-                "type": "object",
-                "properties": { "field": { "type": "string" }, "ref": { "type": "string" }, "value": {} },
-                "required": ["field", "ref"],
-            }),
-            annotations: annotations(true, false, true),
-        },
-        ToolSpec {
-            name: "diff_snapshot",
-            description: "Compare a fresh tree against the current observation and return added, removed and changed refs. Replaces the observation.",
-            tier: Tier::Observe,
-            input_schema: obj(json!({}), &[]),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "observation_id": { "type": "string" },
-                    "added": { "type": "array", "items": { "type": "string" } },
-                    "removed": { "type": "array", "items": { "type": "string" } },
-                    "changed": { "type": "array", "items": { "type": "string" } },
-                },
-                "required": ["observation_id", "added", "removed", "changed"],
-            }),
-            annotations: annotations(true, false, true),
-        },
-        ToolSpec {
-            name: "wait_for",
-            description: "Poll the tree until a locator or text is present or gone, checking immediately and then every interval_ms. Observation only; never performs input. On match it returns observation_id and ref, which can be passed straight to tap/long_click/send_text without another snapshot. Fails with TIMEOUT.",
-            tier: Tier::Observe,
-            input_schema: obj(
-                json!({
-                    "locator": locator_schema(),
-                    "text": string("Substring of node text, content description or aggregated label."),
-                    "state": { "type": "string", "enum": ["present", "gone"], "description": "Default present." },
-                    "timeout_ms": integer("Default 10000.", 100, WAIT_FOR_MAX_MS as i64),
-                    "interval_ms": integer("Default 500.", 100, 5000),
-                }),
-                &[],
-            ),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "matched": { "type": "boolean" },
-                    "elapsed_ms": { "type": "integer" },
-                    "observation_id": { "type": "string" },
-                    "ref": { "type": ["string", "null"] },
-                },
-                "required": ["matched", "elapsed_ms", "observation_id"],
-            }),
-            annotations: annotations(true, false, true),
-        },
-        ToolSpec {
-            name: "tap",
-            description: "Tap a target.",
-            tier: Tier::Interact,
-            input_schema: obj(json!({ "target": target_schema() }), &["target"]),
-            output_schema: action_output(),
-            annotations: annotations(false, false, false),
-        },
-        ToolSpec {
-            name: "double_tap",
-            description: "Tap a target twice in quick succession.",
-            tier: Tier::Interact,
-            input_schema: obj(json!({ "target": target_schema() }), &["target"]),
-            output_schema: action_output(),
-            annotations: annotations(false, false, false),
-        },
-        ToolSpec {
-            name: "long_click",
-            description: "Long press a target.",
-            tier: Tier::Interact,
-            input_schema: obj(
-                json!({ "target": target_schema(), "duration_ms": integer("Default 500.", 100, 10_000) }),
-                &["target"],
-            ),
-            output_schema: action_output(),
-            annotations: annotations(false, false, false),
-        },
-        ToolSpec {
-            name: "swipe",
-            description: "Swipe either between explicit coordinates or inside a target in a direction. Supply {x1,y1,x2,y2} or {target,direction}.",
-            tier: Tier::Interact,
-            input_schema: obj(
-                json!({
-                    "x1": integer("Start x.", 0, 100_000),
-                    "y1": integer("Start y.", 0, 100_000),
-                    "x2": integer("End x.", 0, 100_000),
-                    "y2": integer("End y.", 0, 100_000),
-                    "target": target_schema(),
-                    "direction": { "type": "string", "enum": ["up", "down", "left", "right"] },
-                    "extent": { "type": "number", "minimum": 0.1, "maximum": 0.9, "description": "Fraction of the container to travel (default 0.5)." },
-                    "duration_ms": integer("Default 300.", 50, 10_000),
-                }),
-                &[],
-            ),
-            output_schema: action_output(),
-            annotations: annotations(false, false, false),
-        },
-        ToolSpec {
-            name: "drag",
-            description: "Drag between explicit coordinates.",
-            tier: Tier::Interact,
-            input_schema: obj(
-                json!({
-                    "x1": integer("Start x.", 0, 100_000),
-                    "y1": integer("Start y.", 0, 100_000),
-                    "x2": integer("End x.", 0, 100_000),
-                    "y2": integer("End y.", 0, 100_000),
-                    "duration_ms": integer("Default 300.", 50, 10_000),
-                }),
-                &["x1", "y1", "x2", "y2"],
-            ),
-            output_schema: action_output(),
-            annotations: annotations(false, false, false),
-        },
-        ToolSpec {
-            name: "send_text",
-            description: "Type text into the focused field. With a target, existing text in that field is cleared first (clear defaults to true) and the node is read back afterwards: verified is true only when the field equals the sent text (or ends with it when clear is false). A mismatch is INDETERMINATE with the actual text and is never retried automatically. secret suppresses the text from results and logs.",
-            tier: Tier::Interact,
-            input_schema: obj(
-                json!({
-                    "text": string("Text to type (UTF-8)."),
-                    "target": target_schema(),
-                    "clear": boolean("Clear the target field before typing (default true; needs target)."),
-                    "secret": boolean("Do not echo the text."),
-                }),
-                &["text"],
-            ),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "action_id": { "type": "string" },
-                    "status": { "type": "string", "enum": ["confirmed"] },
-                    "verified": { "type": ["boolean", "null"] },
-                    "cleared_chars": { "type": "integer" },
-                },
-                "required": ["action_id", "status"],
-            }),
-            annotations: annotations(false, false, false),
-        },
-        ToolSpec {
-            name: "send_key",
-            description: "Press a system key.",
-            tier: Tier::Interact,
-            input_schema: obj(
-                json!({ "key": { "type": "string", "enum": ["back", "home", "enter", "menu", "volume_up", "volume_down", "power"] } }),
-                &["key"],
-            ),
-            output_schema: action_output(),
-            annotations: annotations(false, false, false),
-        },
-        ToolSpec {
-            name: "open_url",
-            description: "Open an http(s) URL with the default handler. Other schemes require the privileged profile.",
-            tier: Tier::Interact,
-            input_schema: obj(json!({ "url": string("URL to open.") }), &["url"]),
-            output_schema: action_output(),
-            annotations: annotations(false, false, false),
-        },
-        ToolSpec {
-            name: "start_app",
-            description: "Launch an app by id.",
-            tier: Tier::Interact,
-            input_schema: obj(json!({ "app_id": string("Package name.") }), &["app_id"]),
-            output_schema: action_output(),
-            annotations: annotations(false, false, true),
-        },
-        ToolSpec {
-            name: "stop_app",
-            description: "Force-stop an app by id. Unsaved state in that app is lost.",
-            tier: Tier::Interact,
-            input_schema: obj(json!({ "app_id": string("Package name.") }), &["app_id"]),
-            output_schema: action_output(),
-            annotations: annotations(false, true, true),
-        },
-        ToolSpec {
-            name: "set_orientation",
-            description: "Lock the screen orientation.",
-            tier: Tier::Interact,
-            input_schema: obj(
-                json!({ "orientation": { "type": "string", "enum": ["portrait", "landscape"] } }),
-                &["orientation"],
-            ),
-            output_schema: action_output(),
-            annotations: annotations(false, false, true),
-        },
-        ToolSpec {
-            name: "batch",
-            description: "Run several tool calls in order with one round-trip. Each step is authorized and validated like a direct call. Stops at the first failure by default; completed steps are not undone.",
-            tier: Tier::Interact,
-            input_schema: obj(
-                json!({
-                    "steps": {
-                        "type": "array",
-                        "minItems": 1,
-                        "maxItems": 50,
-                        "items": obj(json!({ "tool": string("Tool name."), "arguments": { "type": "object" } }), &["tool"]),
-                    },
-                    "stop_on_error": boolean("Default true."),
-                    "observe_at_end": boolean("Append a snapshot after the last step."),
-                }),
-                &["steps"],
-            ),
-            output_schema: json!({
-                "type": "object",
-                "properties": {
-                    "results": { "type": "array" },
-                    "completed": { "type": "integer" },
-                    "failed": { "type": "integer" },
-                    "observation": snapshot_output(),
-                },
-                "required": ["results", "completed", "failed"],
-            }),
-            annotations: annotations(false, false, false),
-        },
-        ToolSpec {
-            name: "logcat",
-            description: "Read recent device log lines. May contain sensitive data.",
-            tier: Tier::Privileged,
-            input_schema: obj(
-                json!({
-                    "lines": integer("Default 200.", 1, LOGCAT_MAX_LINES as i64),
-                    "filter": string("logcat filterspec such as MyTag:D *:S."),
-                }),
-                &[],
-            ),
-            output_schema: ok_output(json!({ "output": { "type": "string" } })),
-            annotations: annotations(true, false, true),
-        },
-        ToolSpec {
-            name: "uninstall",
-            description: "Uninstall an app. Destroys its data.",
-            tier: Tier::Privileged,
-            input_schema: obj(json!({ "app_id": string("Package name.") }), &["app_id"]),
-            output_schema: ok_output(json!({})),
-            annotations: annotations(false, true, true),
-        },
-        ToolSpec {
-            name: "install",
-            description: "Install an APK from a path under --host-root. Large APKs may exceed the transport timeout and report INDETERMINATE; confirm with list_apps.",
-            tier: Tier::HostFs,
-            input_schema: obj(json!({ "local": string("Path relative to --host-root.") }), &["local"]),
-            output_schema: ok_output(json!({})),
-            annotations: annotations(false, false, true),
-        },
-        ToolSpec {
-            name: "push",
-            description: "Copy a file from --host-root to the device.",
-            tier: Tier::HostFs,
-            input_schema: obj(
-                json!({ "local": string("Path relative to --host-root."), "remote": string("Device path.") }),
-                &["local", "remote"],
-            ),
-            output_schema: ok_output(json!({})),
-            annotations: annotations(false, false, true),
-        },
-        ToolSpec {
-            name: "pull",
-            description: "Copy a file from the device into --host-root.",
-            tier: Tier::HostFs,
-            input_schema: obj(
-                json!({ "remote": string("Device path."), "local": string("Path relative to --host-root.") }),
-                &["remote", "local"],
-            ),
-            output_schema: ok_output(json!({ "local": { "type": "string" } })),
-            annotations: annotations(false, false, true),
-        },
-        ToolSpec {
-            name: "shell",
-            description: "Run a raw device shell command. Bypasses every other tool-level restriction; only available with --allow-shell.",
-            tier: Tier::Shell,
-            input_schema: obj(json!({ "command": string("Shell command line.") }), &["command"]),
-            output_schema: ok_output(json!({ "output": { "type": "string" } })),
-            annotations: annotations(false, true, false),
-        },
-    ]
-});
-
-pub fn registry() -> &'static [ToolSpec] {
-    &REGISTRY
-}
-
-pub fn spec(name: &str) -> Option<&'static ToolSpec> {
-    REGISTRY.iter().find(|tool| tool.name == name)
-}
-
-// ----- argument types -------------------------------------------------------
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Locator {
-    pub resource_id: Option<String>,
-    pub text: Option<String>,
-    pub content_desc: Option<String>,
-    pub role: Option<String>,
-}
-
-impl Locator {
-    fn is_empty(&self) -> bool {
-        self.resource_id.is_none()
-            && self.text.is_none()
-            && self.content_desc.is_none()
-            && self.role.is_none()
-    }
-
-    fn matches(&self, node: &FlatNode) -> bool {
-        let role_ok = self.role.as_deref().is_none_or(|role| {
-            node.role
-                .as_deref()
-                .is_some_and(|actual| actual == role || actual.ends_with(&format!(".{role}")))
-        });
-        role_ok
-            && self
-                .resource_id
-                .as_deref()
-                .is_none_or(|v| node.resource_id.as_deref() == Some(v))
-            && self
-                .text
-                .as_deref()
-                .is_none_or(|v| node.text.as_deref() == Some(v))
-            && self
-                .content_desc
-                .as_deref()
-                .is_none_or(|v| node.content_desc.as_deref() == Some(v))
+const fn looks(name: &'static str, about: &'static str, args: &'static [Arg]) -> Tool {
+    Tool {
+        name,
+        about,
+        args,
+        acts: false,
+        destroys: false,
+        reaches_out: false,
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Target {
-    pub observation_id: Option<String>,
-    #[serde(rename = "ref")]
-    pub ref_: Option<String>,
-    pub locator: Option<Locator>,
-    pub x: Option<i32>,
-    pub y: Option<i32>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NoArgs {}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SnapshotArgs {
-    interactive_only: Option<bool>,
-    max_nodes: Option<usize>,
-    filter: Option<Locator>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ScreenshotArgs {
-    max_size: Option<u32>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ListAppsArgs {
-    include_system: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct IsArgs {
-    target: Target,
-    property: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GetArgs {
-    target: Target,
-    field: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WaitForArgs {
-    locator: Option<Locator>,
-    text: Option<String>,
-    state: Option<String>,
-    timeout_ms: Option<u64>,
-    interval_ms: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TargetArgs {
-    target: Target,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LongClickArgs {
-    target: Target,
-    duration_ms: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SwipeArgs {
-    x1: Option<i32>,
-    y1: Option<i32>,
-    x2: Option<i32>,
-    y2: Option<i32>,
-    target: Option<Target>,
-    direction: Option<String>,
-    extent: Option<f64>,
-    duration_ms: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DragArgs {
-    x1: i32,
-    y1: i32,
-    x2: i32,
-    y2: i32,
-    duration_ms: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SendTextArgs {
-    text: String,
-    target: Option<Target>,
-    clear: Option<bool>,
-    secret: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SendKeyArgs {
-    key: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct UrlArgs {
-    url: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AppArgs {
-    app_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OrientationArgs {
-    orientation: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BatchStep {
-    tool: String,
-    #[serde(default)]
-    arguments: Value,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BatchArgs {
-    steps: Vec<BatchStep>,
-    stop_on_error: Option<bool>,
-    observe_at_end: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LogcatArgs {
-    lines: Option<u64>,
-    filter: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LocalArgs {
-    local: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PushArgs {
-    local: String,
-    remote: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PullArgs {
-    remote: String,
-    local: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ShellArgs {
-    command: String,
-}
-
-fn parse<T: for<'de> Deserialize<'de>>(args: &Value) -> Result<T, CallError> {
-    let value = if args.is_null() {
-        json!({})
-    } else {
-        args.clone()
-    };
-    serde_json::from_value(value).map_err(|error| CallError::InvalidParams(error.to_string()))
-}
-
-// ----- observation ----------------------------------------------------------
-
-#[derive(Debug, Clone)]
-pub struct FlatNode {
-    pub r#ref: String,
-    pub depth: usize,
-    pub role: Option<String>,
-    pub text: Option<String>,
-    pub content_desc: Option<String>,
-    pub resource_id: Option<String>,
-    pub bounds: Option<crate::device::Rect>,
-    pub clickable: bool,
-    pub enabled: bool,
-    pub checked: Option<bool>,
-    /// Own name, or text/content_desc gathered from descendants when the node
-    /// itself is unnamed (list rows are often unnamed clickable containers).
-    pub label: Option<String>,
-}
-
-impl FlatNode {
-    fn name(&self) -> Option<&str> {
-        self.text.as_deref().or(self.content_desc.as_deref())
-    }
-
-    fn searchable_text(&self) -> Option<&str> {
-        self.name().or(self.label.as_deref())
-    }
-
-    fn is_interactive(&self) -> bool {
-        self.clickable
-            || self.role.as_deref().is_some_and(|role| {
-                role.ends_with("EditText") || role.ends_with("AutoCompleteTextView")
-            })
-    }
-
-    fn to_json(&self) -> Value {
-        json!({
-            "ref": self.r#ref,
-            "depth": self.depth,
-            "role": self.role,
-            "name": self.name(),
-            "resource_id": self.resource_id,
-            "content_desc": self.content_desc,
-            "bounds": self.bounds,
-            "clickable": self.clickable,
-            "enabled": self.enabled,
-            "checked": self.checked,
-            "label": self.label,
-        })
+const fn acts(name: &'static str, about: &'static str, args: &'static [Arg]) -> Tool {
+    Tool {
+        acts: true,
+        ..looks(name, about, args)
     }
 }
 
-const LABEL_MAX_CHARS: usize = 80;
-
-fn node_name(node: &ControlNode) -> Option<&str> {
-    node.text
-        .as_deref()
-        .filter(|t| !t.is_empty())
-        .or(node.content_desc.as_deref().filter(|t| !t.is_empty()))
-}
-
-/// Collect descendant names in document order, joined by " / " and capped.
-fn gather_label(node: &ControlNode) -> Option<String> {
-    fn walk(node: &ControlNode, parts: &mut Vec<String>) {
-        for child in &node.children {
-            if let Some(name) = node_name(child) {
-                parts.push(name.to_string());
-            }
-            walk(child, parts);
-        }
-    }
-    let mut parts = Vec::new();
-    walk(node, &mut parts);
-    if parts.is_empty() {
-        return None;
-    }
-    let joined = parts.join(" / ");
-    Some(joined.chars().take(LABEL_MAX_CHARS).collect())
-}
-
-fn flatten(node: &ControlNode, depth: usize, out: &mut Vec<FlatNode>) {
-    let label = match node_name(node) {
-        Some(name) => Some(name.to_string()),
-        None if node.clickable => gather_label(node),
-        None => None,
-    };
-    out.push(FlatNode {
-        r#ref: node.r#ref.clone(),
-        depth,
-        role: node.class.clone(),
-        text: node.text.clone(),
-        content_desc: node.content_desc.clone(),
-        resource_id: node.resource_id.clone(),
-        bounds: node.bounds,
-        clickable: node.clickable,
-        enabled: node.enabled,
-        checked: node.checked,
-        label,
-    });
-    for child in &node.children {
-        flatten(child, depth + 1, out);
+const fn destroys(name: &'static str, about: &'static str, args: &'static [Arg]) -> Tool {
+    Tool {
+        destroys: true,
+        ..acts(name, about, args)
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct Observation {
-    pub id: String,
-    pub snapshot: SnapshotData,
-    pub nodes: Vec<FlatNode>,
-    pub foreground: Option<Value>,
-}
-
-impl Observation {
-    fn node(&self, r#ref: &str) -> Option<&FlatNode> {
-        let wanted = normalize_ref(r#ref);
-        self.nodes.iter().find(|node| node.r#ref == wanted)
-    }
-
-    fn screen(&self) -> (i32, i32) {
-        self.nodes
-            .first()
-            .and_then(|root| root.bounds)
-            .map(|rect| (rect.w.max(1), rect.h.max(1)))
-            .unwrap_or((1080, 1920))
+const fn reaches_out(tool: Tool) -> Tool {
+    Tool {
+        reaches_out: true,
+        ..tool
     }
 }
 
-fn normalize_ref(value: &str) -> String {
-    let trimmed = value.trim_start_matches('@');
-    format!("@{trimmed}")
-}
+const AT: Arg = must("at", Kind::Spot, "Where.");
+const HANDOFF: Arg = may(
+    "handoff_id",
+    Kind::Text,
+    "From an answer that said to go on waiting. Waits for the same request and does not ask the person anew.",
+);
+const APP: &str = "Name exactly as in list_apps, or its id.";
 
-// ----- service --------------------------------------------------------------
-
-pub struct ToolService {
-    backend: Box<dyn Backend>,
-    policy: Policy,
-    observation: Option<Observation>,
-    shots_dir: PathBuf,
-    action_seq: u64,
-    /// User's default IME recorded before the first text input; shared with
-    /// the signal handler so it can be restored on SIGINT/SIGTERM.
-    original_ime: Arc<Mutex<Option<String>>>,
-}
-
-/// Restore `original` as the default IME through any backend when it is not
-/// already active. Used on exit paths and from the signal handler.
-pub fn restore_ime_via(backend: &dyn Backend, original: &str) {
-    if !is_safe_component(original) {
-        return;
-    }
-    let current = backend.rpc(
+const TOOLS: &[Tool] = &[
+    looks(
+        "list_phones",
+        "List the phones connected to this Mac and which one is mirrored. Only the person can switch phones, in the app.",
+        &[],
+    ),
+    looks(
+        "phone_status",
+        "Tell whether AgentMobile is running, which phone it mirrors, what you may do with it, and what to do when it is not ready. Start here.",
+        &[may(
+            "launch",
+            Kind::Flag,
+            "Start AgentMobile on this Mac if it is not running.",
+        )],
+    ),
+    looks(
+        "observe",
+        "Read the screen of the phone. The first line has the observation_id, which every ref and position belongs to, and the app in front. Then comes one line per control with its ref, role, text, state and position. Positions go from 0 to 1, from the top left corner. Says so when the reading is incomplete and which large areas have no controls. A question of the system, such as for a permission, is the app in front as long as it is there. Leave the answer to the person with ask_human, unless they told you what to answer. An iPhone may not show such a question among the controls: ask for the image when an app does not react.",
+        &[
+            may(
+                "source",
+                Kind::OneOf(&["tree", "ocr"]),
+                "tree reads the controls and is the default. ocr recognizes the text in the picture, for games and other screens without controls. Its first use on a Mac can end with TIMEOUT for up to a minute: call it again.",
+            ),
+            may(
+                "image",
+                Kind::Flag,
+                "Attach a screenshot. Leave it out unless the text is not enough.",
+            ),
+        ],
+    ),
+    looks(
+        "wait_for",
+        "Wait until a control is on the screen, then read the screen like observe. Use it instead of calling observe again and again.",
+        &[
+            must(
+                "target",
+                Kind::Control,
+                "The control to wait for. A ref only with gone, unless it is from ocr.",
+            ),
+            may("gone", Kind::Flag, "Wait until it is gone instead."),
+            may(
+                "timeout_s",
+                Kind::Number(0, 50),
+                "Seconds to wait before it fails with TIMEOUT. Default 10.",
+            ),
+        ],
+    ),
+    acts(
+        "tap_text",
+        "Tap the control with this text. An exact match wins, otherwise the text may be a part of a longer one. If several controls match, nothing is tapped and you get the candidates. No observe needed before it. Answers with what was hit and what changed.",
+        &[
+            must("text", Kind::Text, "Text on the control, or the hint of an empty field."),
+            may("role", Kind::OneOf(ROLES), "Only controls of this role."),
+            may(
+                "same_row_as",
+                Kind::Text,
+                "Only controls in one row with this text, such as the switch next to a name.",
+            ),
+        ],
+    ),
+    acts(
+        "tap",
+        "Tap a control by id or ref, or a point. Use tap_text when the control has a text.",
+        &[AT],
+    ),
+    acts("double_tap", "Tap twice quickly at one place.", &[AT]),
+    acts(
+        "long_press",
+        "Hold a finger at one place.",
+        &[
+            AT,
+            may("hold_ms", Kind::Whole(1, 10_000), "Milliseconds. Default 800."),
+        ],
+    ),
+    acts(
+        "scroll",
+        "Scroll by about one screen, or until a control shows up. Says when the end is reached.",
+        &[
+            must(
+                "show",
+                Kind::OneOf(&["below", "above", "left", "right"]),
+                "Which part of the content to bring into view. below shows what comes further down.",
+            ),
+            may("until", Kind::Control, "Keep going until this is on the screen."),
+        ],
+    ),
+    acts(
+        "swipe",
+        "Move one finger in a straight line from one place to another. With hold_ms it is drag and drop.",
+        &[
+            must("from", Kind::Target, "Where the finger goes down."),
+            must("to", Kind::Target, "Where it is lifted."),
+            may(
+                "hold_ms",
+                Kind::Whole(1, 10_000),
+                "Milliseconds to rest at the start, to pick the thing up.",
+            ),
+        ],
+    ),
+    acts(
+        "draw",
+        "Draw with one finger along an SVG path: a picture, a signature, a pattern lock. The finger is lifted between subpaths.",
+        &[
+            must(
+                "path",
+                Kind::Text,
+                "Path data as in the d attribute of SVG, without arcs (A).",
+            ),
+            must(
+                "view_box",
+                Kind::ViewBox,
+                "Coordinates of the path: [min x, min y, width, height].",
+            ),
+            must(
+                "frame",
+                Kind::Area,
+                "Where the view box goes on the screen: [left, top, right, bottom], each from 0 to 1.",
+            ),
+        ],
+    ),
+    acts(
+        "type_text",
+        "Type text of any language, and read it back. Goes into the focused field unless into names one. Answers whether the field really has this text.",
+        &[
+            must("text", Kind::Text, "The text."),
+            may("into", Kind::Target, "The field, by its text, hint or place."),
+            may("clear", Kind::Flag, "Empty the field first."),
+            may("submit", Kind::Flag, "Press Return afterwards."),
+            may(
+                "secret",
+                Kind::Flag,
+                "For passwords and codes: keeps the text out of answers and logs.",
+            ),
+        ],
+    ),
+    acts(
+        "press",
+        "Press a button of the phone. An iPhone has no back button, tap the one on the screen.",
+        &[must(
+            "key",
+            Kind::OneOf(&[
+                "home",
+                "app_switcher",
+                "back",
+                "lock",
+                "volume_up",
+                "volume_down",
+            ]),
+            "Which one.",
+        )],
+    ),
+    acts(
+        "set_orientation",
+        "Turn the screen. Answers with how it really is afterwards, because an app may refuse.",
+        &[must(
+            "to",
+            Kind::OneOf(&["portrait", "landscape"]),
+            "How it should be.",
+        )],
+    ),
+    // Nothing that is declared as destructive or as reaching out can be a step of it.
+    acts(
+        "batch",
+        "Do several steps in one call, in order, within 50 seconds. Stops at the first one that fails and says which. For steps you are sure of, such as filling in a form. The answer ends with the controls on the screen by then. No step gives a picture: call observe after it for one.",
+        &[must(
+            "steps",
+            Kind::Steps,
+            "For example [{\"tool\": \"tap_text\", \"args\": {\"text\": \"Next\"}}].",
+        )],
+    ),
+    looks(
+        "ask_human",
+        "Ask the person to do something on the phone that you cannot or should not do: a passcode, Face ID, a payment. Until they are done no other tool can look or act. When it says that they are not done yet, call it again with the handoff_id. They have 10 minutes.",
+        &[
+            may(
+                "reason",
+                Kind::Text,
+                "What to do and why, in the language of the person. At most 300 characters are shown. Needed for a new request, not with a handoff_id.",
+            ),
+            HANDOFF,
+        ],
+    ),
+    looks("list_apps", "List the apps on the phone with their names and ids.", &[]),
+    acts(
+        "open_app",
+        "Open an app and wait until it is in front. If no name is exactly the same, nothing opens and you get the candidates.",
+        &[must("name", Kind::Text, APP)],
+    ),
+    destroys(
+        "stop_app",
+        "End an app. What was not saved in it is lost.",
+        &[must("name", Kind::Text, APP)],
+    ),
+    reaches_out(acts(
+        "open_url",
+        "Open a web address or a link into an app. A link can act at once, so only open one that you trust.",
+        &[
+            must("url", Kind::Text, "With its scheme, such as https."),
+            may("app", Kind::Text, "Which app opens it. An iPhone needs this."),
+        ],
+    )),
+    acts(
+        "install_app",
+        "Install an app from a file on this Mac, over an older one if there is one. The person has to agree every time. When it says that it is not done yet, call it again with the same path and the handoff_id. You can use other tools before that.",
+        &[
+            must(
+                "path",
+                Kind::Text,
+                "Absolute path of an .apk for Android, or of a signed .ipa or .app for iPhone.",
+            ),
+            HANDOFF,
+        ],
+    ),
+    destroys(
+        "uninstall_app",
+        "Remove an app and its data from the phone. The person has to agree every time. When it says that it is not done yet, call it again with the same name and the handoff_id. You can use other tools before that.",
+        &[must("name", Kind::Text, APP), HANDOFF],
+    ),
+    looks(
+        "read_logs",
+        "Read the recent log of one app.",
+        &[
+            must("app", Kind::Text, APP),
+            may(
+                "since_s",
+                Kind::Whole(1, 86_400),
+                "How many seconds to go back. Default 300.",
+            ),
+        ],
+    ),
+    looks(
+        "crash_logs",
+        "Read the crash reports of one app, newest first, with the reason and the stack.",
+        &[must("app", Kind::Text, APP)],
+    ),
+    acts(
+        "record_screen",
+        "Start or stop recording the screen of the phone. The answer to stopping has the path, length and size of the file on this Mac. It ends by itself, and is kept, when the person takes over, when you call ask_human, and after 3 minutes without a call.",
+        &[must("on", Kind::Flag, "true starts, false stops.")],
+    ),
+    destroys(
+        "push_file",
+        "Copy a file from the folder that the person chose on this Mac to an Android phone. Replaces a file that is there already.",
+        &[
+            must("from", Kind::Text, "Path in the chosen folder."),
+            must("to", Kind::Text, "Path on the phone."),
+        ],
+    ),
+    destroys(
+        "pull_file",
+        "Copy a file from an Android phone to the folder that the person chose on this Mac. Replaces a file that is there already.",
+        &[
+            must("from", Kind::Text, "Path on the phone."),
+            must("to", Kind::Text, "Path in the chosen folder."),
+        ],
+    ),
+    reaches_out(destroys(
         "shell",
-        json!({ "command": "settings get secure default_input_method" }),
-    );
-    let current = current
-        .get("data")
-        .and_then(|data| data.get("output"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    if current != original {
-        let _ = backend.rpc("shell", json!({ "command": format!("ime set {original}") }));
-    }
+        "Run a shell command on an Android phone. Off until the person turns it on in the app.",
+        &[must("command", Kind::Text, "The command line.")],
+    )),
+];
+
+pub fn find(name: &str) -> Option<&'static Tool> {
+    TOOLS.iter().find(|tool| tool.name == name)
 }
 
-impl ToolService {
-    pub fn new(backend: Box<dyn Backend>, policy: Policy, shots_dir: PathBuf) -> Self {
-        Self {
-            backend,
-            policy,
-            observation: None,
-            shots_dir,
-            action_seq: 0,
-            original_ime: Arc::new(Mutex::new(None)),
-        }
-    }
+pub fn list() -> Vec<Value> {
+    TOOLS.iter().map(Tool::definition).collect()
+}
 
-    /// Shared slot holding the recorded IME, for exit handlers.
-    pub fn ime_slot(&self) -> Arc<Mutex<Option<String>>> {
-        self.original_ime.clone()
-    }
+pub fn step_names() -> Vec<&'static str> {
+    let names = TOOLS.iter().map(|tool| tool.name);
+    names.filter(|name| !NEVER_A_STEP.contains(name)).collect()
+}
 
-    pub fn policy(&self) -> &Policy {
-        &self.policy
-    }
-
-    pub fn visible_tools(&self) -> Vec<&'static ToolSpec> {
-        registry()
-            .iter()
-            .filter(|tool| self.policy.permits(tool.tier))
-            .collect()
-    }
-
-    /// Record the user's default IME once, before the first text input, so
-    /// it can be restored on exit.
-    pub fn remember_ime(&mut self) {
-        if self.original_ime.lock().is_some() {
-            return;
-        }
-        if let Ok(output) = self.shell_internal("settings get secure default_input_method") {
-            let ime = output.trim().to_string();
-            if !ime.is_empty() && ime != "null" {
-                *self.original_ime.lock() = Some(ime);
-            }
-        }
-    }
-
-    /// Restore the IME recorded by `remember_ime` if it changed.
-    pub fn restore_ime(&mut self) {
-        let original = self.original_ime.lock().clone();
-        if let Some(original) = original {
-            restore_ime_via(self.backend.as_ref(), &original);
-        }
-    }
-
-    pub fn call(&mut self, name: &str, args: &Value) -> Result<ToolOutput, CallError> {
-        let spec = spec(name).ok_or_else(|| CallError::UnknownTool(name.to_string()))?;
-        if !self.policy.permits(spec.tier) {
-            return Err(ToolError::denied(name).into());
-        }
-        match name {
-            "device_info" => {
-                parse::<NoArgs>(args)?;
-                self.device_info()
-            }
-            "snapshot" => {
-                let args: SnapshotArgs = parse(args)?;
-                self.snapshot(args)
-            }
-            "screenshot" => {
-                let args: ScreenshotArgs = parse(args)?;
-                self.screenshot(args.max_size)
-            }
-            "foreground_app" => {
-                parse::<NoArgs>(args)?;
-                let observation = self.capture()?;
-                let foreground = observation.foreground.clone().unwrap_or(Value::Null);
-                Ok(ToolOutput::data(json!({
-                    "app_id": foreground.get("package"),
-                    "activity": foreground.get("activity"),
-                    "locked": foreground.get("locked"),
-                    "observation_id": observation.id,
-                })))
-            }
-            "list_apps" => {
-                let args: ListAppsArgs = parse(args)?;
-                self.list_apps(args.include_system.unwrap_or(false))
-            }
-            "is" => {
-                let args: IsArgs = parse(args)?;
-                let target = self.resolve_ref_target(&args.target)?;
-                let data =
-                    self.rpc_read("is", json!({ "property": args.property, "target": target }))?;
-                Ok(ToolOutput::data(data))
-            }
-            "get" => {
-                let args: GetArgs = parse(args)?;
-                let target = self.resolve_ref_target(&args.target)?;
-                let data =
-                    self.rpc_read("get", json!({ "field": args.field, "target": target }))?;
-                Ok(ToolOutput::data(data))
-            }
-            "diff_snapshot" => {
-                parse::<NoArgs>(args)?;
-                self.diff_snapshot()
-            }
-            "wait_for" => {
-                let args: WaitForArgs = parse(args)?;
-                self.wait_for(args)
-            }
-            "tap" => {
-                let args: TargetArgs = parse(args)?;
-                let target = self.resolve_target(&args.target, true)?;
-                let data = self.rpc_action("tap", json!({ "target": target }))?;
-                Ok(self.action_result(&data))
-            }
-            "double_tap" => {
-                let args: TargetArgs = parse(args)?;
-                let target = self.resolve_target(&args.target, true)?;
-                let first = self.rpc_action("tap", json!({ "target": target }))?;
-                let point = match (first.get("x"), first.get("y")) {
-                    (Some(x), Some(y)) => format!("{x},{y}"),
-                    _ => target,
-                };
-                std::thread::sleep(Duration::from_millis(80));
-                let data = self.rpc_action("tap", json!({ "target": point }))?;
-                Ok(self.action_result(&data))
-            }
-            "long_click" => {
-                let args: LongClickArgs = parse(args)?;
-                let target = self.resolve_target(&args.target, true)?;
-                let data = self.rpc_action(
-                    "long_click",
-                    json!({ "target": target, "duration_ms": args.duration_ms.unwrap_or(500) }),
-                )?;
-                Ok(self.action_result(&data))
-            }
-            "swipe" => {
-                let args: SwipeArgs = parse(args)?;
-                self.swipe(args)
-            }
-            "drag" => {
-                let args: DragArgs = parse(args)?;
-                let data = self.rpc_action(
-                    "drag",
-                    json!({ "x1": args.x1, "y1": args.y1, "x2": args.x2, "y2": args.y2, "duration_ms": args.duration_ms.unwrap_or(300) }),
-                )?;
-                Ok(self.action_result(&data))
-            }
-            "send_text" => {
-                let args: SendTextArgs = parse(args)?;
-                self.send_text(args)
-            }
-            "send_key" => {
-                let args: SendKeyArgs = parse(args)?;
-                let key = match args.key.as_str() {
-                    "back" | "home" | "enter" => args.key.clone(),
-                    "menu" => "82".into(),
-                    "volume_up" => "24".into(),
-                    "volume_down" => "25".into(),
-                    "power" => "26".into(),
-                    other => {
-                        return Err(CallError::InvalidParams(format!("unsupported key {other}")))
-                    }
-                };
-                let data = self.rpc_action("send_key", json!({ "key": key }))?;
-                Ok(self.action_result(&data))
-            }
-            "open_url" => {
-                let args: UrlArgs = parse(args)?;
-                self.open_url(&args.url)
-            }
-            "start_app" => {
-                let args: AppArgs = parse(args)?;
-                validate_app_id(&args.app_id)?;
-                let data = self.rpc_action("start_app", json!({ "package": args.app_id }))?;
-                Ok(self.action_result(&data))
-            }
-            "stop_app" => {
-                let args: AppArgs = parse(args)?;
-                validate_app_id(&args.app_id)?;
-                let data = self.rpc_action("stop_app", json!({ "package": args.app_id }))?;
-                Ok(self.action_result(&data))
-            }
-            "set_orientation" => {
-                let args: OrientationArgs = parse(args)?;
-                let rotation = match args.orientation.as_str() {
-                    "portrait" => 0,
-                    "landscape" => 1,
-                    other => {
-                        return Err(CallError::InvalidParams(format!(
-                            "unsupported orientation {other}"
-                        )))
-                    }
-                };
-                self.shell_action(&format!(
-                    "settings put system accelerometer_rotation 0 && settings put system user_rotation {rotation}"
-                ))?;
-                Ok(self.action_result(&json!({})))
-            }
-            "batch" => {
-                let args: BatchArgs = parse(args)?;
-                self.batch(args)
-            }
-            "logcat" => {
-                let args: LogcatArgs = parse(args)?;
-                let lines = args.lines.unwrap_or(200).min(LOGCAT_MAX_LINES);
-                let filter = match args.filter {
-                    Some(filter) => {
-                        validate_logcat_filter(&filter)?;
-                        format!(" {filter}")
-                    }
-                    None => String::new(),
-                };
-                let output = self
-                    .shell_internal(&format!("logcat -d -t {lines}{filter}"))
-                    .map_err(|m| ToolError::new("DEVICE_UNAVAILABLE", m))?;
-                Ok(ToolOutput::data(json!({ "ok": true, "output": output })))
-            }
-            "uninstall" => {
-                let args: AppArgs = parse(args)?;
-                validate_app_id(&args.app_id)?;
-                self.rpc_action("uninstall", json!({ "package": args.app_id }))?;
-                Ok(ToolOutput::data(json!({ "ok": true })))
-            }
-            "install" => {
-                let args: LocalArgs = parse(args)?;
-                let local = self.confine(&args.local)?;
-                self.rpc_action("install", json!({ "path": local }))?;
-                Ok(ToolOutput::data(json!({ "ok": true })))
-            }
-            "push" => {
-                let args: PushArgs = parse(args)?;
-                let local = self.confine(&args.local)?;
-                self.rpc_action("push", json!({ "local": local, "remote": args.remote }))?;
-                Ok(ToolOutput::data(json!({ "ok": true })))
-            }
-            "pull" => {
-                let args: PullArgs = parse(args)?;
-                let local = self.confine(&args.local)?;
-                if let Some(parent) = std::path::Path::new(&local).parent() {
-                    std::fs::create_dir_all(parent).map_err(|error| {
-                        ToolError::new(
-                            "POLICY_DENIED",
-                            format!("cannot create {}: {error}", parent.display()),
-                        )
-                    })?;
-                }
-                self.rpc_action("pull", json!({ "remote": args.remote, "local": local }))?;
-                Ok(ToolOutput::data(json!({ "ok": true, "local": local })))
-            }
-            "shell" => {
-                let args: ShellArgs = parse(args)?;
-                let data = self.rpc_action("shell", json!({ "command": args.command }))?;
-                Ok(ToolOutput::data(
-                    json!({ "ok": true, "output": data.get("output") }),
-                ))
-            }
-            other => Err(CallError::UnknownTool(other.to_string())),
-        }
-    }
-
-    // ----- rpc plumbing -----
-
-    fn rpc(&self, verb: &str, params: Value, read: bool) -> Result<Value, ToolError> {
-        let value = self.backend.rpc(verb, params);
-        if value.get("success").and_then(Value::as_bool) == Some(true) {
-            return Ok(value.get("data").cloned().unwrap_or(Value::Null));
-        }
-        let message = value
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown daemon failure")
-            .to_string();
-        Err(map_daemon_error(&message, read))
-    }
-
-    fn rpc_read(&self, verb: &str, params: Value) -> Result<Value, ToolError> {
-        self.rpc(verb, params, true)
-    }
-
-    fn rpc_action(&mut self, verb: &str, params: Value) -> Result<Value, ToolError> {
-        let data = self.rpc(verb, params, false)?;
-        // Any input invalidates the current observation.
-        self.observation = None;
-        Ok(data)
-    }
-
-    fn shell_internal(&self, command: &str) -> Result<String, String> {
-        let value = self.backend.rpc("shell", json!({ "command": command }));
-        if value.get("success").and_then(Value::as_bool) == Some(true) {
-            Ok(value
-                .get("data")
-                .and_then(|data| data.get("output"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string())
-        } else {
-            Err(value
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("shell failed")
-                .to_string())
-        }
-    }
-
-    fn shell_action(&mut self, command: &str) -> Result<String, ToolError> {
-        let output = self
-            .shell_internal(command)
-            .map_err(|message| ToolError::new("INDETERMINATE", message))?;
-        self.observation = None;
-        Ok(output)
-    }
-
-    fn next_action_id(&mut self) -> String {
-        self.action_seq += 1;
-        format!("a{}", self.action_seq)
-    }
-
-    fn action_result(&mut self, data: &Value) -> ToolOutput {
-        let mut out = json!({ "action_id": self.next_action_id(), "status": "confirmed" });
-        for key in ["x", "y"] {
-            if let Some(value) = data.get(key) {
-                out[key] = value.clone();
-            }
-        }
-        ToolOutput::data(out)
-    }
-
-    fn confine(&self, candidate: &str) -> Result<String, ToolError> {
-        self.policy
-            .confine(candidate)
-            .map(|path| path.to_string_lossy().into_owned())
-            .map_err(|message| ToolError::new("POLICY_DENIED", message))
-    }
-
-    // ----- observation -----
-
-    fn capture(&mut self) -> Result<Observation, ToolError> {
-        let data = self.rpc_read("snapshot", json!({}))?;
-        let snapshot: SnapshotData = serde_json::from_value(data.clone()).map_err(|error| {
-            ToolError::new("DEVICE_UNAVAILABLE", format!("bad snapshot: {error}"))
-        })?;
-        let mut nodes = Vec::new();
-        flatten(&snapshot.tree, 0, &mut nodes);
-        let observation = Observation {
-            id: uuid::Uuid::new_v4().to_string(),
-            snapshot,
-            nodes,
-            foreground: data.get("foreground").cloned(),
-        };
-        self.observation = Some(observation.clone());
-        Ok(observation)
-    }
-
-    fn current(&self, observation_id: &str) -> Result<&Observation, ToolError> {
-        match &self.observation {
-            Some(observation) if observation.id == observation_id => Ok(observation),
-            _ => Err(ToolError::new(
-                "STALE_OBSERVATION",
-                "observation_id is not the current observation; call snapshot again",
-            )),
-        }
-    }
-
-    fn observation_json(observation: &Observation, args: &SnapshotArgs) -> Value {
-        let max_nodes = args.max_nodes.unwrap_or(200);
-        let interactive_only = args.interactive_only.unwrap_or(false);
-        let filtered: Vec<&FlatNode> = observation
-            .nodes
-            .iter()
-            .filter(|node| !interactive_only || node.is_interactive())
-            .filter(|node| {
-                args.filter
-                    .as_ref()
-                    .is_none_or(|filter| filter.matches(node))
-            })
-            .collect();
-        let total = filtered.len();
-        let nodes: Vec<Value> = filtered
-            .iter()
-            .take(max_nodes)
-            .map(|node| node.to_json())
-            .collect();
+impl Tool {
+    /// Without an output schema: the client would then hand all of the JSON to the model.
+    fn definition(&self) -> Value {
         json!({
-            "observation_id": observation.id,
-            "foreground": observation.foreground,
-            "node_count": total,
-            "returned": nodes.len(),
-            "truncated": total > nodes.len(),
-            "nodes": nodes,
+            "name": self.name,
+            "description": self.about,
+            "inputSchema": args::schema(self.args),
+            "annotations": {
+                "readOnlyHint": !self.acts,
+                "destructiveHint": self.destroys,
+                "openWorldHint": self.reaches_out,
+            },
         })
     }
 
-    fn snapshot(&mut self, args: SnapshotArgs) -> Result<ToolOutput, CallError> {
-        if args.filter.as_ref().is_some_and(Locator::is_empty) {
-            return Err(CallError::InvalidParams(
-                "filter must contain at least one field".into(),
-            ));
-        }
-        let observation = self.capture()?;
-        Ok(ToolOutput::data(Self::observation_json(
-            &observation,
-            &args,
-        )))
-    }
-
-    fn diff_snapshot(&mut self) -> Result<ToolOutput, CallError> {
-        let baseline = self
-            .observation
-            .as_ref()
-            .map(|observation| json!({ "tree": observation.snapshot.tree }));
-        let data = self.rpc_read("diff_snapshot", json!({ "baseline": baseline }))?;
-        let current = data.get("current").cloned().unwrap_or(Value::Null);
-        let snapshot: SnapshotData = serde_json::from_value(current).map_err(|error| {
-            ToolError::new("DEVICE_UNAVAILABLE", format!("bad snapshot: {error}"))
-        })?;
-        let mut nodes = Vec::new();
-        flatten(&snapshot.tree, 0, &mut nodes);
-        let observation = Observation {
-            id: uuid::Uuid::new_v4().to_string(),
-            snapshot,
-            nodes,
-            foreground: None,
+    /// What goes to the app, or why nothing does.
+    pub fn check(&self, given: &Value) -> Result<Value, ToolError> {
+        let none = Map::new();
+        let checked = match given {
+            Value::Null => args::check(self.args, &none),
+            Value::Object(given) => args::check(self.args, given),
+            _ => Err("the arguments have to be an object".into()),
         };
-        let id = observation.id.clone();
-        self.observation = Some(observation);
-        Ok(ToolOutput::data(json!({
-            "observation_id": id,
-            "added": data.get("added"),
-            "removed": data.get("removed"),
-            "changed": data.get("changed"),
-        })))
-    }
-
-    fn find_unique(observation: &Observation, locator: &Locator) -> Result<FlatNode, ToolError> {
-        let matches: Vec<&FlatNode> = observation
-            .nodes
-            .iter()
-            .filter(|node| locator.matches(node))
-            .collect();
-        match matches.as_slice() {
-            [only] => Ok((*only).clone()),
-            [] => Err(ToolError::new(
-                "NOT_FOUND",
-                "locator matched no node in a fresh snapshot",
-            )),
-            many => Err(ToolError::new(
-                "AMBIGUOUS_TARGET",
-                format!(
-                    "locator matched {} nodes; add resource_id or text",
-                    many.len()
-                ),
-            )),
-        }
-    }
-
-    /// Resolve a target to the daemon's string form: `@eN` or `x,y`.
-    /// With `for_action`, a locator resolves to the center of the matched
-    /// node's bounds so the daemon does not fetch the tree a second time;
-    /// refs always go through the daemon's identity re-resolution.
-    fn resolve_target(&mut self, target: &Target, for_action: bool) -> Result<String, CallError> {
-        let forms = usize::from(target.ref_.is_some())
-            + usize::from(target.locator.is_some())
-            + usize::from(target.x.is_some() || target.y.is_some());
-        if forms != 1 {
-            return Err(CallError::InvalidParams(
-                "target must be exactly one of {observation_id, ref}, {locator} or {x, y}".into(),
-            ));
-        }
-        if let Some(r#ref) = &target.ref_ {
-            let id = target
-                .observation_id
-                .as_deref()
-                .ok_or_else(|| CallError::InvalidParams("ref requires observation_id".into()))?;
-            let observation = self.current(id)?;
-            observation.node(r#ref).ok_or_else(|| {
-                ToolError::new(
-                    "NOT_FOUND",
-                    format!("ref {ref} is not in the current observation"),
-                )
-            })?;
-            return Ok(normalize_ref(r#ref));
-        }
-        if let Some(locator) = &target.locator {
-            if locator.is_empty() {
-                return Err(CallError::InvalidParams(
-                    "locator must contain at least one field".into(),
-                ));
-            }
-            let observation = self.capture()?;
-            let node = Self::find_unique(&observation, locator)?;
-            if for_action {
-                if let Some(rect) = node.bounds {
-                    return Ok(format!("{},{}", rect.x + rect.w / 2, rect.y + rect.h / 2));
-                }
-            }
-            return Ok(node.r#ref);
-        }
-        match (target.x, target.y) {
-            (Some(x), Some(y)) => Ok(format!("{x},{y}")),
-            _ => Err(CallError::InvalidParams(
-                "coordinates require both x and y".into(),
-            )),
-        }
-    }
-
-    /// Like `resolve_target` but coordinates are not allowed (read tools).
-    fn resolve_ref_target(&mut self, target: &Target) -> Result<String, CallError> {
-        if target.x.is_some() || target.y.is_some() {
-            return Err(CallError::InvalidParams(
-                "this tool needs a ref or locator target".into(),
-            ));
-        }
-        self.resolve_target(target, false)
-    }
-
-    fn resolved_bounds(&mut self, target: &Target) -> Result<crate::device::Rect, CallError> {
-        let resolved = self.resolve_target(target, false)?;
-        if let Some(observation) = &self.observation {
-            if let Some(node) = observation.node(&resolved) {
-                if let Some(bounds) = node.bounds {
-                    return Ok(bounds);
-                }
-            }
-        }
-        Err(ToolError::new("NOT_FOUND", "target has no bounds").into())
-    }
-
-    // ----- tools with logic -----
-
-    fn device_info(&self) -> Result<ToolOutput, CallError> {
-        let ready = self.rpc_read("ping", json!({})).is_ok();
-        Ok(ToolOutput::data(json!({
-            "serial": self.backend.serial(),
-            "session": self.backend.session(),
-            "contract_version": CONTRACT_VERSION,
-            "profile": self.policy.profile.as_str(),
-            "allow_shell": self.policy.allow_shell,
-            "host_root": self.policy.host_root.as_ref().map(|p| p.to_string_lossy().into_owned()),
-            "device_ready": ready,
-            "error_codes": ERROR_CODES,
-        })))
-    }
-
-    fn screenshot(&mut self, max_size: Option<u32>) -> Result<ToolOutput, CallError> {
-        let _ = std::fs::create_dir_all(&self.shots_dir);
-        let path = self
-            .shots_dir
-            .join(format!("shot-{}.img", uuid::Uuid::new_v4()));
-        let path_text = path.to_string_lossy().into_owned();
-        let data = self.rpc_read(
-            "screenshot",
-            json!({ "path": path_text, "max_size": max_size }),
-        )?;
-        let bytes = std::fs::read(&path).map_err(|error| {
-            ToolError::new("DEVICE_UNAVAILABLE", format!("screenshot file: {error}"))
-        })?;
-        let _ = std::fs::remove_file(&path);
-        let mime = if bytes.starts_with(&[0xFF, 0xD8]) {
-            "image/jpeg"
-        } else {
-            "image/png"
-        };
-        let (width, height) = crate::device::image_dimensions(&bytes).unwrap_or((0, 0));
-        let _ = data;
-        let (screen_width, screen_height) = match max_size {
-            Some(_) => self.physical_screen_size(),
-            None => (Some(u64::from(width)), Some(u64::from(height))),
-        };
-        let scale = match (screen_width, width) {
-            (Some(sw), w) if w > 0 => sw as f64 / w as f64,
-            _ => 1.0,
-        };
-        Ok(ToolOutput {
-            structured: json!({
-                "mime_type": mime,
-                "width": width,
-                "height": height,
-                "screen_width": screen_width,
-                "screen_height": screen_height,
-                "scale": scale,
-            }),
-            image: Some(ImageBlock {
-                data_base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
-                mime_type: mime.into(),
-            }),
+        checked.map(Value::Object).map_err(|problem| {
+            let message = format!("{}: {problem}. Nothing was sent to the phone.", self.name);
+            ToolError::new(INVALID_ARGUMENT, message)
         })
     }
-
-    /// Physical screen size from `wm size` ("Physical size: 1080x2400").
-    fn physical_screen_size(&self) -> (Option<u64>, Option<u64>) {
-        let Ok(output) = self.shell_internal("wm size") else {
-            return (None, None);
-        };
-        output
-            .lines()
-            .filter_map(|line| line.split(':').nth(1))
-            .filter_map(|dims| {
-                let (w, h) = dims.trim().split_once('x')?;
-                Some((w.parse::<u64>().ok()?, h.parse::<u64>().ok()?))
-            })
-            .next_back()
-            .map(|(w, h)| (Some(w), Some(h)))
-            .unwrap_or((None, None))
-    }
-
-    fn list_apps(&self, include_system: bool) -> Result<ToolOutput, CallError> {
-        let command = if include_system {
-            "pm list packages"
-        } else {
-            "pm list packages -3"
-        };
-        let output = self
-            .shell_internal(command)
-            .map_err(|message| ToolError::new("DEVICE_UNAVAILABLE", message))?;
-        let apps: Vec<&str> = output
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix("package:"))
-            .collect();
-        Ok(ToolOutput::data(json!({ "apps": apps })))
-    }
-
-    fn wait_for(&mut self, args: WaitForArgs) -> Result<ToolOutput, CallError> {
-        if args.locator.is_none() && args.text.is_none() {
-            return Err(CallError::InvalidParams(
-                "wait_for needs locator or text".into(),
-            ));
-        }
-        if args.locator.as_ref().is_some_and(Locator::is_empty) {
-            return Err(CallError::InvalidParams(
-                "locator must contain at least one field".into(),
-            ));
-        }
-        let want_present = match args.state.as_deref().unwrap_or("present") {
-            "present" => true,
-            "gone" => false,
-            other => {
-                return Err(CallError::InvalidParams(format!(
-                    "unsupported state {other}"
-                )))
-            }
-        };
-        let timeout = Duration::from_millis(args.timeout_ms.unwrap_or(10_000).min(WAIT_FOR_MAX_MS));
-        let interval = Duration::from_millis(args.interval_ms.unwrap_or(500).clamp(100, 5000));
-        let started = Instant::now();
-        loop {
-            let observation = self.capture()?;
-            let hit = observation.nodes.iter().find(|node| {
-                args.locator.as_ref().is_none_or(|l| l.matches(node))
-                    && args
-                        .text
-                        .as_deref()
-                        .is_none_or(|t| node.searchable_text().is_some_and(|s| s.contains(t)))
-            });
-            let present = hit.is_some();
-            if present == want_present {
-                return Ok(ToolOutput::data(json!({
-                    "matched": true,
-                    "elapsed_ms": started.elapsed().as_millis() as u64,
-                    "observation_id": observation.id,
-                    "ref": hit.map(|node| node.r#ref.clone()),
-                })));
-            }
-            if started.elapsed() >= timeout {
-                return Err(ToolError::new(
-                    "TIMEOUT",
-                    format!(
-                        "condition not met within {} ms (state {})",
-                        timeout.as_millis(),
-                        if want_present { "present" } else { "gone" }
-                    ),
-                )
-                .into());
-            }
-            std::thread::sleep(interval);
-        }
-    }
-
-    fn swipe(&mut self, args: SwipeArgs) -> Result<ToolOutput, CallError> {
-        let duration_ms = args.duration_ms.unwrap_or(300);
-        let explicit = [args.x1, args.y1, args.x2, args.y2];
-        let (x1, y1, x2, y2) = if explicit.iter().all(Option::is_some) {
-            if args.target.is_some() || args.direction.is_some() {
-                return Err(CallError::InvalidParams(
-                    "use coordinates or target+direction, not both".into(),
-                ));
-            }
-            (
-                args.x1.unwrap(),
-                args.y1.unwrap(),
-                args.x2.unwrap(),
-                args.y2.unwrap(),
-            )
-        } else if explicit.iter().any(Option::is_some) {
-            return Err(CallError::InvalidParams(
-                "swipe coordinates need x1, y1, x2 and y2".into(),
-            ));
-        } else {
-            let (Some(target), Some(direction)) = (&args.target, &args.direction) else {
-                return Err(CallError::InvalidParams(
-                    "swipe needs {x1,y1,x2,y2} or {target,direction}".into(),
-                ));
-            };
-            let extent = args.extent.unwrap_or(0.5).clamp(0.1, 0.9);
-            let rect = if target.x.is_some() {
-                let (w, h) = self
-                    .observation
-                    .as_ref()
-                    .map(Observation::screen)
-                    .unwrap_or((1080, 1920));
-                crate::device::Rect { x: 0, y: 0, w, h }
-            } else {
-                self.resolved_bounds(target)?
-            };
-            let cx = rect.x + rect.w / 2;
-            let cy = rect.y + rect.h / 2;
-            let dx = ((rect.w as f64) * extent / 2.0) as i32;
-            let dy = ((rect.h as f64) * extent / 2.0) as i32;
-            match direction.as_str() {
-                "up" => (cx, cy + dy, cx, cy - dy),
-                "down" => (cx, cy - dy, cx, cy + dy),
-                "left" => (cx + dx, cy, cx - dx, cy),
-                "right" => (cx - dx, cy, cx + dx, cy),
-                other => {
-                    return Err(CallError::InvalidParams(format!(
-                        "unsupported direction {other}"
-                    )))
-                }
-            }
-        };
-        let data = self.rpc_action(
-            "swipe",
-            json!({ "x1": x1, "y1": y1, "x2": x2, "y2": y2, "duration_ms": duration_ms }),
-        )?;
-        let mut out = self.action_result(&data);
-        out.structured["x"] = json!(x1);
-        out.structured["y"] = json!(y1);
-        Ok(out)
-    }
-
-    fn send_text(&mut self, args: SendTextArgs) -> Result<ToolOutput, CallError> {
-        let secret = args.secret.unwrap_or(false);
-        let identity = match &args.target {
-            Some(target) => {
-                let resolved = self.resolve_ref_target(target)?;
-                let node = self
-                    .observation
-                    .as_ref()
-                    .and_then(|observation| observation.node(&resolved).cloned())
-                    .ok_or_else(|| {
-                        ToolError::new("NOT_FOUND", "target node is not in the current observation")
-                    })?;
-                Some(node)
-            }
-            None => None,
-        };
-        let clear = args.clear.unwrap_or(true);
-        if args.clear == Some(true) && identity.is_none() {
-            return Err(CallError::InvalidParams("clear requires a target".into()));
-        }
-        let mut cleared = 0usize;
-        if let (true, Some(before)) = (clear, identity.as_ref()) {
-            let existing = before.text.as_deref().unwrap_or("").chars().count();
-            if existing > 0 {
-                cleared = existing.min(CLEAR_MAX_CHARS);
-                // Move the caret to the end, then delete one character per DEL.
-                let dels = " 67".repeat(cleared);
-                self.shell_action(&format!("input keyevent 123{dels}"))?;
-            }
-        }
-        self.remember_ime();
-        self.rpc_action("send_text", json!({ "text": args.text }))?;
-        let action_id = self.next_action_id();
-        let Some(before) = identity else {
-            return Ok(ToolOutput::data(
-                json!({ "action_id": action_id, "status": "confirmed", "verified": Value::Null }),
-            ));
-        };
-        let after = self.capture()?;
-        let same_node = after.nodes.iter().find(|node| {
-            if before.resource_id.is_some() {
-                node.resource_id == before.resource_id && node.role == before.role
-            } else {
-                node.role == before.role && node.bounds == before.bounds
-            }
-        });
-        let actual = same_node.and_then(|node| node.text.as_deref());
-        let verified = actual.is_some_and(|text| {
-            if clear {
-                text == args.text
-            } else {
-                text.ends_with(args.text.as_str())
-            }
-        });
-        if verified {
-            return Ok(ToolOutput::data(json!({
-                "action_id": action_id,
-                "status": "confirmed",
-                "verified": true,
-                "cleared_chars": cleared,
-            })));
-        }
-        let detail = if secret {
-            "text was sent but the target does not match it".to_string()
-        } else {
-            format!(
-                "text was sent but the target shows {:?} instead of {:?}",
-                actual, args.text
-            )
-        };
-        Err(ToolError::new(
-            "INDETERMINATE",
-            format!("{detail}; do not resend blindly, observe first"),
-        )
-        .into())
-    }
-
-    fn open_url(&mut self, url: &str) -> Result<ToolOutput, CallError> {
-        let scheme = url.split(':').next().unwrap_or("").to_ascii_lowercase();
-        if url.chars().any(|c| c.is_control() || c.is_whitespace()) || scheme.is_empty() {
-            return Err(CallError::InvalidParams(
-                "url contains whitespace or control characters".into(),
-            ));
-        }
-        let web = matches!(scheme.as_str(), "http" | "https");
-        if !web && !self.policy.permits(Tier::Privileged) {
-            return Err(ToolError::new(
-                "POLICY_DENIED",
-                format!("scheme {scheme} requires the privileged profile"),
-            )
-            .into());
-        }
-        let quoted = shell_words::quote(url).into_owned();
-        self.shell_action(&format!(
-            "am start -a android.intent.action.VIEW -d {quoted}"
-        ))?;
-        Ok(self.action_result(&json!({})))
-    }
-
-    fn batch(&mut self, args: BatchArgs) -> Result<ToolOutput, CallError> {
-        let stop_on_error = args.stop_on_error.unwrap_or(true);
-        let mut results = Vec::new();
-        let mut failed = 0usize;
-        let mut first_error: Option<ToolError> = None;
-        for step in &args.steps {
-            if step.tool == "batch" {
-                return Err(CallError::InvalidParams("batch cannot nest batch".into()));
-            }
-            let entry = match self.call(&step.tool, &step.arguments) {
-                Ok(output) => json!({ "tool": step.tool, "ok": true, "result": output.structured }),
-                Err(error) => {
-                    failed += 1;
-                    let tool_error = match error {
-                        CallError::Tool(error) => error,
-                        CallError::InvalidParams(message) => {
-                            ToolError::new("INDETERMINATE", format!("invalid arguments: {message}"))
-                        }
-                        CallError::UnknownTool(name) => {
-                            ToolError::new("NOT_FOUND", format!("unknown tool {name}"))
-                        }
-                    };
-                    let entry =
-                        json!({ "tool": step.tool, "ok": false, "error": tool_error.to_json() });
-                    first_error.get_or_insert(tool_error);
-                    results.push(entry);
-                    if stop_on_error {
-                        break;
-                    }
-                    continue;
-                }
-            };
-            results.push(entry);
-        }
-        let completed = results.len();
-        let mut structured =
-            json!({ "results": results, "completed": completed, "failed": failed });
-        if args.observe_at_end.unwrap_or(false) && first_error.is_none() {
-            let observation = self.capture()?;
-            structured["observation"] = Self::observation_json(
-                &observation,
-                &SnapshotArgs {
-                    interactive_only: Some(true),
-                    max_nodes: None,
-                    filter: None,
-                },
-            );
-        }
-        match first_error {
-            Some(error) => Err(ToolError {
-                code: error.code,
-                message: format!("batch stopped: {}", error.message),
-                details: Some(structured),
-            }
-            .into()),
-            None => Ok(ToolOutput::data(structured)),
-        }
-    }
-}
-
-// ----- validation helpers ---------------------------------------------------
-
-fn validate_app_id(app_id: &str) -> Result<(), CallError> {
-    let ok = !app_id.is_empty()
-        && app_id.len() <= 256
-        && app_id.split('.').count() >= 2
-        && app_id.split('.').all(|part| {
-            part.chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        });
-    if ok {
-        Ok(())
-    } else {
-        Err(CallError::InvalidParams(format!(
-            "invalid app_id {app_id:?}"
-        )))
-    }
-}
-
-fn validate_logcat_filter(filter: &str) -> Result<(), CallError> {
-    let ok = !filter.is_empty()
-        && filter.len() <= 200
-        && filter
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | ':' | '*' | '.' | '_' | '-'));
-    if ok {
-        Ok(())
-    } else {
-        Err(CallError::InvalidParams(
-            "logcat filter may only contain tags, levels and spaces".into(),
-        ))
-    }
-}
-
-fn is_safe_component(value: &str) -> bool {
-    !value.is_empty()
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '/' | '_' | '$'))
-}
-
-pub fn map_daemon_error(message: &str, read: bool) -> ToolError {
-    let lower = message.to_ascii_lowercase();
-    let transport_after_send = lower.contains("timed out")
-        || lower.contains("temporarily unavailable")
-        || lower.contains("would block")
-        || lower.contains("connection reset")
-        || lower.contains("broken pipe");
-    let code = if lower.contains("ambiguous") {
-        "AMBIGUOUS_TARGET"
-    } else if lower.contains("changed control") || lower.contains("no cached snapshot") {
-        "STALE_OBSERVATION"
-    } else if !read && transport_after_send {
-        // The request reached the daemon; the action may have happened.
-        "INDETERMINATE"
-    } else if lower.contains("no longer present")
-        || lower.contains("unknown ref")
-        || lower.contains("not found")
-    {
-        "NOT_FOUND"
-    } else if read
-        || lower.contains("daemon")
-        || lower.contains("no device")
-        || lower.contains("device_not_found")
-        || lower.contains("offline")
-        || lower.contains("unauthorized")
-    {
-        "DEVICE_UNAVAILABLE"
-    } else {
-        "INDETERMINATE"
-    };
-    ToolError::new(code, message.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn registry_names_are_unique_and_schemas_closed() {
-        let mut names: Vec<&str> = registry().iter().map(|tool| tool.name).collect();
-        names.sort_unstable();
-        let before = names.len();
-        names.dedup();
-        assert_eq!(before, names.len());
-        for tool in registry() {
-            assert_eq!(
-                tool.input_schema["additionalProperties"],
-                json!(false),
-                "{}",
-                tool.name
-            );
-            assert_eq!(tool.output_schema["type"], json!("object"), "{}", tool.name);
-            assert!(tool.annotations.get("readOnlyHint").is_some());
+    /// Of the spec, with what they need.
+    const ALL: [(&str, &[&str]); 28] = [
+        ("list_phones", &[]),
+        ("phone_status", &[]),
+        ("observe", &[]),
+        ("wait_for", &["target"]),
+        ("tap_text", &["text"]),
+        ("tap", &["at"]),
+        ("double_tap", &["at"]),
+        ("long_press", &["at"]),
+        ("scroll", &["show"]),
+        ("swipe", &["from", "to"]),
+        ("draw", &["path", "view_box", "frame"]),
+        ("type_text", &["text"]),
+        ("press", &["key"]),
+        ("set_orientation", &["to"]),
+        ("batch", &["steps"]),
+        ("ask_human", &[]),
+        ("list_apps", &[]),
+        ("open_app", &["name"]),
+        ("stop_app", &["name"]),
+        ("open_url", &["url"]),
+        ("install_app", &["path"]),
+        ("uninstall_app", &["name"]),
+        ("read_logs", &["app"]),
+        ("crash_logs", &["app"]),
+        ("record_screen", &["on"]),
+        ("push_file", &["from", "to"]),
+        ("pull_file", &["from", "to"]),
+        ("shell", &["command"]),
+    ];
+    /// What the consent "view only" covers, from docs/mcp.md.
+    const VIEW: [&str; 8] = [
+        "list_phones",
+        "phone_status",
+        "observe",
+        "wait_for",
+        "list_apps",
+        "read_logs",
+        "crash_logs",
+        "ask_human",
+    ];
+
+    fn tool(name: &str) -> &'static Tool {
+        find(name).unwrap()
+    }
+
+    fn sent(name: &str, args: Value) -> Value {
+        tool(name).check(&args).unwrap()
+    }
+
+    fn refused(name: &str, args: Value) -> String {
+        let error = tool(name).check(&args).unwrap_err();
+        assert_eq!(error.code, INVALID_ARGUMENT);
+        error.message
+    }
+
+    /// Every object in a schema that lists its properties has to be closed.
+    fn assert_closed(schema: &Value) {
+        if schema.get("properties").is_some() {
+            assert_eq!(schema["additionalProperties"], false, "{schema}");
+        }
+        match schema {
+            Value::Object(fields) => fields.values().for_each(assert_closed),
+            Value::Array(items) => items.iter().for_each(assert_closed),
+            _ => {}
         }
     }
 
     #[test]
-    fn app_id_validation() {
-        assert!(validate_app_id("com.android.settings").is_ok());
-        assert!(validate_app_id("settings").is_err());
-        assert!(validate_app_id("com.x; rm -rf /").is_err());
-        assert!(validate_app_id("").is_err());
+    fn they_are_those_of_the_spec() {
+        for (tool, (name, needs)) in TOOLS.iter().zip(ALL) {
+            let definition = tool.definition();
+            assert_eq!(definition["name"], name);
+            assert_eq!(definition["inputSchema"]["required"], json!(needs));
+            assert_closed(&definition["inputSchema"]);
+        }
+        assert_eq!(TOOLS.len(), ALL.len());
     }
 
     #[test]
-    fn daemon_error_mapping() {
+    fn they_say_whether_they_only_look() {
+        for tool in TOOLS {
+            let hints = &tool.definition()["annotations"];
+            assert_eq!(
+                hints["readOnlyHint"],
+                VIEW.contains(&tool.name),
+                "{}",
+                tool.name
+            );
+            let destroys = hints["destructiveHint"] == true;
+            assert!(tool.acts || !destroys, "{}", tool.name);
+        }
         assert_eq!(
-            map_daemon_error("ref @e2 is ambiguous in the current tree", false).code,
-            "AMBIGUOUS_TARGET"
+            tool("uninstall_app").definition()["annotations"]["destructiveHint"],
+            true
         );
         assert_eq!(
-            map_daemon_error("ref @e2 is no longer present", false).code,
-            "NOT_FOUND"
+            tool("open_url").definition()["annotations"]["openWorldHint"],
+            true
         );
+        // Codex refuses anything else without a person to ask.
+        let batch = &tool("batch").definition()["annotations"];
+        assert_eq!(batch["destructiveHint"], false);
+        assert_eq!(batch["openWorldHint"], false);
+    }
+
+    #[test]
+    fn a_place_is_an_id_a_ref_or_a_point() {
+        let places = [
+            json!({"id": "login"}),
+            json!({"observation_id": "t1", "ref": "e4"}),
+            json!({"observation_id": "t1", "x": 0, "y": 0.25}),
+        ];
+        for place in places {
+            let args = json!({"at": place});
+            assert_eq!(sent("tap", args.clone()), args);
+        }
+        // Some clients fill in every field of every shape.
+        let filled = json!({"id": null, "observation_id": "t1", "ref": "e4", "x": null, "y": null});
         assert_eq!(
-            map_daemon_error("ref @e2 belongs to a changed control", false).code,
-            "STALE_OBSERVATION"
+            sent("tap", json!({"at": filled})),
+            json!({"at": {"observation_id": "t1", "ref": "e4"}})
         );
+        for (place, problem) in [
+            (json!("Login"), "has to be an object with id, or with"),
+            (
+                json!({"label": "Login"}),
+                "has to be an object with id, or with",
+            ),
+            (json!({"x": 0.5, "y": 0.5}), "observation_id and x and y"),
+            (json!({"index": 3}), "has to be an object"),
+            (
+                json!({"observation_id": "t1", "x": 540, "y": 0.5}),
+                "`x` has to be a number from 0 to 1",
+            ),
+            (
+                json!({"observation_id": "t1", "ref": 4}),
+                "`ref` has to be a string",
+            ),
+            (json!({"id": "login", "x": 0.5}), "no argument `x`"),
+            (json!({"id": null}), "has to be an object with id, or with"),
+        ] {
+            let message = refused("tap", json!({"at": place}));
+            assert!(message.starts_with("tap: `at` "), "{message}");
+            assert!(message.contains(problem), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_target_may_be_just_its_text() {
         assert_eq!(
-            map_daemon_error(
-                "no cached snapshot for this session; run snapshot before using a ref",
-                false
-            )
-            .code,
-            "STALE_OBSERVATION"
+            sent("swipe", json!({"from": "Milk", "to": {"id": "done"}})),
+            json!({"from": {"label": "Milk"}, "to": {"id": "done"}})
         );
+        let labelled = json!({"until": {"label": "Edit", "role": "button", "same_row_as": "Mail"}, "show": "below"});
+        assert_eq!(sent("scroll", labelled.clone()), labelled);
+        let filled = json!({"label": null, "role": null, "same_row_as": null, "id": "x"});
         assert_eq!(
-            map_daemon_error("daemon rpc failed: Resource temporarily unavailable", false).code,
-            "INDETERMINATE",
-            "transport failure after an action was sent"
+            sent("wait_for", json!({"target": filled})),
+            json!({"target": {"id": "x"}})
         );
+        let message = refused(
+            "wait_for",
+            json!({"target": {"label": "Edit", "role": "Button"}}),
+        );
+        assert!(
+            message.contains("`role` has to be one of button, "),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn required_types_and_choices_are_checked() {
+        for (name, args, problem) in [
+            ("tap_text", json!({}), "`text` is missing"),
+            ("tap_text", json!({"text": null}), "`text` is missing"),
+            ("tap_text", json!({"text": 5}), "`text` has to be a string"),
+            (
+                "tap_text",
+                json!({"text": "a", "role": "knob"}),
+                "`role` has to be one of",
+            ),
+            (
+                "scroll",
+                json!({"show": "down"}),
+                "one of below, above, left, right",
+            ),
+            ("press", json!({"key": "power"}), "home, app_switcher, back"),
+            (
+                "wait_for",
+                json!({"target": "a", "timeout_s": 51}),
+                "from 0 to 50",
+            ),
+            (
+                "wait_for",
+                json!({"target": "a", "timeout_s": "9"}),
+                "from 0 to 50",
+            ),
+            (
+                "record_screen",
+                json!({"on": 1}),
+                "`on` has to be true or false",
+            ),
+            (
+                "draw",
+                json!({"path": "M0 0", "view_box": [0, 0, 9], "frame": [0, 0, 1, 1]}),
+                "`view_box` has to be",
+            ),
+            (
+                "draw",
+                json!({"path": "M0 0", "view_box": [0, 0, 9, 9], "frame": [0, 0, 1, 2]}),
+                "`frame` has to be",
+            ),
+        ] {
+            let message = refused(name, args);
+            assert!(message.contains(problem), "{message}");
+            assert!(
+                message.ends_with("Nothing was sent to the phone."),
+                "{message}"
+            );
+        }
+    }
+
+    /// The helper reads them as whole ones. A step of `batch` that it refuses comes too late: the
+    /// steps before it are done.
+    #[test]
+    fn a_whole_number_has_no_fraction() {
+        let place = json!({"id": "a"});
+        for (name, arg, args) in [
+            ("long_press", "hold_ms", json!({"at": place})),
+            ("swipe", "hold_ms", json!({"from": place, "to": place})),
+            ("read_logs", "since_s", json!({"app": "Demo"})),
+        ] {
+            let with = |number: f64| {
+                let mut args = args.clone();
+                args[arg] = json!(number);
+                args
+            };
+            let schema = &tool(name).definition()["inputSchema"]["properties"][arg];
+            assert_eq!(schema["type"], "integer", "{name}");
+            let wrong = format!("`{arg}` has to be a whole number from 1 to ");
+            for number in [800.5, 0.0, 1e9] {
+                let message = refused(name, with(number));
+                assert!(message.contains(&wrong), "{message}");
+            }
+            // Some clients write every number with a point.
+            assert_eq!(sent(name, with(800.0))[arg].as_u64(), Some(800), "{name}");
+
+            let press = json!({"tool": "press", "args": {"key": "home"}});
+            if step_names().contains(&name) {
+                let steps = json!([press, {"tool": name, "args": with(60.5)}]);
+                let message = refused("batch", json!({"steps": steps}));
+                assert!(message.contains(&format!("step 2: {wrong}")), "{message}");
+            }
+        }
+        let half = json!({"target": "a", "timeout_s": 1.5});
+        assert_eq!(sent("wait_for", half)["timeout_s"], 1.5);
+    }
+
+    /// A point does not say what should be there, so the phone always refuses it.
+    #[test]
+    fn what_should_show_up_is_not_a_point() {
+        let point = json!({"observation_id": "t1", "x": 0.5, "y": 0.5});
+        let control = json!({"observation_id": "t1", "ref": "e4"});
+        for (name, arg, args) in [
+            ("wait_for", "target", json!({"gone": true})),
+            ("scroll", "until", json!({"show": "below"})),
+        ] {
+            let with = |target: &Value| {
+                let mut args = args.clone();
+                args[arg] = target.clone();
+                args
+            };
+            let schema = &tool(name).definition()["inputSchema"]["properties"][arg];
+            assert!(!schema.to_string().contains("\"x\""), "{schema}");
+            let message = refused(name, with(&point));
+            assert!(message.contains("label, or with id"), "{message}");
+            assert_eq!(sent(name, with(&control)), with(&control));
+            assert_eq!(sent(name, with(&json!("Row 9")))[arg]["label"], "Row 9");
+        }
+    }
+
+    /// The agent knows nothing else about a tool, and would learn these only from a failure, or
+    /// never.
+    #[test]
+    fn they_say_what_nobody_would_expect() {
+        for (name, arg, needed) in [
+            ("observe", "", "question of the system"),
+            ("wait_for", "target", "A ref only with gone"),
+            ("draw", "path", "without arcs"),
+            ("ask_human", "reason", "At most 300 characters are shown"),
+            ("read_logs", "since_s", "Default 300"),
+            ("record_screen", "", "ask_human"),
+            ("push_file", "", "Replaces a file"),
+            ("pull_file", "", "Replaces a file"),
+        ] {
+            let definition = tool(name).definition();
+            let about = match arg {
+                "" => &definition["description"],
+                _ => &definition["inputSchema"]["properties"][arg]["description"],
+            };
+            let about = about.as_str().unwrap();
+            assert!(about.contains(needed), "{name} {arg}: {about}");
+        }
+    }
+
+    /// The calls of one connection are done in their order, so nothing overtakes one that waits.
+    #[test]
+    fn no_tool_promises_to_work_while_another_call_waits() {
+        for tool in TOOLS {
+            assert!(!tool.about.contains("meanwhile"), "{}", tool.name);
+        }
+    }
+
+    #[test]
+    fn what_was_left_out_is_not_sent() {
+        let sent = sent(
+            "type_text",
+            json!({"text": "", "into": null, "clear": true}),
+        );
+        assert_eq!(sent, json!({"text": "", "clear": true}));
+        assert_eq!(tool("list_phones").check(&Value::Null), Ok(json!({})));
+    }
+
+    #[test]
+    fn steps_are_checked_like_calls_of_their_own() {
+        let steps = json!({"steps": [
+            {"tool": "tap_text", "args": {"text": "Next"}},
+            {"tool": "wait_for", "args": {"target": "Welcome"}},
+        ]});
         assert_eq!(
-            map_daemon_error("daemon rpc failed: Resource temporarily unavailable", true).code,
-            "DEVICE_UNAVAILABLE",
-            "read timeouts never imply a side effect"
+            sent("batch", steps),
+            json!({"steps": [
+                {"tool": "tap_text", "args": {"text": "Next"}},
+                {"tool": "wait_for", "args": {"target": {"label": "Welcome"}}},
+            ]})
         );
-        assert_eq!(
-            map_daemon_error("daemon rpc failed: refused", false).code,
-            "DEVICE_UNAVAILABLE"
-        );
-        assert_eq!(
-            map_daemon_error("tap failed mid-way", false).code,
-            "INDETERMINATE"
-        );
-        assert_eq!(
-            map_daemon_error("tree dump failed", true).code,
-            "DEVICE_UNAVAILABLE"
-        );
+        for (steps, problem) in [
+            (json!([]), "at least one step"),
+            (json!({"tool": "press"}), "at least one step"),
+            (
+                json!([{"tool": "press", "args": {"key": "home"}}, {"tool": "press"}]),
+                "step 2: `key` is missing",
+            ),
+            (json!([{"args": {}}]), "step 1: `tool` is missing"),
+            (
+                json!([{"tool": "press", "key": "home"}]),
+                "step 1: there is no argument `key`",
+            ),
+            (json!(["home"]), "step 1: it has to be an object"),
+        ] {
+            let message = refused("batch", json!({"steps": steps}));
+            assert!(message.contains(problem), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_step_waits_for_nobody() {
+        for name in [
+            "batch",
+            "ask_human",
+            "install_app",
+            "uninstall_app",
+            "record_screen",
+            "push_file",
+            "pull_file",
+            "shell",
+            "nonsense",
+        ] {
+            let message = refused("batch", json!({"steps": [{"tool": name}]}));
+            assert!(message.contains("`tool` has to be one of"), "{message}");
+        }
+    }
+
+    /// The answer that says so names the tool and the number, and nothing else.
+    #[test]
+    fn whoever_waits_for_a_person_goes_on_with_the_number() {
+        let number = json!({"handoff_id": "h1"});
+        assert_eq!(sent("ask_human", number.clone()), number);
+        for (name, what) in [("install_app", "path"), ("uninstall_app", "name")] {
+            let args = json!({what: "Basil", "handoff_id": "h1"});
+            assert_eq!(sent(name, args.clone()), args);
+        }
+    }
+
+    #[test]
+    fn a_message_never_repeats_what_was_given() {
+        let secret = "correct horse";
+        for args in [
+            json!({"text": [secret], "secret": true}),
+            json!({"text": secret, "into": {"observation_id": secret}}),
+            json!({"text": secret, "submit": secret}),
+        ] {
+            let message = refused("type_text", args);
+            assert!(!message.contains(secret), "{message}");
+        }
+    }
+
+    #[test]
+    fn the_roles_are_those_of_the_phones() {
+        let source = include_str!("../../../mirror-input/src/tree.rs");
+        let body = source.split("pub enum Role {").nth(1).unwrap();
+        let body = body.split('}').next().unwrap();
+        let names = body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.starts_with("///"));
+        let names: Vec<_> = names
+            .filter_map(|line| line.strip_suffix(','))
+            .filter(|name| *name != "Other")
+            .map(|name| name.to_lowercase())
+            .collect();
+        let ours: Vec<_> = ROLES.iter().map(|role| role.replace('_', "")).collect();
+        assert_eq!(ours, names);
     }
 }

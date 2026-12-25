@@ -9,5 +9,7 @@ if ! javac -version >/dev/null 2>&1; then
 fi
 classes=$(mktemp -d)
 trap 'rm -rf "$classes"' EXIT
-find test -name '*.java' | xargs javac -encoding UTF-8 -d "$classes" src/agentmobile/{Input,Screen}.java
-java -cp "$classes" agentmobile.InputTest
+tested=(AppNames Automation BaseMessage Calm Field Input Label Patience Role Rotation Scene SceneWriter Screen TreeError TreeMessage
+    TreeReader Typing Walk Words)
+find test -name '*.java' | xargs javac -encoding UTF-8 -d "$classes" $(printf "src/agentmobile/%s.java " "${tested[@]}")
+for test in AppNamesTest InputTest ReadingTest TypingTest TreeReaderTest; do java -cp "$classes" "agentmobile.$test"; done

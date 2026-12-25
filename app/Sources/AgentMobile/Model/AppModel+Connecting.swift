@@ -101,9 +101,9 @@ extension AppModel {
         mirrorAfterClick(id)
     }
 
-    /// Only a click may bring up the Trust dialog on the phone.
+    /// Only a click may bring up the Trust dialog on the phone. One that was forgotten may stay in the list a moment longer.
     private func mirrorAfterClick(_ id: String) {
-        guard listedDevices.contains(where: { $0.id == id }) else { return }
+        guard knownIDs.contains(id), listedDevices.contains(where: { $0.id == id }) else { return }
         startMirroring(id)
         if let device = selectedDevice, device.needsPairing { pair() }
     }
@@ -130,6 +130,8 @@ extension AppModel {
         stopMirroring()
         wantsMirror = false
         isPairing = false
+        // Capture may have been the last to look for a phone that is gone.
+        dropMissingDevice()
         guard let next = inspectedDevice?.id, next != selectedID else { return }
         inspectedID = nil
         moveStage(to: next)
