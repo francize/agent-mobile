@@ -9,7 +9,7 @@ use futures_util::future::BoxFuture;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::{Instant, sleep_until, timeout};
 
-use crate::orientation::{Orientation, PanelPoint, in_frame};
+use crate::orientation::{Orientation, PanelEdge, PanelPoint, in_frame};
 use crate::queue::{Action, Item, Queue, Reply};
 use crate::session::ControlEvent;
 use crate::types::{Button, InputError, LONGEST_PASTE, Owner, TURNING, TouchPhase};
@@ -27,6 +27,9 @@ const ARRIVAL: Duration = Duration::from_millis(150);
 const ASIDE: f64 = 0.04;
 /// Up from below here is the way to the home screen.
 const HOME_EDGE: f64 = 0.95;
+/// A finger that lands below here is on the home bar. Within the strip that iOS keeps clear for
+/// it: 34 of at most 956 points upright, 21 of at most 440 in landscape.
+const HOME_BAR: f64 = 0.97;
 const HOLD: Duration = Duration::from_millis(80);
 const SIRI_HOLD: Duration = Duration::from_millis(1100);
 const BUTTON_GAP: Duration = Duration::from_millis(120);
@@ -37,7 +40,8 @@ const KEY_V: u16 = 0x19;
 const KEY_COMMAND: u16 = 0xE3;
 const KEYS: std::ops::RangeInclusive<u16> = 0x04..=0xE7;
 
-/// The device seam. Errors are final: the owner never writes to a failed channel again.
+/// The device seam. Errors are final: the owner never writes to a failed channel again. The one
+/// exception is an iPhone finger from the home bar, which shares the channel of the keys.
 pub(crate) trait Phone: Send + 'static {
     /// `contact == false` lifts the finger. `stamp` is in nanoseconds and never repeats.
     fn touch(
@@ -103,6 +107,8 @@ pub(crate) struct Aim {
     pub turn: u32,
     /// Whether to wait for the phone's answer. A person sees what happens, the agent does not.
     pub wait: bool,
+    /// For a finger that lands on the home bar: the edge that a swipe home starts from.
+    pub home: Option<PanelEdge>,
 }
 
 pub(crate) fn iphone_press(button: Button) -> Option<(u16, Duration, u8)> {
@@ -354,16 +360,13 @@ impl<'a, P: Phone> Desk<'a, P> {
             Owner::Agent => {}
         }
         let point = self.locate(x, y)?;
-        let aim = match owner {
-            Owner::Human => Aim {
-                turn: self.turns.0,
-                wait: false,
-            },
-            Owner::Agent => Aim {
-                turn: self.turns.1,
-                wait: true,
-            },
+        let (turn, wait) = match owner {
+            Owner::Human => (self.turns.0, false),
+            Owner::Agent => (self.turns.1, true),
         };
+        let on_bar = self.orientation.filter(|_| y >= HOME_BAR);
+        let home = on_bar.map(Orientation::bottom);
+        let aim = Aim { turn, wait, home };
         let is_landscape = self.orientation.is_some_and(Orientation::is_landscape);
         let (away_x, away_y) = aside(x, y, is_landscape);
         let aside = self.locate(away_x, away_y)?;
@@ -371,7 +374,8 @@ impl<'a, P: Phone> Desk<'a, P> {
             owner,
             point,
             updated: Instant::now(),
-            tap: (owner == Owner::Agent).then_some(Tap { at: point, aside }),
+            // From the home bar the way aside would lead to another app.
+            tap: (owner == Owner::Agent && home.is_none()).then_some(Tap { at: point, aside }),
         });
         let stamp = self.stamp(at);
         let landed = bounded(self.phone.down(point, stamp, aim)).await;

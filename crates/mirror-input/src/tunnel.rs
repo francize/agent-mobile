@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use idevice::core_device::{
-    ButtonState, GENERAL_PASTEBOARD, IndigoHidClient, PasteboardServiceClient,
+    ButtonState, DigitizerTarget, GENERAL_PASTEBOARD, IndigoHidClient, PasteboardServiceClient,
     TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE, UniversalHidServiceClient,
 };
 use idevice::core_device_proxy::CoreDeviceProxy;
@@ -20,9 +20,10 @@ use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection, UsbmuxdDevice
 use idevice::{IdeviceError, IdeviceService, ReadWrite, RsdService};
 use tokio::time::{Instant, sleep, timeout};
 
+use crate::finger::{Finger, FingerEvent};
 use crate::lease::{Lease, LeaseError};
 use crate::orientation::{self, Orientation, PanelPoint};
-use crate::owner::Phone;
+use crate::owner::{Aim, Phone};
 use crate::types::Unavailable;
 
 /// Starting the screen capture drops the phone from USB for about half a second and
@@ -105,6 +106,7 @@ impl From<LeaseError> for Failure {
 /// Live HID clients of one phone.
 pub(crate) struct Tunnel {
     link: Link,
+    finger: Finger,
     /// Last, so the lock outlives the connection.
     _lease: Lease,
 }
@@ -114,6 +116,7 @@ pub(crate) async fn connect(udid: &str) -> Result<Tunnel, Failure> {
     let link = with_retries(|| Link::open(udid)).await?;
     Ok(Tunnel {
         link,
+        finger: Finger::default(),
         _lease: lease,
     })
 }
@@ -158,6 +161,26 @@ impl Link {
             provider,
             adapter,
         })
+    }
+
+    async fn send(&mut self, event: FingerEvent, stamp: u64) -> Result<(), String> {
+        let sent = match event {
+            FingerEvent::Touch { contact, point } => {
+                let state = match contact {
+                    true => TOUCHSCREEN_STATE_CONTACT,
+                    false => TOUCHSCREEN_STATE_RELEASE,
+                };
+                let (x, y) = point;
+                self.touch.send_touchscreen(state, x, y, Some(stamp)).await
+            }
+            FingerEvent::Edge { phase, edge, point } => {
+                let screen = DigitizerTarget::MainScreen;
+                self.keys
+                    .send_digitizer(point, None, phase, edge, screen)
+                    .await
+            }
+        };
+        sent.map_err(text)
     }
 }
 
@@ -356,17 +379,14 @@ pub(crate) fn find_image(entries: &[plist::Value]) -> DeveloperImage {
 }
 
 impl Phone for Tunnel {
-    async fn touch(&mut self, contact: bool, (x, y): PanelPoint, stamp: u64) -> Result<(), String> {
-        let state = if contact {
-            TOUCHSCREEN_STATE_CONTACT
-        } else {
-            TOUCHSCREEN_STATE_RELEASE
-        };
-        self.link
-            .touch
-            .send_touchscreen(state, x, y, Some(stamp))
-            .await
-            .map_err(text)
+    async fn touch(&mut self, contact: bool, point: PanelPoint, stamp: u64) -> Result<(), String> {
+        let event = self.finger.next(contact, point);
+        self.link.send(event, stamp).await
+    }
+
+    async fn down(&mut self, point: PanelPoint, stamp: u64, aim: Aim) -> Result<bool, String> {
+        let event = self.finger.down(point, aim.home);
+        self.link.send(event, stamp).await.map(|()| true)
     }
 
     async fn key(&mut self, usage: u16, down: bool) -> Result<(), String> {
