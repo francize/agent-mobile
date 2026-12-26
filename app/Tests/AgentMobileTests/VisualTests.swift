@@ -1,3 +1,4 @@
+import CoreMedia
 import SwiftUI
 import XCTest
 @testable import AgentMobile
@@ -6,9 +7,18 @@ import XCTest
 /// Draws states that a plain demo start does not reach. Set SHOTS to a folder to keep the pictures.
 final class VisualTests: AppTestCase {
     private let shots = ProcessInfo.processInfo.environment["SHOTS"].map(URL.init(fileURLWithPath:))
-    private func save(_ view: NSView, _ name: String) throws {
+    /// The material behind an alert is not part of its view: `backdrop` stands in for it.
+    private func save(_ view: NSView, _ name: String, over backdrop: NSColor? = nil) throws {
         let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
         view.cacheDisplay(in: view.bounds, to: rep)
+        if let backdrop {
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            NSGraphicsContext.current?.compositingOperation = .destinationOver
+            backdrop.setFill()
+            CGRect(origin: .zero, size: rep.size).fill(using: .destinationOver)
+        }
         let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
         try shots.map { try png.write(to: $0.appendingPathComponent(name + ".png")) }
     }
@@ -267,6 +277,75 @@ final class VisualTests: AppTestCase {
         model.asksForDownload = false
         try await until("closed") { window.attachedSheet == nil }
         window.close()
+    }
+    // MARK: The pictures of docs/iphone-setup.md, in the order of its steps
+
+    private static let guide = CGSize(width: 820, height: 620)
+    private static let alert = NSColor(white: 0.16, alpha: 1)
+
+    /// Up to the first picture of the phone.
+    func testIPhoneSetupConnecting() async throws {
+        set("FAKE_IOS", "18.5"); set("FAKE_TRUST", "untrusted")
+        source.autoFrame = nil
+        try await launch("app", live: false, auto: false)
+        let window = openWindow(Self.guide)
+        try await until("listed") { self.model.selectedDevice != nil }
+        func shoot(_ name: String, _ card: SetupCard) async throws {
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertEqual(model.setupCard, card)
+            try save(window.contentView!.superview!, "setup-\(name)")
+        }
+        try await shoot("1-trust", .trust(.untrusted, isWaiting: false))
+        model.pair()
+        try await until("asked") { self.model.selectedDevice?.trust == .pending }
+        try await shoot("2-trust-waiting", .trust(.pending, isWaiting: true))
+        model.devices[0].trust = .trusted
+        model.wantsMirror = true
+        model.capture = .waitingForDevice
+        model.askingForCamera = true
+        try await shoot("3-camera", .askingForCamera)
+        model.askingForCamera = false
+        model.capture = .failed(.cameraDenied)
+        try await shoot("3-camera-denied", .cameraDenied)
+        window.close()
+    }
+    /// From the first picture to working touch.
+    func testIPhoneSetupTouch() async throws {
+        set("FAKE_IOS", "18.5"); set("FAKE_CONTROL", "developer_mode_off")
+        try await launch("app", live: false)
+        let window = openWindow(Self.guide)
+        try await until("banner") { self.model.bannerReason == .developerModeOff }
+        source.onFrame?(Self.demoPicture(), CMTime(seconds: 1, preferredTimescale: 600))
+        model.screen?.stillFrame = NSImage(data: try await model.pipeline.snapshotPNG())
+        func shoot(_ name: String) async throws {
+            try await Task.sleep(for: .milliseconds(400))
+            try save(window.contentView!.superview!, "setup-\(name)")
+        }
+        try await shoot("4-developer-mode")
+        model.adoptControl(.unavailable(.ddiMissing, detail: nil))
+        try await shoot("5-image")
+        model.asksForDownload = true
+        try await until("question") { window.attachedSheet != nil }
+        try await Task.sleep(for: .milliseconds(500))
+        try save(window.attachedSheet!.contentView!, "setup-5-image-ask", over: Self.alert)
+        model.asksForDownload = false
+        try await until("closed") { window.attachedSheet == nil }
+        for (name, setup) in [("downloading", .downloading(8_200_000)), ("installing", .installing)] as [(String, ImageSetup)] {
+            model.imageSetup = setup
+            try await shoot("5-image-\(name)")
+        }
+        model.imageSetup = nil
+        model.adoptControl(.ready)
+        try await shoot("6-ready")
+        XCTAssertNil(model.bannerReason)
+        window.close()
+    }
+    private static func demoPicture() -> CVPixelBuffer {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, SyntheticPhone.pixelWidth, SyntheticPhone.pixelHeight, kCVPixelFormatType_32BGRA,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
+        SyntheticPhone().draw(into: buffer!, offset: 0, highlight: nil, date: Date(timeIntervalSince1970: 0))
+        return buffer!
     }
     func testFocusAndNoBezel() async throws {
         try await launch("--demo")

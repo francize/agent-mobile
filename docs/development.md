@@ -22,6 +22,7 @@ make doctor
 | `make tools` | 编译调试版 helper 和 `agent-mobile`，Swift 测试需要它们。`make test-swift` 会先运行它 |
 | `make test` | Rust 与 Swift 测试并行运行，也可以分别用 `test-rust`、`test-swift`、`test-android` |
 | `make lint` | rustfmt、clippy、plist、脚本语法，并核对 Android 设备端的 jar |
+| `scripts/setup-pictures.sh` | 改了准备步骤的界面后，重新生成 [iphone-setup.md](iphone-setup.md) 里的图。用模拟的 iPhone，需要 `cwebp` |
 | `make icon` | 修改 `scripts/make-icon.swift` 后重新生成图标 |
 
 ### 启动参数
