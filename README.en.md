@@ -51,8 +51,10 @@ make run      # without a phone, make demo opens a simulated iPhone
 
 ## First connection
 
+For an iPhone there is an [illustrated guide](docs/iphone-setup.md) (Chinese).
+
 1. Turn on Developer Mode on the phone.
-   - iPhone: Settings → Privacy & Security → Developer Mode. If it is not listed, do the next two steps first, then click Show Option in the app.
+   - iPhone: Settings → Privacy & Security → Developer Mode. If it is not listed, do the next two steps first, then click Show Option in the app. The iPhone has to restart. Unlock it, confirm once more and enter the passcode, or Developer Mode stays off.
    - Android: turn on USB debugging in the developer options. If the Mac has no adb, the app tells you how to install it.
 2. Connect the cable, unlock the phone and follow the app's prompts. Tap Trust or Allow on the phone.
 3. For an iPhone, macOS asks for camera access. Allow it. macOS treats the screen of a USB iPhone as a camera. The camera of your Mac is never used.
