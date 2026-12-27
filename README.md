@@ -6,6 +6,8 @@
 
 **在电脑上操作你的 iPhone 和 Android：用鼠标直接点，或者说一句话，让 OpenAI 的 Skydive 替你做。**
 
+支持 **iOS 18+** 和 **Android 8+**
+
 [**下载 Mac 版**](https://agentmobile.run/#download) · Windows 版即将推出 · [官网](https://agentmobile.run)
 
 **简体中文** · [English](README.en.md) · [日本語](README.ja.md)
