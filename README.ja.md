@@ -6,6 +6,8 @@
 
 **パソコンから iPhone や Android を操作。マウスで直接、または OpenAI の Skydive にひとこと伝えるだけ。**
 
+**iOS 18+** と **Android 8+** に対応
+
 [**Mac 版をダウンロード**](https://agentmobile.run/#download) · Windows 版は近日公開 · [公式サイト](https://agentmobile.run)
 
 [简体中文](README.md) · [English](README.en.md) · **日本語**

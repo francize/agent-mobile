@@ -6,6 +6,8 @@
 
 **Control your iPhone or Android phone from your computer. Use the mouse, or just tell OpenAI's Skydive.**
 
+Works with **iOS 18+** and **Android 8+**
+
 [**Download for Mac**](https://agentmobile.run/#download) · Windows coming soon · [Website](https://agentmobile.run)
 
 [简体中文](README.md) · **English** · [日本語](README.ja.md)
