@@ -80,9 +80,8 @@ internal static class Setup {
         return id;
     }
     static bool Same(string a,string b){return String.Equals(a,b,StringComparison.OrdinalIgnoreCase);}
-    static string Run(string exe,string args,string input,string file,int seconds){
+    static string Run(string exe,string args,string input,int seconds){
         var start=new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=true,WorkingDirectory=SystemDir};
-        if(file!=null)start.EnvironmentVariables["AGENTMOBILE_CHECK_FILE"]=file;
         using(var p=Process.Start(start)){
             var output=p.StandardOutput.ReadToEndAsync();
             var error=p.StandardError.ReadToEndAsync();
@@ -98,12 +97,41 @@ internal static class Setup {
             Regex.IsMatch(report,@"(?im)^ +device +\.\.\."+id.Substring(id.Length-4)+@"\s*$") &&
             Regex.IsMatch(report,@"(?m)^ +iOS +18\.") && Regex.IsMatch(report,@"(?m)^ +trust +Trusted\s*$");
     }
+    [StructLayout(LayoutKind.Sequential)]
+    struct TrustFile { public int Size; public IntPtr Path, File, Subject; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct TrustData {
+        public int Size;
+        public IntPtr Policy, Client;
+        public int UI, Revocation, Choice;
+        public IntPtr File;
+        public int Action;
+        public IntPtr State, Url;
+        public int Flags, Context;
+        public IntPtr Settings;
+    }
+    [DllImport("wintrust.dll",ExactSpelling=true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    static extern int WinVerifyTrust(IntPtr window,ref Guid action,ref TrustData data);
+    static int Trust(string file){
+        var action=new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
+        var info=new TrustFile{Size=Marshal.SizeOf(typeof(TrustFile)),Path=Marshal.StringToHGlobalUni(file)};
+        var data=new TrustData{Size=Marshal.SizeOf(typeof(TrustData)),UI=2,Choice=1};
+        try{
+            data.File=Marshal.AllocHGlobal(info.Size);
+            Marshal.StructureToPtr(info,data.File,false);
+            return WinVerifyTrust(new IntPtr(-1),ref action,ref data);
+        }finally{
+            Marshal.FreeHGlobal(data.File);
+            Marshal.FreeHGlobal(info.Path);
+        }
+    }
     static void CheckFiles(){
         foreach(string name in new[]{"libusb0.sys","libusb0.dll"}){
             string file=Path.Combine(Home,name);
             Require(Digest(File.ReadAllBytes(file))==(name.EndsWith("sys")?SysHash:DllHash),"File mismatch / 文件校验失败 "+name);
-            Run(Path.Combine(SystemDir,@"WindowsPowerShell\v1.0\powershell.exe"),
-                "-NoProfile -NonInteractive -Command \"if ((Get-AuthenticodeSignature -LiteralPath $env:AGENTMOBILE_CHECK_FILE).Status -ne 'Valid') {exit 1}\"",null,file,45);
+            int trust=Trust(file);
+            Require(trust==0,name+" WinVerifyTrust failed / 签名验证失败 0x"+trust.ToString("X8"));
         }
         Log("Windows signature + SHA256 OK / 签名及哈希通过");
     }
@@ -124,9 +152,9 @@ internal static class Setup {
     }
     static void Restart(string id){
         Require(ValidId(id),"Invalid target");
-        Run(Path.Combine(SystemDir,"pnputil.exe"),"/restart-device \""+id+"\"",null,null,40);
+        Run(Path.Combine(SystemDir,"pnputil.exe"),"/restart-device \""+id+"\"",null,40);
     }
-    static void Sc(string args){Run(Path.Combine(SystemDir,"sc.exe"),args,null,null,25);}
+    static void Sc(string args){Run(Path.Combine(SystemDir,"sc.exe"),args,null,25);}
     static bool Running(){
         using(var s=new ManagementObjectSearcher("SELECT State FROM Win32_SystemDriver WHERE Name='libusb0'")){
             s.Options.Timeout=TimeSpan.FromSeconds(10);
@@ -237,7 +265,8 @@ internal static class Setup {
         Require(Marshal.SizeOf(typeof(Info))==32,"x64 ABI");
         Require(!ValidId(Parent+"bad") && !Trusted18(id,"No phone") && !Ours(new string[0]),"Negative cases");
         Require(Upper==17 && Encoding.Unicode.GetBytes("libusb0\0\0").Length==18,"Property encoding");
-        Log("Synthetic tests passed");
+        Require(Trust(typeof(Setup).Assembly.Location)!=0,"Unsigned file incorrectly trusted");
+        Log("Synthetic tests passed. Unsigned manager rejected by WinVerifyTrust.");
     }
     static int Main(string[] args){
         try{
@@ -251,7 +280,7 @@ internal static class Setup {
                 if(install){
                     Require(!Admin(),"Start normally, not elevated / 请普通双击安装入口，程序稍后请求管理员授权");
                     string id=Target();
-                    string report=Run(Path.Combine(Home,"iphone-test.exe"),"","4\r\n\r\n",null,80);
+                    string report=Run(Path.Combine(Home,"iphone-test.exe"),"","4\r\n\r\n",80);
                     Require(Trusted18(id,report) && Same(id,Target()),"Need exactly one trusted iOS 18 phone / 仅连接一部已信任的 iOS 18 手机，先验证模式 4");
                     token=Digest(Encoding.UTF8.GetBytes(id));
                     Log("Trusted iOS 18 / 已确认 iOS 18");
