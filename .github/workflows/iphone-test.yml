@@ -38,3 +38,22 @@ jobs:
           $archive = Join-Path $env:RUNNER_TEMP 'libusb-win32-bin-1.4.0.2.zip'
           Invoke-WebRequest -Uri 'https://github.com/mcuee/libusb-win32/releases/download/release_1.4.0.2/libusb-win32-bin-1.4.0.2.zip' -OutFile $archive -TimeoutSec 90
           ./scripts/check-iphone-filter.ps1 -Archive $archive
+      - name: Build the separate x64 filter manager and test with simulated inputs
+        shell: pwsh
+        run: |
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $compiler /nologo /codepage:65001 /target:exe /platform:x64 /optimize+ /warnaserror+ /reference:System.Management.dll /out:FilterManager.exe scripts/iphone-filter/Setup.cs
+          if ($LASTEXITCODE) { throw 'Compile failed' }
+          ./FilterManager.exe test
+          if ($LASTEXITCODE) { throw 'Tests failed' }
+          $archive = Join-Path $env:RUNNER_TEMP 'libusb-win32-bin-1.4.0.2.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'usb-verify'
+          Expand-Archive -LiteralPath $archive -DestinationPath $dir
+          Copy-Item ./FilterManager.exe "$dir/libusb-win32-bin-1.4.0.2/bin/amd64/"
+          & "$dir/libusb-win32-bin-1.4.0.2/bin/amd64/FilterManager.exe" verify-files
+          if ($LASTEXITCODE) { throw 'File verification failed' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iphone-filter-manager-x64
+          path: FilterManager.exe
+          if-no-files-found: error
