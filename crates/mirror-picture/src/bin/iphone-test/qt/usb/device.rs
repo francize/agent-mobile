@@ -131,6 +131,23 @@ fn node(serial: &str, mi: u8) -> Result<String> {
     bail!("No matching MI_{mi:02X} / 未匹配到目标手机接口 MI_{mi:02X}")
 }
 
+pub(super) fn filter_present(serial: &str) -> Result<bool> {
+    let devices = ids()?;
+    let id = strings(&devices)
+        .find(|id| matches_parent(id, serial))
+        .context("No matching parent / 未找到匹配的父设备")?;
+    let key = format!(r"SYSTEM\CurrentControlSet\Enum\{id}");
+    ensure!(
+        values(&key, "Service")
+            .iter()
+            .any(|v| v.eq_ignore_ascii_case("usbccgp")),
+        "Expected usbccgp / 需要复合父设备"
+    );
+    Ok(values(&key, "UpperFilters")
+        .iter()
+        .any(|v| v.eq_ignore_ascii_case("libusb0")))
+}
+
 fn values(key: &str, name: &str) -> Vec<String> {
     let mut buf = [0u16; 2048];
     let mut size = std::mem::size_of_val(&buf) as u32;

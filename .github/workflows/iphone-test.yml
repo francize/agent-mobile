@@ -27,3 +27,14 @@ jobs:
       # Keep independent MF scenarios isolated. The concurrency test itself
       # still runs three simultaneous decoders. Always run the USB tests too.
       - run: cargo test --locked -p mirror-picture --all-targets --no-fail-fast -- --test-threads=1
+  verify-filter-package:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check upstream hashes and Windows trust without installing or executing drivers
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'libusb-win32-bin-1.4.0.2.zip'
+          Invoke-WebRequest -Uri 'https://github.com/mcuee/libusb-win32/releases/download/release_1.4.0.2/libusb-win32-bin-1.4.0.2.zip' -OutFile $archive -TimeoutSec 90
+          ./scripts/check-iphone-filter.ps1 -Archive $archive

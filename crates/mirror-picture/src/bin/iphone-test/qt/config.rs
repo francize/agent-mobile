@@ -46,6 +46,69 @@ pub(super) fn parse(data: &[u8]) -> Result<Configuration> {
     Ok(cfg)
 }
 
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(super) struct Pipes {
+    pub config: u8,
+    pub interface: u8,
+    pub input: u8,
+    pub output: u8,
+}
+
+// Only endpoints of the same default FF/2A alternate setting belong to the stream.
+pub(super) fn pipes(data: &[u8]) -> Result<Option<Pipes>> {
+    let cfg = parse(data)?;
+    let Some(interface) = cfg.video else {
+        return Ok(None);
+    };
+    ensure!(
+        cfg.value != 0 && interface >= 2 && cfg.mux,
+        "Unsafe video configuration / 视频配置缺少独立控制接口"
+    );
+    let mut result = Pipes {
+        config: cfg.value,
+        interface,
+        input: 0,
+        output: 0,
+    };
+    let mut selected = false;
+    let mut seen = false;
+    let mut rest = &data[9..];
+    while !rest.is_empty() {
+        let (item, tail) = rest.split_at(rest[0] as usize);
+        rest = tail;
+        match item[1] {
+            4 => {
+                selected = item[3] == 0 && item[5] == 255 && item[6] == 42;
+                if selected {
+                    ensure!(!seen, "Ambiguous video interface");
+                    seen = true;
+                }
+            }
+            5 if selected => {
+                ensure!(item.len() >= 7, "Truncated endpoint");
+                if item[3] & 3 != 2 {
+                    continue;
+                }
+                let addr = item[2];
+                ensure!(addr & 0x70 == 0 && addr & 15 != 0, "Invalid bulk endpoint");
+                let dest = if addr & 128 != 0 {
+                    &mut result.input
+                } else {
+                    &mut result.output
+                };
+                ensure!(*dest == 0, "Ambiguous bulk endpoint");
+                *dest = addr;
+            }
+            _ => {}
+        }
+    }
+    ensure!(
+        result.input != 0 && result.output != 0,
+        "Missing video endpoints"
+    );
+    Ok(Some(result))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,5 +144,33 @@ mod tests {
             );
         }
         assert!(parse(&[9, 2, 18, 0, 1, 1, 0, 128, 50]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+    #[test]
+    fn only_selected_bulk_pair_with_mux() {
+        let mut bytes = [
+            9, 2, 48, 0, 2, 5, 0, 128, 50, 9, 4, 1, 0, 1, 255, 254, 2, 0, 7, 5, 129, 2, 0, 2, 0, 9,
+            4, 2, 0, 2, 255, 42, 1, 0, 7, 5, 134, 2, 0, 2, 0, 7, 5, 5, 2, 0, 2, 0,
+        ];
+        assert_eq!(
+            pipes(&bytes).unwrap(),
+            Some(Pipes {
+                config: 5,
+                interface: 2,
+                input: 134,
+                output: 5
+            })
+        );
+        for (i, value) in [(15, 0), (27, 1), (36, 0), (37, 3), (43, 135)] {
+            let mut bad = bytes;
+            bad[i] = value;
+            assert!(pipes(&bad).is_err());
+        }
+        bytes[31] = 253;
+        assert_eq!(pipes(&bytes).unwrap(), None);
     }
 }

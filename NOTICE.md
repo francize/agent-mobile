@@ -246,3 +246,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+The optional Windows parent-filter experiment uses the published C ABI of
+[libusb-win32 1.4.0.2](https://github.com/mcuee/libusb-win32/releases/tag/release_1.4.0.2).
+The user-mode DLL and kernel driver are separate upstream components. Neither
+is bundled with the test executable. See the upstream distribution for its
+LGPL and GPL terms. The test does not install software.

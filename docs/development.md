@@ -308,3 +308,11 @@ gh workflow run ci.yml --ref 分支名 -f system=Windows   # 没有 Windows 电�
 - [DeviceShell](https://github.com/doplerer/DeviceShell/blob/main/docs/iphone.md) 使用独立 WinUSB 接口，启动视频后再连触控。[微软 WinUSB 文档](https://learn.microsoft.com/en-us/windows/win32/api/winusb/nf-winusb-winusb_controltransfer) 支持通过初始化句柄向设备发控制请求。借用现有 MI_01 是本项目待验证的实验，苹果进程可能占用它。共享打开标志不能保证成功。
 - [微软复合设备文档](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/selecting-the-configuration-for-a-multiple-interface--composite--usb-d) 说明 usbccgp 负责选择配置，单个子接口驱动不能重选整机配置。WinUSB 关联接口也只能访问属于同一功能的接口。程序不会写注册表强行改配置。
 - [USBMirror](https://github.com/elghifari/USBMirror) 采用父设备过滤驱动。这个方案涉及管理员授权、驱动签名、与 Apple 驱动共存和卸载回退，需独立评估。v6 不附带或安装驱动、证书或第三方运行库。社区设备上的成功案例不能替代本机验证。
+
+#### USB v7 父设备过滤驱动实验
+
+模式 9 仅检查受信手机的 usbccgp 父节点 UpperFilters、系统驱动目录中的 libusb0.sys 和程序同目录的 libusb0.dll。三个条件分别打印。文件校验针对 [libusb-win32 1.4.0.2 官方二进制包](https://github.com/mcuee/libusb-win32/releases/tag/release_1.4.0.2) 的 bin/amd64。scripts/check-iphone-filter.ps1 使用 -Archive 接收官方 ZIP 路径，只在临时目录核对文件和 Authenticode。签名检查不等于 Windows 内核会允许加载，也不能证明已运行的驱动就是磁盘上的文件。
+
+模式 10 只供已单独批准并部署此过滤驱动的测试机使用。要求单独连接已信任的手机。核对当前句柄的设备身份，通过父设备请求切换，重新定位同一台手机，查找带 USBMux 和 FF/2A 双向批量端点的配置，按描述符选配置并只占用视频接口。退出时尝试释放接口、关闭视频模式并恢复原配置，若失败按提示拔插。若 Apple USBMux 暂时不可用，允许仅预览。未实现额外的 USBMux 服务。测试期间勿备份、同步、升级或使用 USB 共享上网。
+
+未提供自动安装器。部署前须评估内核签名策略、已存在的服务和过滤驱动、单个父设备的过滤器顺序及回退。服务是系统级的。不要覆盖其他应用使用的驱动、设置类级过滤器、替换整个 USB 驱动或降低 Windows 安全设置。没有单独确认时仅运行模式 9 或继续使用模式 5。

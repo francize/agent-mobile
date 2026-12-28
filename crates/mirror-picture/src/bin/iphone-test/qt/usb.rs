@@ -1,5 +1,6 @@
-//! All WinUSB operations stay on one blocking worker. The main thread owns the window.
+//! All USB operations stay on one blocking worker. The main thread owns the window.
 mod device;
+mod filter;
 use super::super::preview::{Bitmap, window};
 use super::Session;
 use anyhow::{Context, Result, bail, ensure};
@@ -30,19 +31,48 @@ pub(crate) async fn probe() -> Result<()> {
     .await?
 }
 
+pub(crate) async fn probe_filter() -> Result<()> {
+    let (phone, _guard) = reserve_usb_phone().await?;
+    tokio::task::spawn_blocking(move || filter::probe(&phone.id)).await?
+}
+
+trait Transport {
+    fn read(&self, buf: &mut [u8]) -> Result<usize>;
+    fn send(&self, data: &[u8]) -> Result<()>;
+}
+impl Transport for Device {
+    fn read(&self, buf: &mut [u8]) -> Result<usize> {
+        Device::read(self, buf)
+    }
+    fn send(&self, data: &[u8]) -> Result<()> {
+        Device::send(self, data)
+    }
+}
+
 pub(crate) async fn run(
     tx: SyncSender<Vec<u8>>,
     view: watch::Receiver<Option<Arc<Bitmap>>>,
+    filtered: bool,
 ) -> Result<()> {
     let (phone, guard) = reserve_usb_phone().await?;
     let serial = phone.id.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let quitting = stop.clone();
     let (started, ready) = oneshot::channel();
-    let mut worker = tokio::task::spawn_blocking(move || capture(&serial, tx, started, &quitting));
+    let mut worker = tokio::task::spawn_blocking(move || {
+        if filtered {
+            filter::capture(&serial, tx, started, &quitting)
+        } else {
+            capture(&serial, tx, started, &quitting)
+        }
+    });
     let session = async move {
         ready.await.context("QuickTime startup failed / 启动失败")?;
-        wait_for_usb_phone(&phone.id).await?;
+        if !filtered {
+            wait_for_usb_phone(&phone.id).await?;
+        } else {
+            println!("Touch depends on USBMux / 控制连接不可用时仅预览");
+        }
         drop(guard);
         window(phone, false, view).await
     };
@@ -102,13 +132,33 @@ fn capture(
             return Err(err);
         }
     };
+    let result = dev.prepare().and_then(|_| play(&dev, tx, started, stop));
+    if let Err(e) = dev.switch(false) {
+        eprintln!("Restore / 恢复请求 {e:#}");
+    }
+    drop(dev);
+    let restored = wait(serial, false);
+    if restored.is_err() {
+        eprintln!("USB restore not confirmed / 未确认 USB 恢复，请重新插拔手机");
+    }
+    result?;
+    restored?;
+    println!("USB control reconnected / USB 控制接口已重新连接");
+    Ok(())
+}
+
+fn play(
+    dev: &impl Transport,
+    tx: SyncSender<Vec<u8>>,
+    started: oneshot::Sender<()>,
+    stop: &AtomicBool,
+) -> Result<()> {
     let mut session = Session::default();
     let result = (|| {
-        dev.prepare()?;
         if started.send(()).is_err() {
             return Ok(());
         }
-        stream(&dev, &mut session, tx, stop)
+        stream(dev, &mut session, tx, stop)
     })();
     if session.audio.is_some() || session.video.is_some() {
         let _ = session.stop(|p| dev.send(p));
@@ -124,21 +174,15 @@ fn capture(
             }
         }
     }
-    if let Err(e) = dev.switch(false) {
-        eprintln!("Restore / 恢复请求 {e:#}");
-    }
-    drop(dev);
-    let restored = wait(serial, false);
-    if restored.is_err() {
-        eprintln!("USB restore not confirmed / 未确认 USB 恢复，请重新插拔手机");
-    }
-    result?;
-    restored?;
-    println!("USB control reconnected / USB 控制接口已重新连接");
-    Ok(())
+    result
 }
 
-fn stream(dev: &Device, s: &mut Session, tx: SyncSender<Vec<u8>>, stop: &AtomicBool) -> Result<()> {
+fn stream(
+    dev: &impl Transport,
+    s: &mut Session,
+    tx: SyncSender<Vec<u8>>,
+    stop: &AtomicBool,
+) -> Result<()> {
     let mut buf = vec![0; 1 << 20];
     let mut count = 0u64;
     let mut first = Instant::now();

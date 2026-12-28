@@ -5,7 +5,7 @@ mod config;
 mod usb;
 mod video;
 #[cfg(windows)]
-pub(super) use usb::{probe, run};
+pub(super) use usb::{probe, probe_filter, run};
 
 use anyhow::{Context, Result, ensure};
 use std::time::Instant;

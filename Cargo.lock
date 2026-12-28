@@ -2079,6 +2079,7 @@ dependencies = [
  "anyhow",
  "flate2",
  "mirror-input",
+ "sha2 0.10.9",
  "tokio",
  "windows",
  "windows-sys 0.61.2",
