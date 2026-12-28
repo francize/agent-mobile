@@ -251,17 +251,52 @@ mod tests {
     use super::*;
 
     /// Made on a Mac with Apple's encoder, which is also the one in the phone: the size, profile and
-    /// level of an iPhone 14 Plus, up to 4 reference frames, and no word about the order. Every
-    /// picture is one shade of grey.
+    /// level of an iPhone 14 Plus, up to 4 reference frames, and no word about the order.
     const LONG: &[u8] = include_bytes!("../clips/long.h264");
     const LONG_SIZE: (u32, u32) = (1296, 2816);
-    const LONG_SHADES: [u8; 30] = [
-        29, 35, 39, 46, 49, 55, 61, 66, 71, 76, 81, 86, 92, 97, 102, 107, 112, 117, 122, 128, 133,
-        138, 143, 148, 153, 159, 164, 169, 174, 179,
+    /// From `ffmpeg -i long.h264 -pix_fmt nv12 -f framehash -hash crc32 -`. All decoders must agree.
+    const LONG_SUMS: [u32; 30] = [
+        0x8b04_04e1,
+        0x6a4a_1588,
+        0xfb56_8bb8,
+        0x8c75_1734,
+        0xbccb_e4e0,
+        0xda9f_65c1,
+        0x6c98_3098,
+        0x55dc_8713,
+        0x7962_1aec,
+        0xb46c_4dae,
+        0xd0eb_b46c,
+        0xbc83_ddfe,
+        0x0dce_c173,
+        0x8e01_2dfe,
+        0xc569_709b,
+        0x3f4c_3173,
+        0x82f4_1fc3,
+        0x675e_7713,
+        0x33b9_034e,
+        0xc7c5_0173,
+        0x72db_0c15,
+        0x7688_1dfe,
+        0xc396_1098,
+        0x7e2e_3e28,
+        0x02b7_a16d,
+        0x5de0_8984,
+        0x07c4_934d,
+        0xfde1_d2a5,
+        0xb689_8fc0,
+        0xd2da_5734,
     ];
     const SMALL: &[u8] = include_bytes!("../clips/small.h264");
     const SMALL_SIZE: (u32, u32) = (640, 1392);
-    const SMALL_SHADES: [u8; 6] = [188, 181, 174, 167, 160, 154];
+    const SMALL_SUMS: [u32; 6] = [
+        0x0793_b989,
+        0x187b_a22d,
+        0x2574_d10a,
+        0x971b_530a,
+        0xc79a_c474,
+        0x771f_5528,
+    ];
 
     /// The clips have one slice to a picture, so a picture ends after each slice.
     fn pictures(clip: &[u8]) -> Vec<Vec<u8>> {
@@ -282,34 +317,28 @@ mod tests {
         pictures
     }
 
-    fn check(frames: &[Frame], size: (u32, u32), shade: u8) {
+    fn check(frames: &[Frame], size: (u32, u32), sum: u32) {
         let [frame] = frames else {
             panic!("{} pictures came out", frames.len());
         };
         assert_eq!((frame.width, frame.height), size);
-        let (width, height) = (size.0 as usize, size.1 as usize);
-        assert_eq!(frame.data.len(), frame.stride * height * 3 / 2);
-        for (row, column) in [(0, 0), (height / 2, width / 2), (height - 1, width - 1)] {
-            let seen = frame.data[row * frame.stride + column];
-            assert!(seen.abs_diff(shade) < 2, "{seen} instead of {shade}");
-        }
-        let colour = frame.data[height * frame.stride];
-        assert!(colour.abs_diff(128) < 2, "{colour} is not grey");
+        let rows = frame.data.chunks(frame.stride);
+        assert_eq!(rows.len(), size.1 as usize * 3 / 2);
+        let mut seen = flate2::Crc::new();
+        rows.for_each(|row| seen.update(&row[..size.0 as usize]));
+        assert_eq!(seen.sum(), sum);
     }
 
     #[test]
     fn every_picture_comes_out_at_once_and_in_order() {
         let pictures = pictures(LONG);
-        assert_eq!(pictures.len(), LONG_SHADES.len());
+        assert_eq!(pictures.len(), LONG_SUMS.len());
         let mut decoder = Decoder::new().unwrap();
         let started = Instant::now();
-        for (picture, shade) in pictures.iter().zip(LONG_SHADES) {
-            check(&decoder.decode(picture).unwrap(), LONG_SIZE, shade);
+        for (picture, sum) in pictures.iter().zip(LONG_SUMS) {
+            check(&decoder.decode(picture).unwrap(), LONG_SIZE, sum);
         }
-        println!(
-            "{:?} a picture",
-            started.elapsed() / LONG_SHADES.len() as u32
-        );
+        println!("{:?} a picture", started.elapsed() / LONG_SUMS.len() as u32);
     }
 
     /// If this fails, Windows has learned to do without one of the two.
@@ -326,11 +355,11 @@ mod tests {
     fn the_size_can_change_on_the_way() {
         let mut decoder = Decoder::new().unwrap();
         for _ in 0..2 {
-            for (picture, shade) in pictures(LONG).iter().zip(LONG_SHADES).take(3) {
-                check(&decoder.decode(picture).unwrap(), LONG_SIZE, shade);
+            for (picture, sum) in pictures(LONG).iter().zip(LONG_SUMS).take(3) {
+                check(&decoder.decode(picture).unwrap(), LONG_SIZE, sum);
             }
-            for (picture, shade) in pictures(SMALL).iter().zip(SMALL_SHADES) {
-                check(&decoder.decode(picture).unwrap(), SMALL_SIZE, shade);
+            for (picture, sum) in pictures(SMALL).iter().zip(SMALL_SUMS) {
+                check(&decoder.decode(picture).unwrap(), SMALL_SIZE, sum);
             }
         }
     }
@@ -345,7 +374,7 @@ mod tests {
             check(
                 &decoder.decode(&small[0]).unwrap(),
                 SMALL_SIZE,
-                SMALL_SHADES[0],
+                SMALL_SUMS[0],
             );
         }
     }
@@ -355,8 +384,8 @@ mod tests {
         drop(Decoder::new().unwrap());
         let work = || {
             let mut decoder = Decoder::new().unwrap();
-            for (picture, shade) in pictures(SMALL).iter().zip(SMALL_SHADES) {
-                check(&decoder.decode(picture).unwrap(), SMALL_SIZE, shade);
+            for (picture, sum) in pictures(SMALL).iter().zip(SMALL_SUMS) {
+                check(&decoder.decode(picture).unwrap(), SMALL_SIZE, sum);
             }
         };
         std::thread::scope(|scope| {

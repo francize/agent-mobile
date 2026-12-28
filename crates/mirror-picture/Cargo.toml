@@ -10,3 +10,6 @@ description = "The picture of a phone on Windows. Empty on other systems, where 
 windows = { version = "0.62", features = [
     "Win32_Media_MediaFoundation", "Win32_System_Com",
 ] }
+
+[target.'cfg(windows)'.dev-dependencies]
+flate2.workspace = true

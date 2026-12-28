@@ -2076,6 +2076,7 @@ dependencies = [
 name = "mirror-picture"
 version = "0.0.2"
 dependencies = [
+ "flate2",
  "windows",
 ]
 
