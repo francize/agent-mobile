@@ -13,6 +13,8 @@ use windows::Win32::System::Com::{
 };
 use windows::core::{Error, Result};
 
+use crate::order::say_in_order;
+
 /// Of 100 ns. The decoder only wants to see time pass.
 const STEP: i64 = 10_000_000 / 60;
 
@@ -74,6 +76,10 @@ impl Decoder {
     /// Returns what can be shown now, which is that picture. After an error, or after a picture that
     /// was lost on the way, go on with a key picture.
     pub fn decode(&mut self, picture: &[u8]) -> Result<Vec<Frame>> {
+        self.feed(&say_in_order(picture))
+    }
+
+    fn feed(&mut self, picture: &[u8]) -> Result<Vec<Frame>> {
         let input = sample(picture.len())?;
         fill(&input, picture)?;
         // SAFETY: calls on live objects. The transform keeps its own reference to the input.
@@ -300,6 +306,39 @@ mod tests {
             "{:?} a picture",
             started.elapsed() / LONG_SHADES.len() as u32
         );
+    }
+
+    /// TEMPORARY: what makes the decoder wait.
+    #[test]
+    fn measure() {
+        for low in [true, false] {
+            for said in [true, false] {
+                for marked in [true, false] {
+                    let mut decoder = Decoder::open(low).unwrap();
+                    let mut counts = Vec::new();
+                    let mut late = 0;
+                    for picture in pictures(LONG) {
+                        let mut picture = if said {
+                            say_in_order(&picture)
+                        } else {
+                            picture
+                        };
+                        if marked {
+                            picture.extend([0, 0, 0, 1, 9, 0xf0]);
+                        }
+                        let count = decoder.feed(&picture).map_or(99, |frames| frames.len());
+                        counts.push(count);
+                        if count == 0 {
+                            std::thread::sleep(std::time::Duration::from_millis(60));
+                            late += usize::from(matches!(decoder.take(), Ok(Some(_))));
+                        }
+                    }
+                    println!(
+                        "MEASURE low={low} said={said} marked={marked} late={late} {counts:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
