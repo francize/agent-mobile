@@ -214,3 +214,35 @@ Repeat the count after a dependency change:
 ```bash
 cargo tree --locked -p mirror-helper -p agent-mobile-cli -e normal --target aarch64-apple-darwin --prefix none -f '{p}|{l}' | sed 's/ (\*)//' | grep . | sort -u
 ```
+
+## QuickTime USB implementation references
+
+The Windows QuickTime test uses a Rust adaptation of protocol and WinUSB handling from
+[DeviceShell](https://github.com/doplerer/DeviceShell/tree/627deac9797956621591da673df5066b902f4f51/internal/ios/quicktime)
+and [quicktime_video_hack](https://github.com/danielpaulus/quicktime_video_hack).
+The compatibility check also used local protocol fixtures from [tether](https://github.com/troymoder/tether).
+No device recordings, USB driver packages or certificates are bundled.
+
+MIT License
+
+Copyright (c) 2026 doplerer
+
+Copyright (c) 2019 danielpaulus
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

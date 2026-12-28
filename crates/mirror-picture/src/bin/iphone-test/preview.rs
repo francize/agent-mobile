@@ -128,17 +128,22 @@ fn decode(
 
 pub async fn run(mode: &str) -> Result<()> {
     match mode {
+        "8" => {
+            println!("{}", include_str!("../../../../../NOTICE.md"));
+            return Ok(());
+        }
+        "6" => return super::qt::probe().await,
         "5" => return super::screenshot::run().await,
         "4" => {
             println!("{}", probe_report().await?);
             return Ok(());
         }
-        "1" | "2" | "3" => {}
-        _ => bail!("Choose 1–5 / 请选择 1–5"),
+        "1" | "2" | "3" | "7" => {}
+        _ => bail!("Choose 1–8 / 请选择 1–8"),
     }
     let pad = mode == "3";
     let gpu = mode == "1";
-    let (tx, rx) = sync_channel(16);
+    let (tx, rx) = sync_channel(if mode == "7" { 3 } else { 16 });
     let (frames, view) = watch::channel(None);
     if !pad {
         let (raw, latest) = watch::channel(None);
@@ -152,6 +157,9 @@ pub async fn run(mode: &str) -> Result<()> {
                 eprintln!("Decode / 解码: {err:#}. Try CPU mode / 请试 CPU 模式");
             }
         });
+    }
+    if mode == "7" {
+        return super::qt::run(tx, view).await;
     }
     preview_iphone((!pad).then_some(Video(tx)), async move |phone| {
         window(phone, pad, view).await

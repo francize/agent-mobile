@@ -108,6 +108,35 @@ pub async fn record_picture(
     Ok(report)
 }
 
+/// Reserve a trusted phone before a USB mode switch. Release the guard only
+/// once the same phone has returned, before handing over to ControlSession.
+pub async fn reserve_usb_phone() -> Result<(DeviceSummary, impl Send + 'static)> {
+    let phone = describe(only_iphone().await?).await;
+    ensure!(
+        phone.trust == Trust::Trusted,
+        "Unlock and trust this computer / 请解锁并信任电脑"
+    );
+    let guard = Lease::acquire(&phone.id)
+        .map_err(Failure::from)
+        .map_err(told)?;
+    Ok((phone, guard))
+}
+
+pub async fn wait_for_usb_phone(id: &str) -> Result<()> {
+    timeout(LONG, async {
+        loop {
+            if let Ok(device) = only_iphone().await
+                && device.udid == id
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+    })
+    .await
+    .context("USB reconnect timed out / 等待手机重新连接超时")
+}
+
 /// Runs a local preview until the window closes. The window owns the HID session.
 /// The sink accepts a whole picture or returns WouldBlock to request a new key picture.
 /// With no picture sink this only identifies a trusted phone for the touch pad.

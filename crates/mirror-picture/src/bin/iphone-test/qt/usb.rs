@@ -1,0 +1,182 @@
+//! All WinUSB operations stay on one blocking worker. The main thread owns the window.
+mod device;
+use super::super::preview::{Bitmap, window};
+use super::Session;
+use anyhow::{Context, Result, bail, ensure};
+use device::Device;
+use mirror_input::{reserve_usb_phone, wait_for_usb_phone};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{SyncSender, TrySendError},
+    },
+    thread::sleep,
+    time::{Duration, Instant},
+};
+use tokio::sync::{oneshot, watch};
+
+pub(crate) async fn probe() -> Result<()> {
+    let (phone, _guard) = reserve_usb_phone().await?;
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let dev = Device::open(&phone.id, true)?;
+        if dev.active() {
+            println!("QuickTime already active / 接口已在采集模式，请先关闭其他采集程序并重新插拔");
+        } else {
+            println!("MI_02 accessible · no USB mode change / 接口可打开，未切换 USB 模式");
+        }
+        Ok(())
+    })
+    .await?
+}
+
+pub(crate) async fn run(
+    tx: SyncSender<Vec<u8>>,
+    view: watch::Receiver<Option<Arc<Bitmap>>>,
+) -> Result<()> {
+    let (phone, guard) = reserve_usb_phone().await?;
+    let serial = phone.id.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let quitting = stop.clone();
+    let (started, ready) = oneshot::channel();
+    let mut worker = tokio::task::spawn_blocking(move || capture(&serial, tx, started, &quitting));
+    let session = async move {
+        ready.await.context("QuickTime startup failed / 启动失败")?;
+        wait_for_usb_phone(&phone.id).await?;
+        drop(guard);
+        window(phone, false, view).await
+    };
+    let result = tokio::select! {
+        result=&mut worker=>return result?,
+        result=session=>result,
+        _=tokio::signal::ctrl_c()=>Ok(()),
+        _=tokio::time::sleep(Duration::from_secs(1800))=>Ok(()),
+    };
+    stop.store(true, Ordering::Release);
+    worker.await??;
+    result
+}
+
+fn wait(serial: &str, on: bool) -> Result<Device> {
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while Instant::now() < deadline {
+        sleep(Duration::from_millis(150));
+        if let Ok(d) = Device::open(serial, false)
+            && d.active() == on
+        {
+            return Ok(d);
+        }
+    }
+    bail!("MI_02 switch timeout / USB 切换超时，请重新插拔手机")
+}
+
+fn capture(
+    serial: &str,
+    tx: SyncSender<Vec<u8>>,
+    started: oneshot::Sender<()>,
+    stop: &AtomicBool,
+) -> Result<()> {
+    let dev = Device::open(serial, true)?;
+    ensure!(
+        !dev.active(),
+        "QuickTime in use / 请关闭其他采集程序并重新插拔手机"
+    );
+    println!("Switching USB · audio may be muted / 正在切换 USB，手机声音可能暂时静音");
+    // The phone disconnects during the setup transfer. Verify the new descriptor.
+    if let Err(err) = dev.switch(true) {
+        eprintln!("USB switch / USB 切换: {err:#}");
+    }
+    drop(dev);
+    let mut dev = wait(serial, true)?;
+    let mut session = Session::default();
+    let result = (|| {
+        dev.prepare()?;
+        if started.send(()).is_err() {
+            return Ok(());
+        }
+        stream(&dev, &mut session, tx, stop)
+    })();
+    if session.audio.is_some() || session.video.is_some() {
+        let _ = session.stop(|p| dev.send(p));
+        let end = Instant::now() + Duration::from_secs(2);
+        let mut buf = vec![0; 1 << 20];
+        while !session.released && Instant::now() < end {
+            let Ok(n) = dev.read(&mut buf) else { break };
+            if session
+                .push(&buf[..n], |p| dev.send(p), |_| Ok(()))
+                .is_err()
+            {
+                break;
+            }
+        }
+    }
+    let _ = dev.switch(false);
+    drop(dev);
+    let restored = wait(serial, false);
+    if restored.is_err() {
+        eprintln!("USB restore not confirmed / 未确认 USB 恢复，请重新插拔手机");
+    }
+    result?;
+    restored?;
+    println!("USB restored / USB 模式已恢复");
+    Ok(())
+}
+
+fn stream(dev: &Device, s: &mut Session, tx: SyncSender<Vec<u8>>, stop: &AtomicBool) -> Result<()> {
+    let mut buf = vec![0; 1 << 20];
+    let mut count = 0u64;
+    let mut first = Instant::now();
+    let mut heard = first;
+    let mut logged = false;
+    while !stop.load(Ordering::Acquire) {
+        let n = dev.read(&mut buf)?;
+        ensure!(
+            count != 0 || first.elapsed() < Duration::from_secs(15),
+            "QuickTime first frame timeout / 等待首帧超时"
+        );
+        if n == 0 {
+            ensure!(
+                heard.elapsed() < Duration::from_secs(30),
+                "USB silent / USB 无响应"
+            );
+            continue;
+        }
+        if !logged {
+            println!("QuickTime USB data / 已收到 USB 数据");
+            logged = true;
+        }
+        heard = Instant::now();
+        s.push(
+            &buf[..n],
+            |p| dev.send(p),
+            |mut picture| {
+                let deadline = Instant::now() + Duration::from_millis(500);
+                // The phone is pull-driven. Delay the next read instead of losing references.
+                while !stop.load(Ordering::Acquire) {
+                    match tx.try_send(picture) {
+                        Ok(()) => break,
+                        Err(TrySendError::Full(data)) => {
+                            ensure!(Instant::now() < deadline, "Decoder stalled / 解码器阻塞");
+                            picture = data;
+                            sleep(Duration::from_millis(1));
+                        }
+                        Err(TrySendError::Disconnected(_)) => bail!("Decoder exited / 解码器退出"),
+                    }
+                }
+                count += 1;
+                if count == 1 {
+                    first = Instant::now();
+                    println!("H.264 · First packet / 首个视频包");
+                }
+                if count.is_multiple_of(120) {
+                    println!(
+                        "QuickTime · {count} · capture / 采集 {:.1} fps",
+                        (count - 1) as f64 / first.elapsed().as_secs_f64()
+                    );
+                }
+                Ok(())
+            },
+        )?;
+    }
+    Ok(())
+}
