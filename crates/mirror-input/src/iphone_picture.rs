@@ -105,6 +105,57 @@ pub async fn record_picture(
     Ok(report)
 }
 
+/// Runs a local preview until the window closes. The window owns the HID session.
+/// With no picture sink this only identifies a trusted phone for the touch pad.
+pub async fn preview_iphone(
+    video: Option<impl Write>,
+    window: impl AsyncFnOnce(DeviceSummary) -> Result<()>,
+) -> Result<()> {
+    let device = only_iphone().await?;
+    let provider = provider(&device);
+    let phone = describe(device).await;
+    ensure!(
+        phone.trust == Trust::Trusted,
+        "Unlock and trust this computer in Apple Devices"
+    );
+    let Some(video) = video else {
+        return window(phone).await;
+    };
+    let lease = Lease::acquire(&phone.id)
+        .map_err(Failure::from)
+        .map_err(told)?;
+    let (adapter, services) = open_tunnel(&provider).await.map_err(told)?;
+    ensure!(
+        services.services.contains_key(SERVICE),
+        "No display service. Try touch pad mode / 无画面服务，请用触控板模式"
+    );
+    let mut tunnel = Tunnel {
+        adapter,
+        services,
+        not_alone: None,
+    };
+    let mut recorder = Recorder::new(Uuid::new_v4().as_u128() as u32);
+    let mut files = Files {
+        video,
+        packets: io::sink(),
+    };
+    let result = async {
+        let (live, _) = tunnel.start(recorder.ours()).await?;
+        drop(lease); // The control session takes ownership next.
+        tokio::select! {
+            result = window(phone) => result,
+            result = recorder.run(&live, Duration::from_secs(1800), &mut files) => result,
+            _ = tokio::signal::ctrl_c() => Ok(()),
+        }
+    }
+    .await;
+    tunnel
+        .stop()
+        .await
+        .context("Stream stop failed. Restart iPhone if camera stays black / 相机黑屏请重启手机")?;
+    result
+}
+
 /// The phone, or a test.
 trait Screen {
     type Live: Wire;

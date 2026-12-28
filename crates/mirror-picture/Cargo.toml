@@ -7,8 +7,12 @@ repository.workspace = true
 description = "The picture of a phone on Windows. Empty on other systems, where the app uses what the system has"
 
 [target.'cfg(windows)'.dependencies]
+mirror-input = { path = "../mirror-input" }
+anyhow.workspace = true
+tokio.workspace = true
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader"] }
 windows = { version = "0.62", features = [
-    "Win32_Media_MediaFoundation", "Win32_System_Com",
+    "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D", "Win32_Graphics_Dxgi",
 ] }
 
 [target.'cfg(windows)'.dev-dependencies]

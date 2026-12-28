@@ -7,12 +7,42 @@
 use std::mem::ManuallyDrop;
 use std::slice;
 
+use windows::Win32::Graphics::{Direct3D::D3D_DRIVER_TYPE_HARDWARE, Direct3D11::*};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CO_MTA_USAGE_COOKIE, CoCreateInstance, CoDecrementMTAUsage,
     CoIncrementMTAUsage,
 };
-use windows::core::{Error, Result};
+use windows::core::{Error, Interface, Result};
+
+fn attach_gpu(transform: &IMFTransform) -> Result<IMFDXGIDeviceManager> {
+    let mut device = None;
+    let mut manager = None;
+    let mut token = 0;
+    // SAFETY: the device manager holds the device and outlives the transform.
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            Default::default(),
+            D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )?;
+        let device = device.ok_or_else(Error::empty)?;
+        let _ = device
+            .cast::<ID3D11Multithread>()?
+            .SetMultithreadProtected(true);
+        MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
+        let manager = manager.ok_or_else(Error::empty)?;
+        manager.ResetDevice(&device, token)?;
+        transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
+        Ok(manager)
+    }
+}
 
 use crate::order::say_in_order;
 
@@ -38,6 +68,7 @@ pub struct Decoder {
     out: Option<IMFSample>,
     time: i64,
     // Last, because the others must be gone before it ends.
+    _manager: Option<IMFDXGIDeviceManager>,
     _system: System,
 }
 
@@ -48,11 +79,22 @@ impl Decoder {
     }
 
     fn open(low_latency: bool) -> Result<Self> {
+        Self::create(low_latency, false)
+    }
+
+    /// Requests DXVA. The driver can still choose software decoding.
+    pub fn with_gpu() -> Result<Self> {
+        Self::create(true, true)
+    }
+
+    fn create(low_latency: bool, gpu: bool) -> Result<Self> {
         let system = System::start()?;
+        let manager;
         // SAFETY: calls on objects that were just made, with constants of the system.
         let transform = unsafe {
             let transform: IMFTransform =
                 CoCreateInstance(&CLSID_MSH264DecoderMFT, None, CLSCTX_INPROC_SERVER)?;
+            manager = gpu.then(|| attach_gpu(&transform)).transpose()?;
             let settings = transform.GetAttributes()?;
             settings.SetUINT32(&CODECAPI_AVLowLatencyMode, low_latency.into())?;
             let input = MFCreateMediaType()?;
@@ -69,6 +111,7 @@ impl Decoder {
             layout,
             out: None,
             time: 0,
+            _manager: manager,
             _system: system,
         })
     }
@@ -110,26 +153,43 @@ impl Decoder {
     }
 
     fn fetch(&mut self) -> Result<Option<Frame>> {
-        let out = match &self.out {
-            Some(out) => out,
-            None => {
-                // SAFETY: a call on the live transform.
-                let size = unsafe { self.transform.GetOutputStreamInfo(0)? }.cbSize;
-                self.out.insert(sample(size as usize)?)
-            }
-        };
+        // SAFETY: the current output type is set. DXVA can supply its own samples.
+        let info = unsafe { self.transform.GetOutputStreamInfo(0)? };
+        let provided = info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 != 0;
+        if !provided && self.out.is_none() {
+            self.out = Some(sample(info.cbSize as usize)?);
+        }
         let mut buffers = [MFT_OUTPUT_DATA_BUFFER {
-            pSample: ManuallyDrop::new(Some(out.clone())),
+            pSample: ManuallyDrop::new(self.out.clone()),
             ..Default::default()
         }];
         let mut status = 0;
         // SAFETY: one buffer for the one output, and both locals outlive the call.
         let result = unsafe { self.transform.ProcessOutput(0, &mut buffers, &mut status) };
         let [buffer] = buffers;
-        drop(ManuallyDrop::into_inner(buffer.pSample));
+        let output = ManuallyDrop::into_inner(buffer.pSample);
         drop(ManuallyDrop::into_inner(buffer.pEvents));
         match result {
-            Ok(()) => self.layout.read(out).map(Some),
+            Ok(()) => {
+                let sample = output.ok_or_else(Error::empty)?;
+                if provided {
+                    // SAFETY: copy the texture to tightly packed NV12 before releasing the sample.
+                    unsafe {
+                        let buffer = sample.GetBufferByIndex(0)?.cast::<IMF2DBuffer>()?;
+                        let mut data = vec![0; buffer.GetContiguousLength()? as usize];
+                        buffer.ContiguousCopyTo(&mut data)?;
+                        let Layout { width, height, .. } = self.layout;
+                        Ok(Some(Frame {
+                            width,
+                            height,
+                            stride: width as usize,
+                            data,
+                        }))
+                    }
+                } else {
+                    self.layout.read(&sample).map(Some)
+                }
+            }
             Err(error) if error.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => Ok(None),
             Err(error) => Err(error),
         }

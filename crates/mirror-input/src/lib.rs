@@ -40,7 +40,7 @@ pub use apps::*;
 pub use developer_image::{install_image, reveal_developer_mode};
 pub use iphone_apps::IphoneApps;
 pub use iphone_eyes::IphoneEyes;
-pub use iphone_picture::record_picture;
+pub use iphone_picture::{preview_iphone, record_picture};
 pub use lane::{Picture, PictureFormat, Shown};
 pub use pair::pair;
 pub use report::probe_report;

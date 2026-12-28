@@ -1,0 +1,27 @@
+name: Windows iPhone test
+on:
+  push:
+    branches: [pub/iphone-picture]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --locked --release -p mirror-picture --bin iphone-test
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iphone-test-win-x64
+          path: target/release/iphone-test.exe
+          if-no-files-found: error
+      - run: Install-WindowsFeature Server-Media-Foundation
+      - run: cargo clippy --locked -p mirror-picture --all-targets -- -D warnings
+      - run: cargo test --locked -p mirror-picture --all-targets

@@ -257,3 +257,9 @@ gh workflow run ci.yml --ref 分支名 -f system=Windows   # 没有 Windows 电�
 | --- | --- |
 | `ci.yml` | 只能手动触发，以节省额度。平时在本机执行 `make lint test app`。在 macOS 15 和 26 上运行 lint、全部测试并打包，上传 macOS 15 上编译的 ad-hoc 签名应用。在 Windows 上只检查 helper 和解码库。用 `system` 选其中一个系统 |
 | `release.yml` | 打标签时编译 `agent-mobile` 命令行工具，作为工作流产物上传，不会创建 GitHub Release。`release_contract.rs` 会检查它的内容 |
+
+### Windows 真机验证程序
+
+在 x64 Windows 上装好 Apple 设备，解锁、信任并一次只接一部 iPhone。需要手机已开启开发者模式，并已挂载匹配的开发者磁盘镜像。程序不会自动安装镜像。运行 `cargo build --locked --release -p mirror-picture --bin iphone-test`，或下载分支构建的 `iphone-test-win-x64`，解压后双击 EXE。
+
+先用 4 检查连接。iOS 27 用 1 请求 D3D11 解码，在任务管理器观察 Video Decode，再用 2 对比 CPU。控制台时间仅含解码和画面读回。iOS 18 用 3，在空白窗口按手机屏幕相对位置点击或拖动，观察手机。模式 3 没有画面。先在竖屏的设置列表测试，看到触控已连接后再操作。没有自动滑动，也不保存画面。预览最多半小时。用 Esc 或关闭预览窗口结束，等控制台提示退出再拔线。强退可能导致手机相机黑屏，若未恢复请重启手机。

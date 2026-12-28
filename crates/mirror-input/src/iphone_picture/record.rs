@@ -29,9 +29,9 @@ pub(super) trait Wire {
 }
 
 /// `packets` keeps all that came, each with its length in front, to look again without the phone.
-pub(super) struct Files<W> {
+pub(super) struct Files<W, P = W> {
     pub video: W,
-    pub packets: W,
+    pub packets: P,
 }
 
 pub(super) struct Recorder {
@@ -97,7 +97,7 @@ impl Recorder {
         &mut self,
         wire: &impl Wire,
         length: Duration,
-        files: &mut Files<W>,
+        files: &mut Files<W, impl Write>,
     ) -> Result<()> {
         self.started = Instant::now();
         let end = self.started + length;
@@ -127,7 +127,11 @@ impl Recorder {
         }
     }
 
-    fn take<W: Write>(&mut self, datagram: &UdpDatagram, files: &mut Files<W>) -> Result<()> {
+    fn take<W: Write>(
+        &mut self,
+        datagram: &UdpDatagram,
+        files: &mut Files<W, impl Write>,
+    ) -> Result<()> {
         let bytes = &datagram.data;
         files
             .packets

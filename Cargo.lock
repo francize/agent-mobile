@@ -2076,8 +2076,12 @@ dependencies = [
 name = "mirror-picture"
 version = "0.0.2"
 dependencies = [
+ "anyhow",
  "flate2",
+ "mirror-input",
+ "tokio",
  "windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
