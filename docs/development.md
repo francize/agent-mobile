@@ -57,6 +57,27 @@ printf '{"t":"connect","udid":"demo"}\n' | cargo run -p mirror-helper -- --simul
 
 `developer image` 一行是开发者磁盘镜像的版本。27B52 和 27C47 确认可用，Xcode 16.4 自带的 16F6 不可用。下面三个服务都显示 `found` 才能触控，有一个 `MISSING` 就要挂载或更换镜像，见 [README](../README.md#开发者磁盘镜像)。报告含 UDID 的末四位，公开前请删掉。
 
+### 试录 iPhone 的画面
+
+Windows 没有 macOS 的 iPhone 采集，画面要由手机经 CoreDevice 通道发来。应用还没有用到这条路，这个命令用来弄清手机怎么回应：
+
+```bash
+cargo run -p mirror-helper -- picture ~/Desktop/iphone-picture 20   # 新文件夹，秒数可省略
+```
+
+需要 iOS 27、已信任的电脑和开发者磁盘镜像，而且只接一台 iPhone。先退出 AgentMobile。录制时手机的相机是黑的，命令结束时会停掉画面流，按 Ctrl+C 也会。报告最后一行不是 `stopped` 时，相机可能要等手机重启才恢复。
+
+| 文件 | 内容 |
+| --- | --- |
+| `report.txt` | 尺寸、帧率、丢包、第一帧和关键帧用了多久。不含设备名和 UDID |
+| `picture.h264` | 画面，可以用 ffplay 或 VLC 播放。只向手机要 H.264，见 [offer.rs](../crates/mirror-input/src/iphone_picture/offer.rs) |
+| `packets.bin` | 收到的所有数据包，不接手机也能重新分析 |
+| `answer.plist` | 手机对请求的回答 |
+
+后三个文件含有手机画面或会话信息，不要公开。
+
+### 日志
+
 诊断日志写到 stderr，级别由 `RUST_LOG` 控制。`idevice` 的 debug 日志包含配对信息，默认压在 `warn`，不要把打开后的日志贴到公开的地方。
 
 ## 单独调试 MCP

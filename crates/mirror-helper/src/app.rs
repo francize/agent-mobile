@@ -52,7 +52,7 @@ pub async fn serve(backend: Backend) -> i32 {
 
 /// The app stops the helper by closing stdin. This is for a person at a terminal.
 #[cfg(windows)]
-async fn stop_signal() {
+pub async fn stop_signal() {
     if tokio::signal::ctrl_c().await.is_err() {
         warn!("no signal handlers");
         pending().await
@@ -60,7 +60,7 @@ async fn stop_signal() {
 }
 
 #[cfg(unix)]
-async fn stop_signal() {
+pub async fn stop_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     let (Ok(mut term), Ok(mut int)) = (
         signal(SignalKind::terminate()),

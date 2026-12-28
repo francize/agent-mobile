@@ -296,7 +296,7 @@ async fn blame_developer_mode(provider: &UsbmuxdProvider, failure: Failure) -> F
     }
 }
 
-async fn explain_missing_services(provider: &UsbmuxdProvider) -> Failure {
+pub(crate) async fn explain_missing_services(provider: &UsbmuxdProvider) -> Failure {
     missing_services(&read_mounter(provider).await)
 }
 

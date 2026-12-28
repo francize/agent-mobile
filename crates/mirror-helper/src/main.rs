@@ -18,13 +18,16 @@ mod video;
 mod writer;
 
 use std::process::exit;
+use std::time::Duration;
 
 use backend::Backend;
 use mirror_input::SimOptions;
 use tracing_subscriber::EnvFilter;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const USAGE: &str = "usage: mirror-helper [--simulate | probe | --version]";
+const USAGE: &str =
+    "usage: mirror-helper [--simulate | probe | picture <new folder> [seconds] | --version]";
+const PICTURE_SECONDS: &str = "20";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -33,6 +36,8 @@ fn main() {
         [] => run(app::serve(Backend::live())),
         ["--simulate"] => run(app::serve(Backend::simulating(sim_options()))),
         ["probe"] => run(probe()),
+        ["picture", folder] => run(picture(folder, PICTURE_SECONDS)),
+        ["picture", folder, seconds] => run(picture(folder, seconds)),
         ["--version"] => println!("mirror-helper {VERSION}"),
         _ => {
             eprintln!("{USAGE}");
@@ -75,6 +80,26 @@ fn run(work: impl Future<Output = i32>) -> ! {
 /// What the connected phones offer, for a person at a terminal. Changes nothing on them.
 async fn probe() -> i32 {
     match mirror_input::probe_report().await {
+        Ok(report) => {
+            print!("{report}");
+            0
+        }
+        Err(error) => {
+            eprintln!("{error:#}");
+            1
+        }
+    }
+}
+
+/// Records what an iPhone on iOS 27 shows, for a person at a terminal. The phone's camera is black meanwhile.
+async fn picture(folder: &str, seconds: &str) -> i32 {
+    let Ok(seconds @ 1..=600) = seconds.parse() else {
+        eprintln!("seconds: 1 to 600");
+        return 2;
+    };
+    eprintln!("Recording for {seconds} seconds. Unlock the iPhone and scroll in some app.");
+    let length = Duration::from_secs(seconds);
+    match mirror_input::record_picture(folder.as_ref(), length, app::stop_signal()).await {
         Ok(report) => {
             print!("{report}");
             0
