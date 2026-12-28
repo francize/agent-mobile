@@ -1,7 +1,8 @@
 //! Media Foundation's own H.264 decoder, which runs on the processor here.
 //!
-//! Phones do not say that their pictures come in order, so a decoder that is made for films waits for
-//! several before it shows the first. Its low-latency mode is what makes it give each one at once.
+//! It is made for films and keeps pictures back. It gives each one at once only in its low-latency mode
+//! and only if the stream says that its pictures come in order, which phones do not. On Windows Server
+//! 2025 it kept 12 back with the mode alone, and 19 with the word alone.
 
 use std::mem::ManuallyDrop;
 use std::slice;
@@ -173,11 +174,14 @@ struct Layout {
 impl Layout {
     fn read(self, sample: &IMFSample) -> Result<Frame> {
         let rows = self.height as usize + self.height.div_ceil(2) as usize;
-        // SAFETY: a call on a live sample.
-        let buffer = unsafe { sample.ConvertToContiguousBuffer()? };
+        // SAFETY: the sample has the one buffer that `sample` gave it.
+        let buffer = unsafe { sample.GetBufferByIndex(0)? };
         let data = with_bytes(&buffer, |bytes| {
             bytes.get(..self.stride * rows).map(<[u8]>::to_vec)
         })?;
+        // The next picture is written behind what the buffer holds, so it must be empty again.
+        // SAFETY: no length is shorter.
+        unsafe { buffer.SetCurrentLength(0)? };
         Ok(Frame {
             width: self.width,
             height: self.height,
@@ -308,44 +312,14 @@ mod tests {
         );
     }
 
-    /// TEMPORARY: what makes the decoder wait.
+    /// If this fails, Windows has learned to do without one of the two.
     #[test]
-    fn measure() {
-        for low in [true, false] {
-            for said in [true, false] {
-                for marked in [true, false] {
-                    let mut decoder = Decoder::open(low).unwrap();
-                    let mut counts = Vec::new();
-                    let mut late = 0;
-                    for picture in pictures(LONG) {
-                        let mut picture = if said {
-                            say_in_order(&picture)
-                        } else {
-                            picture
-                        };
-                        if marked {
-                            picture.extend([0, 0, 0, 1, 9, 0xf0]);
-                        }
-                        let count = decoder.feed(&picture).map_or(99, |frames| frames.len());
-                        counts.push(count);
-                        if count == 0 {
-                            std::thread::sleep(std::time::Duration::from_millis(60));
-                            late += usize::from(matches!(decoder.take(), Ok(Some(_))));
-                        }
-                    }
-                    println!(
-                        "MEASURE low={low} said={said} marked={marked} late={late} {counts:?}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn without_the_low_latency_mode_it_would_wait() {
-        let mut decoder = Decoder::open(false).unwrap();
-        let first = decoder.decode(&pictures(LONG)[0]).unwrap();
-        assert_eq!(first.len(), 0);
+    fn it_would_wait_without_the_mode_or_without_the_word() {
+        let first = &pictures(LONG)[0];
+        let mut without_mode = Decoder::open(false).unwrap();
+        assert_eq!(without_mode.decode(first).unwrap(), []);
+        let mut without_word = Decoder::new().unwrap();
+        assert_eq!(without_word.feed(first).unwrap(), []);
     }
 
     #[test]
