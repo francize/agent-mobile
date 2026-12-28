@@ -1,6 +1,6 @@
 use super::window::Window;
 use anyhow::{Result, bail, ensure};
-use mirror_input::{ControlEvent, ControlSession, preview_iphone, probe_report};
+use mirror_input::{ControlEvent, ControlSession, DeviceSummary, preview_iphone, probe_report};
 use mirror_picture::{Decoder, Frame};
 use std::{
     io,
@@ -128,17 +128,18 @@ fn decode(
 
 pub async fn run(mode: &str) -> Result<()> {
     match mode {
+        "5" => return super::screenshot::run().await,
         "4" => {
             println!("{}", probe_report().await?);
             return Ok(());
         }
         "1" | "2" | "3" => {}
-        _ => bail!("Choose 1–4 / 请选择 1–4"),
+        _ => bail!("Choose 1–5 / 请选择 1–5"),
     }
     let pad = mode == "3";
     let gpu = mode == "1";
     let (tx, rx) = sync_channel(16);
-    let (frames, mut view) = watch::channel(None);
+    let (frames, view) = watch::channel(None);
     if !pad {
         let (raw, latest) = watch::channel(None);
         tokio::task::spawn_blocking(move || {
@@ -153,52 +154,60 @@ pub async fn run(mode: &str) -> Result<()> {
         });
     }
     preview_iphone((!pad).then_some(Video(tx)), async move |phone| {
-        println!("{} · iOS {}", phone.model, phone.os_version);
-        let (events, mut status) = mpsc::unbounded_channel();
-        let control = ControlSession::open(phone.id, events);
-        let input = control.input();
-        let mut window = Window::new(pad)?;
-        let start = Instant::now();
-        let result = loop {
-            while let Ok(event) = status.try_recv() {
-                match event {
-                    ControlEvent::Ready => {
-                        println!("Touch ready / 触控已连接");
-                        window.ready = true;
-                    }
-                    ControlEvent::Unavailable(reason, detail) => {
-                        eprintln!("Touch / 触控: {reason:?} {detail}");
-                        if pad {
-                            break;
-                        }
-                    }
-                    ControlEvent::Closed => window.ready = false,
-                    _ => {}
-                }
-            }
-            if !pad
-                && (view.has_changed().is_err()
-                    || (view.borrow().is_none() && start.elapsed().as_secs() > 20))
-            {
-                break Err(anyhow::anyhow!("No video / 无画面，请尝试 CPU 模式"));
-            }
-            if pad && !window.ready && (status.is_closed() || start.elapsed().as_secs() > 30) {
-                break Err(anyhow::anyhow!("Touch unavailable / 触控不可用"));
-            }
-            // Read the change flag and pixels together. Release the watch lock before GDI.
-            let (bitmap, changed) = {
-                let current = view.borrow_and_update();
-                (current.clone(), current.has_changed())
-            };
-            if !window.poll(&input, bitmap.as_deref(), changed) {
-                break Ok(());
-            }
-            sleep(Duration::from_millis(4)).await;
-        };
-        let _ = timeout(Duration::from_secs(3), control.close()).await;
-        result
+        window(phone, pad, view).await
     })
     .await
+}
+
+pub(super) async fn window(
+    phone: DeviceSummary,
+    pad: bool,
+    mut view: watch::Receiver<Option<Arc<Bitmap>>>,
+) -> Result<()> {
+    println!("{} · iOS {}", phone.model, phone.os_version);
+    let (events, mut status) = mpsc::unbounded_channel();
+    let control = ControlSession::open(phone.id, events);
+    let input = control.input();
+    let mut window = Window::new(pad)?;
+    let start = Instant::now();
+    let result = loop {
+        while let Ok(event) = status.try_recv() {
+            match event {
+                ControlEvent::Ready => {
+                    println!("Touch ready / 触控已连接");
+                    window.ready = true;
+                }
+                ControlEvent::Unavailable(reason, detail) => {
+                    eprintln!("Touch / 触控: {reason:?} {detail}");
+                    if pad {
+                        break;
+                    }
+                }
+                ControlEvent::Closed => window.ready = false,
+                _ => {}
+            }
+        }
+        if !pad
+            && (view.has_changed().is_err()
+                || (view.borrow().is_none() && start.elapsed().as_secs() > 20))
+        {
+            break Err(anyhow::anyhow!("No video / 无画面，请检查连接和所选模式"));
+        }
+        if pad && !window.ready && (status.is_closed() || start.elapsed().as_secs() > 30) {
+            break Err(anyhow::anyhow!("Touch unavailable / 触控不可用"));
+        }
+        // Read the change flag and pixels together. Release the watch lock before GDI.
+        let (bitmap, changed) = {
+            let current = view.borrow_and_update();
+            (current.clone(), current.has_changed())
+        };
+        if !window.poll(&input, bitmap.as_deref(), changed) {
+            break Ok(());
+        }
+        sleep(Duration::from_millis(4)).await;
+    };
+    let _ = timeout(Duration::from_secs(3), control.close()).await;
+    result
 }
 
 #[cfg(test)]

@@ -23,7 +23,7 @@ agent-mobile-core = { path = "../agent-mobile-core" }
 # `hid` lives behind `display_stream` in idevice 0.1.68.
 idevice = { version = "=0.1.68", default-features = false, features = [
     "ring", "usbmuxd", "pair", "amfi", "mobile_image_mounter", "cryptexd", "tss", "springboardservices",
-    "core_device_proxy", "tunnel_tcp_stack", "rsd", "display_stream",
+    "core_device_proxy", "tunnel_tcp_stack", "rsd", "display_stream", "dvt",
     "installation_proxy", "crashreportcopymobile",
 ] }
 # 0.1.6 can desync the tunnel when a write is cancelled and ticks every 1 ms.

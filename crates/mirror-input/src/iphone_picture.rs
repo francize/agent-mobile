@@ -7,6 +7,8 @@
 mod h264;
 mod offer;
 mod record;
+mod screenshots;
+pub use screenshots::preview_screenshots;
 pub(crate) mod swipe;
 
 use std::fs::File;
@@ -38,6 +40,7 @@ use record::{Files, Recorder, Wire};
 
 type Display = DisplayServiceClient<Stream>;
 
+pub(crate) const INSTRUMENTS: &str = "com.apple.instruments.dtservicehub";
 const SERVICE: &str = "com.apple.coredevice.displayservice";
 const MAIN_DISPLAY: i64 = 1;
 /// What Apple's own client claims to support.

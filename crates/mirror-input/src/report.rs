@@ -89,6 +89,13 @@ fn render(findings: &Findings) -> String {
     match services {
         Ok(names) => {
             line("tunnel", &format!("{} services", names.len()));
+            let instruments = names
+                .iter()
+                .any(|name| name == crate::iphone_picture::INSTRUMENTS);
+            line(
+                "Instruments",
+                if instruments { "found" } else { "unavailable" },
+            );
             for name in TOUCH_SERVICES {
                 let found = names.iter().any(|offered| offered == name);
                 line(
@@ -152,6 +159,18 @@ mod tests {
             assert!(text.contains(part), "{part} missing in {text}");
         }
         assert_eq!(text.matches("MISSING").count(), 2);
+    }
+
+    #[test]
+    fn reports_the_screenshot_transport_separately() {
+        let name = crate::iphone_picture::INSTRUMENTS;
+        let present = render(&findings(Ok(vec![name.into()])));
+        assert!(
+            present
+                .lines()
+                .any(|line| line.contains("Instruments") && line.ends_with("found"))
+        );
+        assert!(render(&findings(Ok(vec![]))).contains("unavailable"));
     }
 
     #[test]
