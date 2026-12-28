@@ -24,4 +24,6 @@ jobs:
           if-no-files-found: error
       - run: Install-WindowsFeature Server-Media-Foundation
       - run: cargo clippy --locked -p mirror-picture --all-targets -- -D warnings
-      - run: cargo test --locked -p mirror-picture --all-targets
+      # Keep independent MF scenarios isolated. The concurrency test itself
+      # still runs three simultaneous decoders. Always run the USB tests too.
+      - run: cargo test --locked -p mirror-picture --all-targets --no-fail-fast -- --test-threads=1
