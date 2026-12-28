@@ -42,7 +42,7 @@ jobs:
         shell: pwsh
         run: |
           $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-          & $compiler /nologo /codepage:65001 /target:exe /platform:x64 /optimize+ /warnaserror+ /reference:System.Management.dll /out:FilterManager.exe scripts/iphone-filter/Setup.cs
+          & $compiler /nologo /codepage:65001 /target:exe /platform:x64 /optimize+ /warnaserror+ /reference:System.Management.dll /out:FilterManager.exe .\scripts\iphone-filter\Setup.cs
           if ($LASTEXITCODE) { throw 'Compile failed' }
           ./FilterManager.exe test
           if ($LASTEXITCODE) { throw 'Tests failed' }
