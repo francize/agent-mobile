@@ -106,6 +106,7 @@ pub async fn record_picture(
 }
 
 /// Runs a local preview until the window closes. The window owns the HID session.
+/// The sink accepts a whole picture or returns WouldBlock to request a new key picture.
 /// With no picture sink this only identifies a trusted phone for the touch pad.
 pub async fn preview_iphone(
     video: Option<impl Write>,
@@ -134,7 +135,7 @@ pub async fn preview_iphone(
         services,
         not_alone: None,
     };
-    let mut recorder = Recorder::new(Uuid::new_v4().as_u128() as u32);
+    let mut recorder = Recorder::preview(Uuid::new_v4().as_u128() as u32);
     let mut files = Files {
         video,
         packets: io::sink(),

@@ -4,7 +4,10 @@ use mirror_input::{ControlEvent, ControlSession, preview_iphone, probe_report};
 use mirror_picture::{Decoder, Frame};
 use std::{
     io,
-    sync::mpsc::{Receiver, SyncSender, sync_channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
+    },
     time::{Duration, Instant},
 };
 use tokio::{
@@ -16,9 +19,15 @@ struct Video(SyncSender<Vec<u8>>);
 
 impl io::Write for Video {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.0
-            .try_send(data.to_vec())
-            .map_err(|_| io::Error::other("Decoder stopped or overloaded / 解码停止或过慢"))?;
+        self.0.try_send(data.to_vec()).map_err(|err| match err {
+            TrySendError::Full(_) => {
+                eprintln!("Queue full, requesting key frame / 队列已满，正在请求关键帧");
+                io::Error::from(io::ErrorKind::WouldBlock)
+            }
+            TrySendError::Disconnected(_) => {
+                io::Error::new(io::ErrorKind::BrokenPipe, "Decoder exited / 解码线程已退出")
+            }
+        })?;
         Ok(data.len())
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -32,7 +41,7 @@ pub struct Bitmap {
     pub pixels: Vec<u32>,
 }
 
-fn convert(f: Frame) -> Result<Bitmap> {
+fn convert(f: &Frame) -> Result<Bitmap> {
     let (w, h, s) = (f.width as usize, f.height as usize, f.stride);
     ensure!(
         w > 0
@@ -63,10 +72,28 @@ fn convert(f: Frame) -> Result<Bitmap> {
     })
 }
 
+// Colour conversion must not hold up H.264 decoding. Only decoded frames
+// are interchangeable: always convert the latest, including the last still.
+fn colours(
+    mut raw: watch::Receiver<Option<Arc<Frame>>>,
+    frames: watch::Sender<Option<Arc<Bitmap>>>,
+) -> Result<()> {
+    let runtime = tokio::runtime::Handle::current();
+    while runtime.block_on(raw.changed()).is_ok() {
+        let latest = raw.borrow_and_update().clone();
+        if let Some(frame) = latest
+            && frames.send(Some(Arc::new(convert(&frame)?))).is_err()
+        {
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn decode(
     gpu: bool,
     packets: Receiver<Vec<u8>>,
-    frames: watch::Sender<Option<Bitmap>>,
+    frames: watch::Sender<Option<Arc<Frame>>>,
 ) -> Result<()> {
     let mut decoder = if gpu {
         Decoder::with_gpu()?
@@ -91,7 +118,7 @@ fn decode(
                 );
                 last = Instant::now();
             }
-            if frames.send(Some(convert(frame)?)).is_err() {
+            if frames.send(Some(Arc::new(frame))).is_err() {
                 return Ok(());
             }
         }
@@ -113,8 +140,14 @@ pub async fn run(mode: &str) -> Result<()> {
     let (tx, rx) = sync_channel(16);
     let (frames, mut view) = watch::channel(None);
     if !pad {
+        let (raw, latest) = watch::channel(None);
+        tokio::task::spawn_blocking(move || {
+            if let Err(err) = colours(latest, frames) {
+                eprintln!("Colour conversion / 颜色转换: {err:#}");
+            }
+        });
         std::thread::spawn(move || {
-            if let Err(err) = decode(gpu, rx, frames) {
+            if let Err(err) = decode(gpu, rx, raw) {
                 eprintln!("Decode / 解码: {err:#}. Try CPU mode / 请试 CPU 模式");
             }
         });
@@ -152,8 +185,12 @@ pub async fn run(mode: &str) -> Result<()> {
             if pad && !window.ready && (status.is_closed() || start.elapsed().as_secs() > 30) {
                 break Err(anyhow::anyhow!("Touch unavailable / 触控不可用"));
             }
-            let changed = view.has_changed().unwrap_or(false);
-            if !window.poll(&input, &view.borrow_and_update(), changed) {
+            // Read the change flag and pixels together. Release the watch lock before GDI.
+            let (bitmap, changed) = {
+                let current = view.borrow_and_update();
+                (current.clone(), current.has_changed())
+            };
+            if !window.poll(&input, bitmap.as_deref(), changed) {
                 break Ok(());
             }
             sleep(Duration::from_millis(4)).await;
@@ -162,4 +199,48 @@ pub async fn run(mode: &str) -> Result<()> {
         result
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn congestion_and_decoder_exit_are_distinct() {
+        let (tx, rx) = sync_channel(1);
+        let mut sink = Video(tx);
+        sink.write_all(&[1]).unwrap();
+        assert_eq!(
+            sink.write_all(&[2]).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert_eq!(rx.try_recv().unwrap(), [1]);
+        drop(rx);
+        assert_eq!(
+            sink.write_all(&[3]).unwrap_err().kind(),
+            io::ErrorKind::BrokenPipe
+        );
+    }
+
+    #[tokio::test]
+    async fn the_last_still_is_converted_after_a_burst() {
+        let (raw, latest) = watch::channel(None);
+        let (out, view) = watch::channel(None);
+        for y in 16..=235 {
+            raw.send(Some(Arc::new(Frame {
+                width: 2,
+                height: 2,
+                stride: 2,
+                data: vec![y, y, y, y, 128, 128],
+            })))
+            .unwrap();
+        }
+        drop(raw);
+        tokio::task::spawn_blocking(move || colours(latest, out))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(view.borrow().as_ref().unwrap().pixels, [0xffffff; 4]);
+    }
 }

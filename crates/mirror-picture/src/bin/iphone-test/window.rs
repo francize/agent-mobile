@@ -73,14 +73,14 @@ impl Window {
         }
     }
 
-    pub fn poll(&mut self, input: &InputHandle, frame: &Option<Bitmap>, mut paint: bool) -> bool {
+    pub fn poll(&mut self, input: &InputHandle, frame: Option<&Bitmap>, mut paint: bool) -> bool {
         // SAFETY: all window operations run on its creating thread. GDI copies pixels synchronously.
         unsafe {
             let mut msg = MSG::default();
             let mut rect = Default::default();
             GetClientRect(self.hwnd, &mut rect);
             let (w, h) = (rect.right.max(1), rect.bottom.max(1));
-            let (fw, fh) = frame.as_ref().map_or((9, 19), |f| (f.width, f.height));
+            let (fw, fh) = frame.map_or((9, 19), |f| (f.width, f.height));
             let scale = (w as f64 / fw as f64).min(h as f64 / fh as f64);
             let (dw, dh) = if self.pad {
                 (w, h)

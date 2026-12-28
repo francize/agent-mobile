@@ -51,6 +51,8 @@ pub(super) struct Recorder {
     requests: u8,
     /// How long the phone took for the key picture that was asked for on purpose.
     trial: Trial,
+    preview: bool,
+    resync: bool,
 }
 
 /// Where the packets come from, and the last one's number.
@@ -85,6 +87,15 @@ impl Recorder {
             asked: None,
             requests: 0,
             trial: Trial::NotYet,
+            preview: false,
+            resync: false,
+        }
+    }
+
+    pub fn preview(ours: u32) -> Self {
+        Self {
+            preview: true,
+            ..Self::new(ours)
         }
     }
 
@@ -111,15 +122,21 @@ impl Recorder {
                 () = sleep_until(heard + SILENCE) => {
                     bail!("the phone has sent nothing for {} seconds", SILENCE.as_secs());
                 }
-                _ = report.tick() => self.report_back(wire).await?,
-                () = sleep_until(try_a_key_at), if self.trial == Trial::NotYet => {
+                _ = report.tick() => {
+                    self.report_back(wire).await?;
+                    // A still phone may send only reports after the last picture was dropped.
+                    if self.resync {
+                        self.ask_for_key(wire).await?;
+                    }
+                },
+                () = sleep_until(try_a_key_at), if !self.preview && self.trial == Trial::NotYet => {
                     self.trial = Trial::Asked(Instant::now());
                     self.ask_for_key(wire).await?;
                 }
                 datagram = wire.receive() => {
                     heard = Instant::now();
                     self.take(&datagram.context("the tunnel closed")?, files)?;
-                    if self.pictures > 0 && self.unpacker.needs_key() {
+                    if self.resync || (self.pictures > 0 && self.unpacker.needs_key()) {
                         self.ask_for_key(wire).await?;
                     }
                 }
@@ -149,7 +166,18 @@ impl Recorder {
         }
         self.note_phone(datagram.source_port, &packet);
         for shot in self.unpacker.push(&packet) {
-            files.video.write_all(&shot.data)?;
+            // After dropping a reference picture, only an IDR can restart the decoder.
+            if self.resync && !shot.key {
+                continue;
+            }
+            match files.video.write_all(&shot.data) {
+                Ok(()) => self.resync = false,
+                Err(err) if self.preview && err.kind() == io::ErrorKind::WouldBlock => {
+                    self.resync = true;
+                    continue;
+                }
+                Err(err) => return Err(err.into()),
+            }
             self.note_picture(&shot);
         }
         let format = self.unpacker.format();
@@ -444,6 +472,65 @@ mod tests {
             video: files.video,
             packets: files.packets,
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn preview_recovers_after_overload_even_if_the_screen_stops_moving() {
+        struct BusyOnce(Vec<Vec<u8>>, bool);
+        impl Write for BusyOnce {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                if self.0.len() == 1 && !self.1 {
+                    self.1 = true;
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+                self.0.push(data.to_vec());
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (out, inbound) = mpsc::unbounded_channel();
+        let (requests, mut asked) = mpsc::unbounded_channel();
+        let wire = FakeWire {
+            inbound: tokio::sync::Mutex::new(inbound),
+            sent: Mutex::default(),
+            requests,
+        };
+        let mut phone = FakePhone {
+            out,
+            sequence: 0,
+            time: 0,
+        };
+        phone.key();
+        phone.change();
+        phone.change();
+        let mut files = Files {
+            video: BusyOnce(Vec::new(), false),
+            packets: io::sink(),
+        };
+        let mut recorder = Recorder::preview(OURS);
+        let script = async {
+            // Ignore the first request. The timer must retry without any new pictures.
+            asked.recv().await.unwrap();
+            asked.recv().await.unwrap();
+            phone.key();
+            phone.change();
+            for _ in 0..30 {
+                sleep(Duration::from_secs(1)).await;
+                phone.sender_report();
+            }
+        };
+        tokio::select! {
+            () = script => panic!("preview did not finish"),
+            result = recorder.run(&wire, Duration::from_secs(25), &mut files) => result.unwrap(),
+        }
+        let pictures = files.video.0;
+        assert_eq!(pictures.len(), 3);
+        assert_eq!(pictures[0], pictures[1]);
+        assert_ne!(pictures[1], pictures[2]);
+        assert_eq!(recorder.requests, 2);
+        assert!(!recorder.resync);
     }
 
     #[tokio::test(start_paused = true)]
