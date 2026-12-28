@@ -444,11 +444,12 @@ mod tests {
         async fn receive(&self) -> io::Result<UdpDatagram> {
             const REPORT: [u8; 8] = [0x80, 200, 0, 1, 0, 0, 0, 7];
             let number = self.sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if number > 0 {
-                sleep(Duration::from_secs(1)).await;
-            }
+            // A closed wire stays ready even when a report tick cancels receive.
             if number > 0 && self.dies {
                 return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            if number > 0 {
+                sleep(Duration::from_secs(1)).await;
             }
             let mut picture = vec![0x80, 0x80 | offer::H264];
             picture.extend([0, 1, 0, 0, 0, 0, 0, 0, 0, 7, 0x65, 1]);

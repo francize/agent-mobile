@@ -40,7 +40,7 @@ fn matches_parent(id: &str, serial: &str) -> bool {
             .eq_ignore_ascii_case(&serial.replace('-', ""))
 }
 
-fn node(serial: &str) -> Result<String> {
+fn node(serial: &str, report: bool) -> Result<String> {
     // SAFETY: CM routines receive NUL-terminated inputs and sizes in UTF-16 code units.
     unsafe {
         let mut n = 0;
@@ -55,6 +55,40 @@ fn node(serial: &str) -> Result<String> {
             CM_Get_Device_ID_ListW(null(), buf.as_mut_ptr(), n, flags) == CR_SUCCESS,
             "USB list changed / 请重试"
         );
+        if report {
+            for id in strings(&buf) {
+                let Some((prefix, _)) = id.rsplit_once('\\') else {
+                    continue;
+                };
+                let upper = prefix.to_ascii_uppercase();
+                let Some(rest) = upper.strip_prefix(r"USB\VID_05AC&PID_") else {
+                    continue;
+                };
+                let Some(pid) = rest
+                    .get(..4)
+                    .filter(|v| v.bytes().all(|b| b.is_ascii_hexdigit()))
+                else {
+                    continue;
+                };
+                let interface = rest
+                    .get(4..)
+                    .and_then(|v| v.strip_prefix("&MI_"))
+                    .filter(|v| v.len() == 2 && v.bytes().all(|b| b.is_ascii_hexdigit()));
+                let driver = values(&format!(r"SYSTEM\CurrentControlSet\Enum\{id}"), "Service")
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| "unknown".into());
+                if let Some(mi) = interface {
+                    println!("PID_{pid} MI_{mi} · driver / 驱动 {driver}");
+                } else if rest.len() == 4 {
+                    println!(
+                        "PID_{pid} · parent match / 父设备匹配 {} · driver / 驱动 {driver}",
+                        matches_parent(&id, serial)
+                    );
+                }
+            }
+        }
+        let mut seen = false;
         for id in strings(&buf) {
             if !id
                 .to_ascii_uppercase()
@@ -62,6 +96,7 @@ fn node(serial: &str) -> Result<String> {
             {
                 continue;
             }
+            seen = true;
             let (mut child, mut parent) = (0, 0);
             let mut name = [0u16; 512];
             if CM_Locate_DevNodeW(&mut child, wide(&id).as_ptr(), 0) != CR_SUCCESS
@@ -77,6 +112,10 @@ fn node(serial: &str) -> Result<String> {
                 return Ok(id);
             }
         }
+        ensure!(
+            !seen,
+            "MI_02 found but parent unverified / 找到 MI_02，未能确认所属手机，未切换接口"
+        );
     }
     bail!("No matching MI_02 / 未发现这部手机的 MI_02 接口，请保留苹果驱动，使用模式 5")
 }
@@ -103,7 +142,7 @@ fn values(key: &str, name: &str) -> Vec<String> {
 }
 
 fn path(serial: &str, report: bool) -> Result<Vec<u16>> {
-    let id = node(serial)?;
+    let id = node(serial, report)?;
     let key = format!(r"SYSTEM\CurrentControlSet\Enum\{id}");
     let driver = values(&key, "Service")
         .into_iter()

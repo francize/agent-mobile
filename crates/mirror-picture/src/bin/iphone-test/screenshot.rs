@@ -13,18 +13,20 @@ pub(super) async fn run() -> Result<()> {
     let mut started = Instant::now();
     let mut count = 0u64;
     mirror_input::preview_screenshots(
-        async move |image| {
+        async move |image, capture| {
+            let decoding = Instant::now();
             let frame = tokio::task::spawn_blocking(move || decode(&image))
                 .await?
                 .context("Windows image decode / Windows 图片解码失败")?;
+            let decoded = decoding.elapsed();
             count += 1;
             if count == 1 {
                 println!("{}x{} · First picture / 首帧", frame.width, frame.height);
                 started = Instant::now();
             } else if count.is_multiple_of(10) {
                 println!(
-                    "{count} frames / 帧 · capture / 采集 {:.1} fps",
-                    (count - 1) as f64 / started.elapsed().as_secs_f64()
+                    "{count} frames / 帧 · capture / 采集 {:.1} fps · request / 请求 {:.1} ms · decode / 解码 {:.1} ms",
+                    (count - 1) as f64 / started.elapsed().as_secs_f64(), capture.as_secs_f64()*1000., decoded.as_secs_f64()*1000.
                 );
             }
             frames
