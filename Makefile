@@ -1,4 +1,4 @@
-NEW_CRATES := -p mirror-input -p skydive-session -p mirror-helper
+NEW_CRATES := -p mirror-input -p mirror-picture -p skydive-session -p mirror-helper
 APP := dist/AgentMobile.app
 
 .DEFAULT_GOAL := help

@@ -1,0 +1,12 @@
+[package]
+name = "mirror-picture"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+description = "The picture of a phone on Windows. Empty on other systems, where the app uses what the system has"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Media_MediaFoundation", "Win32_System_Com",
+] }

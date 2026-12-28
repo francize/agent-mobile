@@ -27,6 +27,7 @@
 | `AgentMobile` | 窗口、画布、侧栏、检查器、首次使用引导 | 设备协议 |
 | `mirror-helper` | 协议收发、会话编排、`probe` 和 `picture` 命令 | 手势语义 |
 | `mirror-input` | USB 设备发现、信任、CoreDevice 通道、触控和键盘、人与 AI 的仲裁。还有试录 iPhone 画面的代码，应用没有用到 | 画面 |
+| `mirror-picture` | 只用于 Windows：把两种手机都会发的 H.264 解成画面，用系统的 Media Foundation。目前只在处理器上解码，还没有接到界面 | 设备协议、界面 |
 | `skydive-session` | 登录、套餐额度、WebRTC、指令执行与回执、麦克风 | 具体是哪台手机。它只认识 `PhoneInput` 接口 |
 
 `agent-mobile-core` 与 `agent-mobile-cli` 是沿用的设备运行时。应用用到其中的 ADB 列表，以及读 iPhone 控件树的 Runner，见 [runner.md](runner.md)。`agent-mobile mcp` 不碰手机，只让外部 agent 连到正在运行的应用，见 [mcp.md](mcp.md)。

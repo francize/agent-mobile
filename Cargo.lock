@@ -2073,6 +2073,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mirror-picture"
+version = "0.0.2"
+dependencies = [
+ "windows",
+]
+
+[[package]]
 name = "munge"
 version = "0.4.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

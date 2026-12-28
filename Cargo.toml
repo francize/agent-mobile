@@ -4,6 +4,7 @@ members = [
     "crates/agent-mobile-core",
     "crates/agent-mobile-cli",
     "crates/mirror-input",
+    "crates/mirror-picture",
     "crates/skydive-session",
     "crates/mirror-helper",
 ]

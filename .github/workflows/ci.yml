@@ -46,14 +46,14 @@ jobs:
           path: dist/AgentMobile.zip
           if-no-files-found: error
 
-  # Only the helper so far. The app is for macOS.
+  # The helper and the decoder so far. The app is for macOS.
   windows:
     name: Helper on Windows
     if: inputs.system != 'macOS'
     runs-on: windows-2025
     timeout-minutes: 40
     env:
-      CRATES: -p mirror-input -p skydive-session -p mirror-helper
+      CRATES: -p mirror-input -p mirror-picture -p skydive-session -p mirror-helper
       # The CMake files inside audiopus_sys are older than CMake 4 accepts.
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
     defaults:
@@ -61,6 +61,10 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      # A desktop Windows has it. A server does not.
+      - name: Media Foundation
+        shell: pwsh
+        run: Install-WindowsFeature Server-Media-Foundation
       - name: Lints
         run: cargo clippy --locked $CRATES --all-targets -- -D warnings
       - name: Rust tests
