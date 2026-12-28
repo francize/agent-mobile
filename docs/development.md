@@ -284,3 +284,27 @@ gh workflow run ci.yml --ref 分支名 -f system=Windows   # 没有 Windows 电�
 模式 5 在解码当前图片时允许发出下一次截图请求，最多同时有一个请求和一个解码任务。保留 50 毫秒请求间隔下限。每十帧打印累计平均帧率和该帧请求、解码耗时。请求包含手机截图和回传，解码包含 Windows 线程调度，两项都不含窗口绘制，不能用帧间隔推断端到端延迟。
 
 模式 6 额外列出当前 Apple USB 设备的产品编号、接口编号、驱动服务和父设备匹配结果。只读检查，不打印序列号。只有目标子接口和父设备都匹配时才继续检查 WinUSB。
+
+#### USB v6 在缺少 MI_02 时尝试 QuickTime
+
+本节取代 v4 中要求预先安装 MI_02 的步骤。先保留现有 Apple 驱动，无需开启个人热点。实验只支持已信任、已解锁且父设备为 VID_05AC、PID_12A8 的单部 iPhone。不要在同步、备份或系统更新途中测试。
+
+1. 运行 **6**。只读检查父设备和当前驱动，尝试通过 USB 集线器读取当前配置编号和所有配置中的默认接口。找不到对应的集线器或权限不足时仍会尝试 WinUSB。此步骤不发送模式切换命令。
+2. 即使出现 MI_02 unavailable，若最后显示 Control ready，仍可重开程序选择 **7**。控制请求优先走可用的 MI_02，找不到时尝试同一部手机的 MI_01（WinUSB，FF/FE/02）。若打开失败，记录报错和 Windows 错误码。不要卸载苹果驱动或终止苹果进程。
+3. 模式 7 会临时断开 USB，声音可能暂时转到电脑。重连后只使用父设备匹配的独立 MI_02 或 MI_01 的 WinUSB 关联接口。只允许在接口号至少为 2、类型为 FF/2A 且具有双向批量端点时读写视频数据。程序不会用 USBMux 端点收发视频或重置其管道。
+4. 12 秒内无法打开视频接口时，再读一次配置并尝试恢复。若没有恢复，退出后拔插数据线。恢复后用模式 4 验证信任与开发者隧道。出画时验证连续滑动、静置一分钟再操作、关闭后再次连接和相机恢复。只反馈阶段、配置编号、接口、错误码和帧率，避免提供序列号或手机画面。
+
+| 切换后观察 | 含义 |
+| --- | --- |
+| No FF/2A advertised | 当前读取的配置里无默认视频接口，需结合切换错误和重连情况分析 |
+| FF/2A not selected | 手机提供视频配置，Windows 选择了其他配置 |
+| FF/2A selected 但打不开 | 需检查该接口驱动、注册路径、所属的 WinUSB 接口组和占用情况 |
+| Hub check unavailable | 配置未知，不能推断手机不支持 |
+| H.264 First packet | 已收到视频数据，另需核对窗口出画与触控 |
+
+##### 社区实现与系统限制
+
+- [quicktime_video_hack 协议记录](https://github.com/danielpaulus/quicktime_video_hack/blob/main/doc/technical_documentation.md) 和 [iPhoneMirror 协议记录](https://github.com/PainnIrene/iPhoneMirror/blob/main/docs/PROTOCOL.md) 将设备级切换、重新枚举、选择配置和读取视频分开。接口号可能复用，FF/FD 不能作为视频判据。v6 沿用原有 0x40/0x52 请求。
+- [DeviceShell](https://github.com/doplerer/DeviceShell/blob/main/docs/iphone.md) 使用独立 WinUSB 接口，启动视频后再连触控。[微软 WinUSB 文档](https://learn.microsoft.com/en-us/windows/win32/api/winusb/nf-winusb-winusb_controltransfer) 支持通过初始化句柄向设备发控制请求。借用现有 MI_01 是本项目待验证的实验，苹果进程可能占用它。共享打开标志不能保证成功。
+- [微软复合设备文档](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/selecting-the-configuration-for-a-multiple-interface--composite--usb-d) 说明 usbccgp 负责选择配置，单个子接口驱动不能重选整机配置。WinUSB 关联接口也只能访问属于同一功能的接口。程序不会写注册表强行改配置。
+- [USBMirror](https://github.com/elghifari/USBMirror) 采用父设备过滤驱动。这个方案涉及管理员授权、驱动签名、与 Apple 驱动共存和卸载回退，需独立评估。v6 不附带或安装驱动、证书或第三方运行库。社区设备上的成功案例不能替代本机验证。

@@ -19,11 +19,11 @@ use tokio::sync::{oneshot, watch};
 pub(crate) async fn probe() -> Result<()> {
     let (phone, _guard) = reserve_usb_phone().await?;
     tokio::task::spawn_blocking(move || -> Result<()> {
-        let dev = Device::open(&phone.id, true)?;
+        let dev = Device::initial(&phone.id)?;
         if dev.active() {
             println!("QuickTime already active / 接口已在采集模式，请先关闭其他采集程序并重新插拔");
         } else {
-            println!("MI_02 accessible · no USB mode change / 接口可打开，未切换 USB 模式");
+            println!("Control ready · mode 7 can try / 控制接口可用，可试模式 7，尚未切换");
         }
         Ok(())
     })
@@ -61,13 +61,16 @@ fn wait(serial: &str, on: bool) -> Result<Device> {
     let deadline = Instant::now() + Duration::from_secs(12);
     while Instant::now() < deadline {
         sleep(Duration::from_millis(150));
-        if let Ok(d) = Device::open(serial, false)
-            && d.active() == on
+        if let Ok(d) = if on {
+            Device::video(serial)
+        } else {
+            Device::control(serial, false)
+        } && d.active() == on
         {
             return Ok(d);
         }
     }
-    bail!("MI_02 switch timeout / USB 切换超时，请重新插拔手机")
+    bail!("USB timeout / 未确认目标 USB 接口，请重新插拔手机")
 }
 
 fn capture(
@@ -76,7 +79,7 @@ fn capture(
     started: oneshot::Sender<()>,
     stop: &AtomicBool,
 ) -> Result<()> {
-    let dev = Device::open(serial, true)?;
+    let dev = Device::initial(serial)?;
     ensure!(
         !dev.active(),
         "QuickTime in use / 请关闭其他采集程序并重新插拔手机"
@@ -87,7 +90,18 @@ fn capture(
         eprintln!("USB switch / USB 切换: {err:#}");
     }
     drop(dev);
-    let mut dev = wait(serial, true)?;
+    let mut dev = match wait(serial, true) {
+        Ok(video) => video,
+        Err(err) => {
+            eprintln!("No FF/2A after switch / 切换后未找到可访问的视频接口");
+            let _ = device::inspect(serial);
+            match Device::control(serial, true).and_then(|control| control.switch(false)) {
+                Ok(()) => println!("Reset requested / 已请求恢复，请重新插拔手机"),
+                Err(e) => eprintln!("Restore unavailable / 未确认恢复，请重新插拔手机 {e:#}"),
+            }
+            return Err(err);
+        }
+    };
     let mut session = Session::default();
     let result = (|| {
         dev.prepare()?;
@@ -110,7 +124,9 @@ fn capture(
             }
         }
     }
-    let _ = dev.switch(false);
+    if let Err(e) = dev.switch(false) {
+        eprintln!("Restore / 恢复请求 {e:#}");
+    }
     drop(dev);
     let restored = wait(serial, false);
     if restored.is_err() {
@@ -118,7 +134,7 @@ fn capture(
     }
     result?;
     restored?;
-    println!("USB restored / USB 模式已恢复");
+    println!("USB control reconnected / USB 控制接口已重新连接");
     Ok(())
 }
 

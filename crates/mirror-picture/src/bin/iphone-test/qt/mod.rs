@@ -1,5 +1,6 @@
 //! QuickTime USB framing and handshake. Protocol references and licenses in NOTICE.md.
 //! A packet/atom is its inclusive little-endian size, reversed FourCC, then its body.
+mod config;
 #[cfg(windows)]
 mod usb;
 mod video;

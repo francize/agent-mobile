@@ -1,4 +1,5 @@
 //! Only the matching composite child's own WinUSB interface may receive the switch request.
+mod hub;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     io,
@@ -40,7 +41,7 @@ fn matches_parent(id: &str, serial: &str) -> bool {
             .eq_ignore_ascii_case(&serial.replace('-', ""))
 }
 
-fn node(serial: &str, report: bool) -> Result<String> {
+fn ids() -> Result<Vec<u16>> {
     // SAFETY: CM routines receive NUL-terminated inputs and sizes in UTF-16 code units.
     unsafe {
         let mut n = 0;
@@ -55,48 +56,62 @@ fn node(serial: &str, report: bool) -> Result<String> {
             CM_Get_Device_ID_ListW(null(), buf.as_mut_ptr(), n, flags) == CR_SUCCESS,
             "USB list changed / 请重试"
         );
-        if report {
-            for id in strings(&buf) {
-                let Some((prefix, _)) = id.rsplit_once('\\') else {
-                    continue;
-                };
-                let upper = prefix.to_ascii_uppercase();
-                let Some(rest) = upper.strip_prefix(r"USB\VID_05AC&PID_") else {
-                    continue;
-                };
-                let Some(pid) = rest
-                    .get(..4)
-                    .filter(|v| v.bytes().all(|b| b.is_ascii_hexdigit()))
-                else {
-                    continue;
-                };
-                let interface = rest
-                    .get(4..)
-                    .and_then(|v| v.strip_prefix("&MI_"))
-                    .filter(|v| v.len() == 2 && v.bytes().all(|b| b.is_ascii_hexdigit()));
-                let driver = values(&format!(r"SYSTEM\CurrentControlSet\Enum\{id}"), "Service")
-                    .into_iter()
-                    .next()
-                    .unwrap_or_else(|| "unknown".into());
-                if let Some(mi) = interface {
-                    println!("PID_{pid} MI_{mi} · driver / 驱动 {driver}");
-                } else if rest.len() == 4 {
-                    println!(
-                        "PID_{pid} · parent match / 父设备匹配 {} · driver / 驱动 {driver}",
-                        matches_parent(&id, serial)
-                    );
-                }
-            }
+        Ok(buf)
+    }
+}
+
+pub(super) fn inspect(serial: &str) -> Result<bool> {
+    let buf = ids()?;
+    for id in strings(&buf) {
+        let Some((prefix, _)) = id.rsplit_once('\\') else {
+            continue;
+        };
+        let upper = prefix.to_ascii_uppercase();
+        let Some(rest) = upper.strip_prefix(r"USB\VID_05AC&PID_") else {
+            continue;
+        };
+        let Some(pid) = rest
+            .get(..4)
+            .filter(|v| v.bytes().all(|b| b.is_ascii_hexdigit()))
+        else {
+            continue;
+        };
+        let interface = rest
+            .get(4..)
+            .and_then(|v| v.strip_prefix("&MI_"))
+            .filter(|v| v.len() == 2 && v.bytes().all(|b| b.is_ascii_hexdigit()));
+        let driver = values(&format!(r"SYSTEM\CurrentControlSet\Enum\{id}"), "Service")
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "unknown".into());
+        if let Some(mi) = interface {
+            println!("PID_{pid} MI_{mi} · driver / 驱动 {driver}");
+        } else if rest.len() == 4 {
+            println!(
+                "PID_{pid} · parent match / 父设备匹配 {} · driver / 驱动 {driver}",
+                matches_parent(&id, serial)
+            );
         }
-        let mut seen = false;
+    }
+
+    match hub::inspect(serial, &buf) {
+        Ok(active) => Ok(active),
+        Err(e) => {
+            println!("Hub check unavailable / 无法读取集线器配置 {e:#}");
+            Ok(false)
+        }
+    }
+}
+
+fn node(serial: &str, mi: u8) -> Result<String> {
+    let buf = ids()?;
+    // SAFETY: the child ID is terminated and name is a sized UTF-16 buffer.
+    unsafe {
+        let prefix = format!(r"USB\VID_05AC&PID_12A8&MI_{mi:02X}\");
         for id in strings(&buf) {
-            if !id
-                .to_ascii_uppercase()
-                .starts_with(r"USB\VID_05AC&PID_12A8&MI_02\")
-            {
+            if !id.to_ascii_uppercase().starts_with(&prefix) {
                 continue;
             }
-            seen = true;
             let (mut child, mut parent) = (0, 0);
             let mut name = [0u16; 512];
             if CM_Locate_DevNodeW(&mut child, wide(&id).as_ptr(), 0) != CR_SUCCESS
@@ -112,12 +127,8 @@ fn node(serial: &str, report: bool) -> Result<String> {
                 return Ok(id);
             }
         }
-        ensure!(
-            !seen,
-            "MI_02 found but parent unverified / 找到 MI_02，未能确认所属手机，未切换接口"
-        );
     }
-    bail!("No matching MI_02 / 未发现这部手机的 MI_02 接口，请保留苹果驱动，使用模式 5")
+    bail!("No matching MI_{mi:02X} / 未匹配到目标手机接口 MI_{mi:02X}")
 }
 
 fn values(key: &str, name: &str) -> Vec<String> {
@@ -141,19 +152,19 @@ fn values(key: &str, name: &str) -> Vec<String> {
     strings(&buf).collect()
 }
 
-fn path(serial: &str, report: bool) -> Result<Vec<u16>> {
-    let id = node(serial, report)?;
+fn path(serial: &str, mi: u8, report: bool) -> Result<Vec<u16>> {
+    let id = node(serial, mi)?;
     let key = format!(r"SYSTEM\CurrentControlSet\Enum\{id}");
     let driver = values(&key, "Service")
         .into_iter()
         .next()
         .unwrap_or_else(|| "unknown".into());
     if report {
-        println!("MI_02 · driver / 驱动: {driver}");
+        println!("MI_{mi:02X} · driver / 驱动: {driver}");
     }
     ensure!(
         driver.eq_ignore_ascii_case("WinUSB"),
-        "MI_02 needs WinUSB / 此接口未就绪，未更改驱动，请用模式 5"
+        "MI_{mi:02X} needs WinUSB / 该接口未使用 WinUSB，未更改驱动"
     );
     let params = format!(r"{key}\Device Parameters");
     for name in ["DeviceInterfaceGUIDs", "DeviceInterfaceGUID"] {
@@ -183,12 +194,13 @@ fn path(serial: &str, report: bool) -> Result<Vec<u16>> {
             }
         }
     }
-    bail!("WinUSB interface path unavailable / 未找到 MI_02 注册的 WinUSB 接口路径")
+    bail!("WinUSB interface path unavailable / 未找到 MI_{mi:02X} 注册的 WinUSB 接口路径")
 }
 
 pub(super) struct Device {
     file: HANDLE,
     handle: WINUSB_INTERFACE_HANDLE,
+    associated: WINUSB_INTERFACE_HANDLE,
     desc: USB_INTERFACE_DESCRIPTOR,
     input: u8,
     output: u8,
@@ -198,6 +210,9 @@ impl Drop for Device {
     fn drop(&mut self) {
         // SAFETY: the handles are owned by this object and all transfers are synchronous.
         unsafe {
+            if !self.associated.is_null() {
+                WinUsb_Free(self.associated);
+            }
             if !self.handle.is_null() {
                 WinUsb_Free(self.handle);
             }
@@ -214,9 +229,94 @@ fn check(success: i32) -> io::Result<()> {
     }
 }
 
+fn is_video(d: &USB_INTERFACE_DESCRIPTOR) -> bool {
+    d.bInterfaceNumber >= 2 && d.bInterfaceClass == 0xff && d.bInterfaceSubClass == 0x2a
+}
+fn valid_control(mi: u8, d: &USB_INTERFACE_DESCRIPTOR) -> bool {
+    d.bInterfaceNumber == mi
+        && d.bInterfaceClass == 0xff
+        && match mi {
+            1 => d.bInterfaceSubClass == 0xfe && d.bInterfaceProtocol == 2,
+            2 => d.bInterfaceSubClass == 0xfd || is_video(d),
+            _ => false,
+        }
+}
 impl Device {
-    pub(super) fn open(serial: &str, report: bool) -> Result<Self> {
-        let path = path(serial, report)?;
+    pub(super) fn control(serial: &str, report: bool) -> Result<Self> {
+        match Self::open(serial, 2, report) {
+            Ok(dev) => Ok(dev),
+            Err(e) => {
+                if report {
+                    println!("MI_02 unavailable / 不可用 {e:#}");
+                }
+                let dev = Self::open(serial, 1, false).context(
+                    "MI_01 control unavailable / 控制接口无法打开，保留驱动，使用模式 5",
+                )?;
+                if report {
+                    println!("MI_01 control only / 仅用于设备控制请求");
+                }
+                Ok(dev)
+            }
+        }
+    }
+
+    pub(super) fn initial(serial: &str) -> Result<Self> {
+        ensure!(
+            !inspect(serial)?,
+            "Video configuration already active / 请先关闭其他采集程序并重新插拔"
+        );
+        let mut dev = Self::control(serial, true)?;
+        if dev.desc.bInterfaceNumber == 1 {
+            dev.find_associated();
+        }
+        Ok(dev)
+    }
+
+    pub(super) fn video(serial: &str) -> Result<Self> {
+        if let Ok(dev) = Self::open(serial, 2, false)
+            && dev.active()
+        {
+            return Ok(dev);
+        }
+        // A grouped WinUSB function may have no separate PnP node for video.
+        let mut dev = Self::open(serial, 1, false)?;
+        dev.find_associated();
+        ensure!(
+            dev.active(),
+            "No active FF/2A / 当前 USB 配置没有可访问的视频接口"
+        );
+        Ok(dev)
+    }
+
+    fn find_associated(&mut self) {
+        for index in 0..8 {
+            let mut h = null_mut();
+            // SAFETY: keep the primary handle alive, free every associated handle once.
+            unsafe {
+                if WinUsb_GetAssociatedInterface(self.handle, index, &mut h) == 0 {
+                    break;
+                }
+                let mut desc = USB_INTERFACE_DESCRIPTOR::default();
+                if WinUsb_QueryInterfaceSettings(h, 0, &mut desc) != 0 && is_video(&desc) {
+                    self.associated = h;
+                    self.desc = desc;
+                    return;
+                }
+                WinUsb_Free(h);
+            }
+        }
+    }
+
+    fn pipes(&self) -> WINUSB_INTERFACE_HANDLE {
+        if self.associated.is_null() {
+            self.handle
+        } else {
+            self.associated
+        }
+    }
+
+    fn open(serial: &str, mi: u8, report: bool) -> Result<Self> {
+        let path = path(serial, mi, report)?;
         // SAFETY: path is terminated. WinUSB requires FILE_FLAG_OVERLAPPED even for sync calls.
         unsafe {
             let file = CreateFileW(
@@ -229,25 +329,27 @@ impl Device {
                 null_mut(),
             );
             if file == INVALID_HANDLE_VALUE {
-                return Err(io::Error::last_os_error()).context("Open MI_02");
+                return Err(io::Error::last_os_error())
+                    .with_context(|| format!("Open MI_{mi:02X}"));
             }
             let mut dev = Self {
                 file,
                 handle: null_mut(),
+                associated: null_mut(),
                 desc: Default::default(),
                 input: 0,
                 output: 0,
             };
             check(WinUsb_Initialize(file, &mut dev.handle)).context("WinUSB initialize")?;
             check(WinUsb_QueryInterfaceSettings(dev.handle, 0, &mut dev.desc))
-                .context("MI_02 descriptor")?;
+                .with_context(|| format!("MI_{mi:02X} descriptor"))?;
             ensure!(
-                dev.desc.bInterfaceNumber == 2,
+                valid_control(mi, &dev.desc),
                 "Unexpected interface / 接口不匹配"
             );
             if report {
                 println!(
-                    "WinUSB OK · MI_02 · class {:02X}/{:02X}",
+                    "WinUSB OK · MI_{mi:02X} · class {:02X}/{:02X}",
                     dev.desc.bInterfaceClass, dev.desc.bInterfaceSubClass
                 );
             }
@@ -256,14 +358,14 @@ impl Device {
     }
 
     pub(super) fn active(&self) -> bool {
-        self.desc.bInterfaceClass == 0xff && self.desc.bInterfaceSubClass == 0x2a
+        is_video(&self.desc)
     }
 
     fn timeout(&self, pipe: u8, ms: u32) -> Result<()> {
         // SAFETY: the policy takes a single ULONG by address.
         unsafe {
             check(WinUsb_SetPipePolicy(
-                self.handle,
+                self.pipes(),
                 pipe,
                 PIPE_TRANSFER_TIMEOUT,
                 4,
@@ -303,7 +405,7 @@ impl Device {
         unsafe {
             for i in 0..self.desc.bNumEndpoints {
                 let mut info = WINUSB_PIPE_INFORMATION::default();
-                check(WinUsb_QueryPipe(self.handle, 0, i, &mut info))?;
+                check(WinUsb_QueryPipe(self.pipes(), 0, i, &mut info))?;
                 if info.PipeType == UsbdPipeTypeBulk {
                     if info.PipeId & 0x80 != 0 {
                         self.input = info.PipeId;
@@ -318,7 +420,7 @@ impl Device {
             );
             for pipe in [self.input, self.output] {
                 self.timeout(pipe, 500)?;
-                check(WinUsb_ResetPipe(self.handle, pipe))?;
+                check(WinUsb_ResetPipe(self.pipes(), pipe))?;
             }
         }
         println!(
@@ -333,7 +435,7 @@ impl Device {
         // SAFETY: the synchronous call borrows the entire writable buffer.
         let read = unsafe {
             check(WinUsb_ReadPipe(
-                self.handle,
+                self.pipes(),
                 self.input,
                 buf.as_mut_ptr(),
                 buf.len() as u32,
@@ -355,7 +457,7 @@ impl Device {
         // SAFETY: data stays alive until the bounded write completes.
         unsafe {
             check(WinUsb_WritePipe(
-                self.handle,
+                self.pipes(),
                 self.output,
                 data.as_ptr(),
                 data.len() as u32,
@@ -371,6 +473,28 @@ impl Device {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mux_cannot_be_used_as_video() {
+        let mut d = USB_INTERFACE_DESCRIPTOR {
+            bInterfaceNumber: 1,
+            bInterfaceClass: 255,
+            bInterfaceSubClass: 254,
+            bInterfaceProtocol: 2,
+            ..Default::default()
+        };
+        assert!(valid_control(1, &d));
+        assert!(!is_video(&d));
+        d.bInterfaceSubClass = 42;
+        assert!(!valid_control(1, &d));
+        assert!(!is_video(&d));
+        d.bInterfaceNumber = 2;
+        assert!(is_video(&d));
+        assert!(valid_control(2, &d));
+        d.bInterfaceSubClass = 253;
+        assert!(!is_video(&d));
+        d.bInterfaceClass = 2;
+        assert!(!valid_control(2, &d));
+    }
     #[test]
     fn select_only_the_intended_parent() {
         assert!(matches_parent(r"USB\VID_05AC&PID_12A8\ABC123", "abc-123"));

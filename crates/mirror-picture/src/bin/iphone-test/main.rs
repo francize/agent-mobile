@@ -11,13 +11,13 @@ mod window;
 #[tokio::main]
 async fn main() {
     println!(
-        "AgentMobile · USB v5 · Connect ONE unlocked iPhone / 只接一部已解锁的手机
+        "AgentMobile · USB v6 · Connect ONE unlocked iPhone / 只接一部已解锁的手机
 1  iOS 27 · GPU request / 尝试硬解
 2  iOS 27 · CPU
 3  Touch pad only / 仅触控板 (iOS 18 / 27)
 4  USB diagnostics / 连接诊断
 5  iOS 18 · USB live screenshots + touch / 连续截图投屏和反控（实验）
-6  QuickTime USB check · read only / 只读检查 MI_02
+6  QuickTime USB check · read only / 只读检查 USB 配置及控制接口
 7  QuickTime H.264 + touch · reconnects USB / 切换 USB，临时断开连接（实验）
 8  Third-party notices / 第三方许可
 Close the preview first to restore the camera / 请先关闭预览窗口，等待相机恢复"
