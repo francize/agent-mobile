@@ -33,6 +33,24 @@ async fn the_list_follows_the_finger_and_shows_what_is_visible() {
     assert_eq!(rows().await, ("Row 1".into(), "Row 10".into(), 10));
 }
 
+/// What `mirror-helper picture --swipe` does to the app that happens to be open.
+#[tokio::test(start_paused = true)]
+async fn the_flicks_of_a_recording_end_where_they_began_and_choose_nothing() {
+    let rig = Rig::on("", "List").await;
+    let flicks = crate::iphone_picture::swipe::flick(&rig.input);
+    tokio::pin!(flicks);
+    tokio::select! {
+        () = &mut flicks => panic!("too fast to see"),
+        () = sleep(millis(4600)) => {}
+    }
+    // Six times 0.35 of the screen, with 12.5 rows to a screen.
+    assert!(rig.shows("Row 30").await);
+    assert!(!rig.shows("Row 1").await);
+    flicks.await;
+    assert!(rig.shows("Row 1").await);
+    assert!(rig.shows("Chosen: nothing").await);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_row_is_chosen_by_a_tap_and_not_by_scrolling() {
     let rig = Rig::on("platform=android", "List").await;

@@ -7,6 +7,7 @@
 mod h264;
 mod offer;
 mod record;
+pub(crate) mod swipe;
 
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -46,16 +47,19 @@ const AUDIO_PORT: u16 = 50_000;
 const VIDEO_PORT: u16 = 50_001;
 
 /// Records the one iPhone on USB into the new folder `folder` until `length` is over or `stop` ends.
-/// Returns a report for a person.
+/// With `swipe` it also scrolls whatever is open. Returns a report for a person.
 pub async fn record_picture(
     folder: &Path,
     length: Duration,
+    swipe: bool,
     stop: impl Future<Output = ()>,
 ) -> Result<String> {
     let device = only_iphone().await?;
-    let _lease = Lease::acquire(&device.udid)
+    let lease = Lease::acquire(&device.udid)
         .map_err(Failure::from)
         .map_err(|failure| anyhow::anyhow!("{}. Quit AgentMobile first.", failure.detail))?;
+    // The touches take it for themselves.
+    let _lease = (!swipe).then_some(lease);
     let provider = provider(&device);
     let phone = describe(device).await;
     ensure!(
@@ -79,14 +83,22 @@ pub async fn record_picture(
         not_alone: None,
     };
     let mut recorder = Recorder::new(Uuid::new_v4().as_u128() as u32);
+    let mut swipes = String::from("none");
+    let stop = async {
+        tokio::select! {
+            () = stop => {}
+            () = swipe::swipe(phone.id.clone(), &mut swipes), if swipe => {}
+        }
+    };
     let mut ending = session(&mut tunnel, &mut recorder, folder, length, stop).await;
+    ending.push_str(&format!("  {:<16}{swipes}\n", "swipes"));
     if let Some(problem) = tunnel.not_alone {
         ending.push_str(&format!("  {:<16}{problem}\n", "not alone"));
     }
     // Without the name and the UDID, because people paste this into bug reports.
     let DeviceSummary {
         model, os_version, ..
-    } = phone;
+    } = &phone;
     let report = format!("{model}, iOS {os_version}\n{}{ending}", recorder.report());
     std::fs::write(folder.join("report.txt"), &report)?;
     ensure!(recorder.worked(), "no H.264 picture came\n{report}");

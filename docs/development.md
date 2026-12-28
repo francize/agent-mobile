@@ -59,10 +59,10 @@ printf '{"t":"connect","udid":"demo"}\n' | cargo run -p mirror-helper -- --simul
 
 ### 试录 iPhone 的画面
 
-Windows 没有 macOS 的 iPhone 采集，画面要由手机经 CoreDevice 通道发来。应用还没有用到这条路，这个命令用来弄清手机怎么回应：
+Windows 没有 macOS 的 iPhone 采集，画面要由手机经 CoreDevice 通道发来。应用还没有用到这条路，这个命令用来弄清手机怎么回应。加 `--swipe` 时还会上下滑动手机上正开着的界面，用来看快速运动的画质，以及没有 Mac 采集时触控是否有效：
 
 ```bash
-cargo run -p mirror-helper -- picture ~/Desktop/iphone-picture 20   # 新文件夹，秒数可省略
+cargo run -p mirror-helper -- picture --swipe ~/Desktop/iphone-picture 20   # 新文件夹，秒数可省略
 ```
 
 需要 iOS 27、已信任的电脑和开发者磁盘镜像，而且只接一台 iPhone。先退出 AgentMobile。录制时手机的相机是黑的，命令结束时会停掉画面流，按 Ctrl+C 也会。报告最后一行不是 `stopped` 时，相机可能要等手机重启才恢复。
