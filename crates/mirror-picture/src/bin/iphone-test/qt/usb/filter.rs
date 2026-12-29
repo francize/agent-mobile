@@ -2,6 +2,7 @@
 mod api;
 use super::{Transport, device, play};
 use crate::qt::config::{self, Pipes};
+use crate::qt::identity::{canonical, raw_id, same_id, shape};
 use anyhow::{Context, Result, bail, ensure};
 use api::{Api, Handle};
 use std::{
@@ -33,7 +34,8 @@ fn prerequisites(serial: &str) -> Result<()> {
 pub(super) fn probe(serial: &str) -> Result<()> {
     prerequisites(serial)?;
     let api = Api::load()?;
-    let dev = locate(&api, serial)?;
+    println!("Target UDID / 目标标识 {serial:?}");
+    let dev = locate(&api, serial, true)?;
     println!(
         "Identity matched / 手机身份匹配 · direct / 直连 {}",
         dev.owned_node.is_some()
@@ -63,26 +65,7 @@ impl Drop for Phone<'_> {
     }
 }
 
-fn same_id(raw: &[u8], expected: &str) -> bool {
-    let clean = expected.replace('-', "");
-    !clean.is_empty()
-        && clean.bytes().all(|b| b.is_ascii_hexdigit())
-        && std::str::from_utf8(raw).is_ok_and(|s| s.replace('-', "").eq_ignore_ascii_case(&clean))
-}
-
-fn raw_id(data: &[u8], expected: &str) -> bool {
-    data.len() >= 4
-        && data[0] as usize == data.len()
-        && data[1] == 3
-        && data.len().is_multiple_of(2)
-        && data[3..].iter().step_by(2).all(|&b| b == 0)
-        && same_id(
-            &data[2..].iter().step_by(2).copied().collect::<Vec<_>>(),
-            expected,
-        )
-}
-
-fn identify(dev: &Phone<'_>, serial: &str) -> Result<()> {
+fn identify(dev: &Phone<'_>, serial: &str, report: bool) -> Result<()> {
     let d = dev.descriptor(1, 0, 18)?;
     ensure!(
         d[..2] == [18, 1] && d[8..12] == [0xac, 5, 0xa8, 0x12],
@@ -92,15 +75,17 @@ fn identify(dev: &Phone<'_>, serial: &str) -> Result<()> {
     let mut id = [0u8; 256];
     // SAFETY: both calls use the live handle and bounded output buffer.
     let n = unsafe { (dev.api.string)(dev.handle, d[16].into(), id.as_mut_ptr(), id.len()) };
-    if (1..256).contains(&n) {
-        ensure!(
-            same_id(&id[..n as usize], serial),
-            "Serial mismatch / 序列号不匹配"
+    let simple = id
+        .get(..usize::try_from(n).unwrap_or(0))
+        .unwrap_or_default();
+    if report {
+        println!(
+            "DLL serial / DLL 标识 {:?} · n={n} {}",
+            String::from_utf8_lossy(simple),
+            shape(simple)
         );
-        return Ok(());
     }
-    // Some transports fail fetching the language table. Ask for the USB
-    // string directly using en-US and validate the complete UTF-16LE result.
+    // Compare the original descriptor independently of the DLL ASCII conversion.
     let mut raw = [0u8; 254];
     let m = unsafe {
         (dev.api.control)(
@@ -114,14 +99,46 @@ fn identify(dev: &Phone<'_>, serial: &str) -> Result<()> {
             1000,
         )
     };
+    let wire = raw
+        .get(..usize::try_from(m).unwrap_or(0))
+        .unwrap_or_default();
+    if report {
+        let units = wire
+            .get(2..)
+            .unwrap_or_default()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
+            .collect::<Vec<_>>();
+        println!(
+            "USB serial / USB 原始标识 {:?} · bytes={m} declared={}",
+            String::from_utf16_lossy(&units),
+            raw[0]
+        );
+    }
+    let simple_ok = same_id(simple, serial);
     ensure!(
-        (4..=254).contains(&m) && raw_id(&raw[..m as usize], serial),
-        "Serial read / 序列号读取或校验失败 simple={n} raw={m}"
+        simple_ok || canonical(simple).is_none(),
+        "Different full serial / 完整序列号不同，停止切换 ({})",
+        shape(simple)
+    );
+    ensure!(
+        if m > 0 {
+            raw_id(wire, serial)
+        } else {
+            simple_ok
+        },
+        "Serial mismatch / 序列号校验失败 expected={} simple={n} ({}) raw={m} declared={}",
+        serial.replace('-', "").len(),
+        shape(simple),
+        raw[0]
     );
     Ok(())
 }
 
-fn locate<'a>(api: &'a Api, serial: &str) -> Result<Phone<'a>> {
+fn locate<'a>(api: &'a Api, serial: &str, report: bool) -> Result<Phone<'a>> {
     ensure!(same_id(serial.as_bytes(), serial), "Invalid phone identity");
     let (mut buses, mut nodes, mut candidates) = (0, 0, 0);
     let mut last = String::from("none");
@@ -156,7 +173,7 @@ fn locate<'a>(api: &'a Api, serial: &str) -> Result<Phone<'a>> {
                     claimed: None,
                     owned_node: None,
                 };
-                match identify(&dev, serial) {
+                match identify(&dev, serial, report) {
                     Ok(()) => return Ok(dev),
                     Err(e) => last = e.to_string(),
                 }
@@ -177,7 +194,7 @@ fn locate<'a>(api: &'a Api, serial: &str) -> Result<Phone<'a>> {
             claimed: None,
             owned_node: Some(node),
         };
-        identify(&dev, serial)?;
+        identify(&dev, serial, report)?;
         Ok(dev)
     };
     direct().with_context(|| {
@@ -185,18 +202,6 @@ fn locate<'a>(api: &'a Api, serial: &str) -> Result<Phone<'a>> {
             "Filter scan / 过滤枚举 buses={buses} nodes={nodes} candidates={candidates} last={last}"
         )
     })
-}
-
-#[cfg(test)]
-#[test]
-fn identity_requires_complete_serial() {
-    let raw = [10, 3, b'a', 0, b'B', 0, b'1', 0, b'2', 0];
-    assert!(raw_id(&raw, "AB-12"));
-    assert!(!raw_id(&raw[..8], "AB-12"));
-    assert!(!raw_id(&raw, "AB13"));
-    assert!(!same_id(b"AB12", "12"));
-    assert!(!same_id(b"", "-"));
-    assert!(!raw_id(&[4, 3, b'a', 1], "A"));
 }
 
 impl Phone<'_> {
@@ -311,7 +316,7 @@ pub(super) fn capture(
 ) -> Result<()> {
     prerequisites(serial)?;
     let api = Api::load()?;
-    let dev = locate(&api, serial)?;
+    let dev = locate(&api, serial, false)?;
     let old = dev.active()?;
     ensure!(
         dev.video()?.is_none(),
@@ -327,7 +332,7 @@ pub(super) fn capture(
         let mut last = String::from("waiting");
         while Instant::now() < end && !stop.load(Ordering::Acquire) {
             sleep(Duration::from_millis(300));
-            let (mut dev, p) = match locate(&api, serial).and_then(|dev| {
+            let (mut dev, p) = match locate(&api, serial, false).and_then(|dev| {
                 let p = dev.video()?.context("FF/2A absent")?;
                 Ok((dev, p))
             }) {
@@ -354,7 +359,7 @@ pub(super) fn capture(
     let restored = (|| -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(5);
         let dev = loop {
-            match locate(&api, serial) {
+            match locate(&api, serial, false) {
                 Ok(dev) => break dev,
                 Err(e) if Instant::now() >= deadline => return Err(e),
                 Err(_) => sleep(Duration::from_millis(250)),
@@ -365,7 +370,7 @@ pub(super) fn capture(
         let end = Instant::now() + Duration::from_secs(10);
         while Instant::now() < end {
             sleep(Duration::from_millis(300));
-            if let Ok(dev) = locate(&api, serial)
+            if let Ok(dev) = locate(&api, serial, false)
                 && matches!(dev.video(), Ok(None))
             {
                 if dev.active()? != old {
