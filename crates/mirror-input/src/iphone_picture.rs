@@ -122,6 +122,21 @@ pub async fn reserve_usb_phone() -> Result<(DeviceSummary, impl Send + 'static)>
     Ok((phone, guard))
 }
 
+/// Require a live Lockdown response after switching back. A stale USBMux
+/// listing alone cannot establish that Apple has reopened the device.
+pub async fn usb_phone_responsive(id: &str) -> bool {
+    use idevice::IdeviceService;
+    timeout(Duration::from_secs(2), async {
+        let device = only_iphone().await?;
+        ensure!(device.udid == id, "USB device changed");
+        let mut client = idevice::lockdown::LockdownClient::connect(&provider(&device)).await?;
+        let value = client.get_value(Some("ProductType"), None).await?;
+        Ok::<_, anyhow::Error>(value.as_string().is_some_and(|s| !s.is_empty()))
+    })
+    .await
+    .is_ok_and(|r| matches!(r, Ok(true)))
+}
+
 pub async fn wait_for_usb_phone(id: &str) -> Result<()> {
     timeout(LONG, async {
         loop {

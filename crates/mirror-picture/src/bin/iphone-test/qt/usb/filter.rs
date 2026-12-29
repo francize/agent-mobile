@@ -273,6 +273,9 @@ impl Phone<'_> {
 }
 
 impl Transport for Phone<'_> {
+    fn first_timeout(&self) -> Duration {
+        Duration::from_secs(45)
+    }
     fn read(&self, buf: &mut [u8]) -> Result<usize> {
         let p = self.claimed.context("Video not claimed")?;
         // Bound individual reads. Session reassembles split records.
@@ -327,6 +330,9 @@ pub(super) fn capture(
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
+    println!(
+        "Keep unlocked and connected / 保持解锁和连接，若出现信任提示，请核对电脑后在手机上操作"
+    );
     dev.switch(true);
     drop(dev);
     let end = Instant::now() + Duration::from_secs(12);
@@ -354,7 +360,11 @@ pub(super) fn capture(
             ensure!(n == 0, "Video claim failed ({n})");
             println!("Video claimed / 视频接口已打开，开始读取");
             dev.claimed = Some(p);
-            return play(&dev, tx, started, stop);
+            let result = play(&dev, tx, started, stop);
+            if result.is_err() {
+                println!("Config after failure / 失败时配置 {:?}", dev.active());
+            }
+            return result;
         }
         bail!("No video interface / 未发现视频接口 {last}")
     })();

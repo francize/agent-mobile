@@ -37,6 +37,9 @@ pub(crate) async fn probe_filter() -> Result<()> {
 }
 
 trait Transport {
+    fn first_timeout(&self) -> Duration {
+        Duration::from_secs(15)
+    }
     fn read(&self, buf: &mut [u8]) -> Result<usize>;
     fn send(&self, data: &[u8]) -> Result<()>;
 }
@@ -56,6 +59,7 @@ pub(crate) async fn run(
 ) -> Result<()> {
     let (phone, guard) = reserve_usb_phone().await?;
     let serial = phone.id.clone();
+    let original = phone.id.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let quitting = stop.clone();
     let (started, ready) = oneshot::channel();
@@ -80,23 +84,43 @@ pub(crate) async fn run(
         window(phone, false, view).await
     };
     let result = tokio::select! {
-        result=&mut worker=>return result?,
-        result=session=>result,
-        _=tokio::signal::ctrl_c()=>Ok(()),
-        _=tokio::time::sleep(Duration::from_secs(1800))=>Ok(()),
+        result=&mut worker=>result?,
+        preview=async {
+            tokio::select! {
+                result=session=>result,
+                _=tokio::signal::ctrl_c()=>Ok(()),
+                _=tokio::time::sleep(Duration::from_secs(1800))=>Ok(()),
+            }
+        }=>{
+            if let Err(e)=&preview {
+                eprintln!("Preview ended / 预览结束 {e:#}");
+            } else {
+                println!("Preview stopped / 已请求结束预览");
+            }
+            stop.store(true, Ordering::Release);
+            worker.await?.and(preview)
+        }
     };
-    if let Err(e) = &result {
-        eprintln!("Preview ended / 预览结束 {e:#}");
-    } else {
-        println!("Preview stopped / 已请求结束预览");
+    if filtered {
+        println!("Checking Apple USB / 检查苹果服务能否访问原手机");
+        let connected = tokio::time::timeout(Duration::from_secs(10), async {
+            while !mirror_input::usb_phone_responsive(&original).await {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        })
+        .await
+        .is_ok();
+        if connected {
+            println!("Apple USB responsive / 原手机已响应");
+        } else {
+            eprintln!("Apple USB unavailable / 苹果服务未恢复，请退出后重新插拔原手机并检查模式 4");
+        }
     }
-    stop.store(true, Ordering::Release);
-    worker.await??;
     result
 }
 
 async fn wait_for_frame(mut view: watch::Receiver<Option<Arc<Bitmap>>>) -> Result<()> {
-    tokio::time::timeout(Duration::from_secs(22), view.wait_for(Option::is_some))
+    tokio::time::timeout(Duration::from_secs(55), view.wait_for(Option::is_some))
         .await
         .context("First decode timeout / 等待解码超时")?
         .context("Video channel closed / 首帧前视频通道关闭")?;
@@ -215,7 +239,7 @@ fn stream(
             format!("Bulk IN / 视频读取 reads={reads} writes={writes} empty={empty}")
         })?;
         ensure!(
-            count != 0 || first.elapsed() < Duration::from_secs(15),
+            count != 0 || first.elapsed() < dev.first_timeout(),
             "QuickTime first frame timeout / 等待首帧超时"
         );
         if n == 0 {
@@ -224,7 +248,7 @@ fn stream(
                 println!("Waiting for USB / 等待 USB 数据 empty={empty}");
             }
             ensure!(
-                heard.elapsed() < Duration::from_secs(30),
+                count == 0 || heard.elapsed() < Duration::from_secs(30),
                 "USB silent / USB 无响应"
             );
             continue;
