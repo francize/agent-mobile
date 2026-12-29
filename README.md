@@ -4,17 +4,19 @@
 
 # AgentMobile
 
-**在电脑上操作你的 iPhone 和 Android：用鼠标直接点，或者说一句话，让 OpenAI 的 Skydive 替你做。**
+**让 Skydive 做你的个人 AI 助手，在 Mac 上说一句话，操作 USB 连接的 iPhone 和 Android 真机。也可以用鼠标直接控制，或通过 MCP 接入 Claude Code、Codex。**
 
 支持 **iOS 18+** 和 **Android 8+**
 
-[**下载 Mac 版**](https://agentmobile.run/#download) · Windows 版即将推出 · [官网](https://agentmobile.run)
+[**下载 Mac 版**](https://agentmobile.run/zh/download/) · Windows 版即将推出 · [官网](https://agentmobile.run/zh/)
+
+[Skydive](https://agentmobile.run/zh/skydive) · [连接指南 · MCP](https://agentmobile.run/zh/mcp) · [Claude Code](https://agentmobile.run/zh/mcp/claude-code) · [Codex](https://agentmobile.run/zh/mcp/codex) · [隐私](https://agentmobile.run/zh/privacy) · [兼容性](https://agentmobile.run/zh/compatibility)
 
 **简体中文** · [English](README.en.md) · [日本語](README.ja.md)
 
-<a href="https://agentmobile.run/#films"><img src="docs/media/skydive.zh.webp" width="720" alt="左边是真机实拍，右边是同步的 AgentMobile 窗口。听到“打开备忘录，新增一条待办，提醒我下班回家路上顺路去加油”后，Skydive 打开备忘录，新建待办并写好内容"></a>
+<a href="https://agentmobile.run/zh/#films"><img src="docs/media/skydive.zh.webp" width="720" alt="左边是真机实拍，右边是同步的 AgentMobile 窗口。听到“打开备忘录，新增一条待办，提醒我下班回家路上顺路去加油”后，Skydive 打开备忘录，新建待办并写好内容"></a>
 
-<sub>左边是真机实拍，没有加速。右边按同一时间还原 AgentMobile 的窗口。<a href="https://agentmobile.run/#films">到官网听原声</a></sub>
+<sub>左边是真机实拍，没有加速。右边按同一时间还原 AgentMobile 的窗口。<a href="https://agentmobile.run/zh/#films">到官网听原声</a></sub>
 
 </div>
 
@@ -41,7 +43,7 @@
 
 ## 安装
 
-从[官网](https://agentmobile.run/#download)或 [Releases](https://github.com/francize/agent-mobile/releases) 下载对应芯片的 Mac 版：`arm64` 给 Apple 芯片，`x86_64` 给 Intel。应用还没有经过 Apple 公证，第一次打开被拦下时，到“系统设置 → 隐私与安全性”里点“仍要打开”。
+从[官网](https://agentmobile.run/zh/#download)或 [Releases](https://github.com/francize/agent-mobile/releases) 下载对应芯片的 Mac 版：`arm64` 给 Apple 芯片，`x86_64` 给 Intel。应用还没有经过 Apple 公证，第一次打开被拦下时，到“系统设置 → 隐私与安全性”里点“仍要打开”。
 
 也可以自己编译。`make run` 会先检查工具链，缺什么就给出安装命令：
 
@@ -66,7 +68,7 @@ iPhone 的图文步骤见[第一次连接 iPhone](docs/iphone-setup.md)。
 
 <div align="center">
 
-<a href="https://agentmobile.run/#agents"><img src="docs/media/claude-code.webp" width="720" alt="左边是 Claude Code，右边是 AgentMobile 里的 iPhone。收到“在我的 iPhone 上打开无边记，画一只小黄鸭陪我，下面写上‘说说你的 bug’”后，Claude Code 打开无边记，画好小黄鸭并写上字"></a>
+<a href="https://agentmobile.run/zh/#agents"><img src="docs/media/claude-code.webp" width="720" alt="左边是 Claude Code，右边是 AgentMobile 里的 iPhone。收到“在我的 iPhone 上打开无边记，画一只小黄鸭陪我，下面写上‘说说你的 bug’”后，Claude Code 打开无边记，画好小黄鸭并写上字"></a>
 
 <sub>真机 iPhone，一次录完，2 倍速。开头的授权卡片来自旧版，现在连上就能用。</sub>
 

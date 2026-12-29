@@ -4,17 +4,19 @@
 
 # AgentMobile
 
-**パソコンから iPhone や Android を操作。マウスで直接、または OpenAI の Skydive にひとこと伝えるだけ。**
+**Skydive をパーソナル AI エージェントとして使い、Mac から USB 接続の iPhone や Android を声で操作。マウスで直接操作したり、内蔵 MCP サーバーで Claude Code や Codex に接続したりできます。**
 
 **iOS 18+** と **Android 8+** に対応
 
-[**Mac 版をダウンロード**](https://agentmobile.run/#download) · Windows 版は近日公開 · [公式サイト](https://agentmobile.run)
+[**Mac 版をダウンロード**](https://agentmobile.run/ja/download/) · Windows 版は近日公開 · [公式サイト](https://agentmobile.run/ja/)
+
+[Skydive](https://agentmobile.run/ja/skydive) · [接続ガイド · MCP](https://agentmobile.run/ja/mcp) · [Claude Code](https://agentmobile.run/ja/mcp/claude-code) · [Codex](https://agentmobile.run/ja/mcp/codex) · [プライバシー](https://agentmobile.run/ja/privacy) · [対応環境](https://agentmobile.run/ja/compatibility)
 
 [简体中文](README.md) · [English](README.en.md) · **日本語**
 
-<a href="https://agentmobile.run/#films"><img src="docs/media/skydive.ja.webp" width="720" alt="左は実機の映像、右は同時に動く AgentMobile のウインドウ。「メモを開いて、仕事の帰りに給油することを追加して」と頼むと、Skydive がメモを開き、チェックリストに書き込みます"></a>
+<a href="https://agentmobile.run/ja/#films"><img src="docs/media/skydive.ja.webp" width="720" alt="左は実機の映像、右は同時に動く AgentMobile のウインドウ。「メモを開いて、仕事の帰りに給油することを追加して」と頼むと、Skydive がメモを開き、チェックリストに書き込みます"></a>
 
-<sub>左は実機の映像で、早送りはしていません。音声は中国語です。右は AgentMobile のウインドウを同じ時間に合わせて再現したものです。<a href="https://agentmobile.run/#films">公式サイトで音声つきで見る</a></sub>
+<sub>左は実機の映像で、早送りはしていません。音声は中国語です。右は AgentMobile のウインドウを同じ時間に合わせて再現したものです。<a href="https://agentmobile.run/ja/#films">公式サイトで音声つきで見る</a></sub>
 
 </div>
 
@@ -41,7 +43,7 @@ USB ケーブルでつなぎます。スマホにアプリは入れません。�
 
 ## インストール
 
-[公式サイト](https://agentmobile.run/#download)または [Releases](https://github.com/francize/agent-mobile/releases) から、お使いのチップに合う Mac 版をダウンロードします。`arm64` は Apple シリコン用、`x86_64` は Intel 用です。まだ Apple の公証を受けていないため、はじめて開くときにブロックされたら、「システム設定」→「プライバシーとセキュリティ」で「このまま開く」をクリックしてください。アプリの表示は英語と中国語です。
+[公式サイト](https://agentmobile.run/ja/#download)または [Releases](https://github.com/francize/agent-mobile/releases) から、お使いのチップに合う Mac 版をダウンロードします。`arm64` は Apple シリコン用、`x86_64` は Intel 用です。まだ Apple の公証を受けていないため、はじめて開くときにブロックされたら、「システム設定」→「プライバシーとセキュリティ」で「このまま開く」をクリックしてください。アプリの表示は英語と中国語です。
 
 自分でビルドすることもできます。`make run` は最初に必要なツールを調べ、足りないもののインストール方法を表示します。
 
@@ -66,7 +68,7 @@ iPhone の手順は画像付きで説明しています：[iPhone をはじめ�
 
 <div align="center">
 
-<a href="https://agentmobile.run/#agents"><img src="docs/media/claude-code.webp" width="720" alt="左は Claude Code、右は AgentMobile に映した iPhone。中国語で「iPhone でフリーボードを開いて、黄色いアヒルを描き、その下に『バグの話を聞かせて』と書いて」と頼むと、Claude Code がフリーボードを開き、アヒルを描いて文字を入れます"></a>
+<a href="https://agentmobile.run/ja/#agents"><img src="docs/media/claude-code.webp" width="720" alt="左は Claude Code、右は AgentMobile に映した iPhone。中国語で「iPhone でフリーボードを開いて、黄色いアヒルを描き、その下に『バグの話を聞かせて』と書いて」と頼むと、Claude Code がフリーボードを開き、アヒルを描いて文字を入れます"></a>
 
 <sub>実機の iPhone で一度に録画し、2 倍速にしています。最初に出る許可のカードは以前のバージョンのもので、今は接続するだけで使えます。</sub>
 

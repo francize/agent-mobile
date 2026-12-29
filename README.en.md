@@ -4,11 +4,13 @@
 
 # AgentMobile
 
-**Control your iPhone or Android phone from your computer. Use the mouse, or just tell OpenAI's Skydive.**
+**Use Skydive as your personal AI agent on a real iPhone or Android phone. Mirror and control it over USB on your Mac, or connect Claude Code and Codex through the built-in MCP server.**
 
 Works with **iOS 18+** and **Android 8+**
 
-[**Download for Mac**](https://agentmobile.run/#download) · Windows coming soon · [Website](https://agentmobile.run)
+[**Download for Mac**](https://agentmobile.run/download/) · Windows coming soon · [Website](https://agentmobile.run/)
+
+[Skydive](https://agentmobile.run/skydive) · [Setup · MCP](https://agentmobile.run/mcp) · [Claude Code](https://agentmobile.run/mcp/claude-code) · [Codex](https://agentmobile.run/mcp/codex) · [Privacy](https://agentmobile.run/privacy) · [Compatibility](https://agentmobile.run/compatibility)
 
 [简体中文](README.md) · **English** · [日本語](README.ja.md)
 
