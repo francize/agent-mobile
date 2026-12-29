@@ -82,8 +82,23 @@ internal sealed partial class Desktop {
             var pulse=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(25)};
             pulse.Tick+=delegate {ticks++;};
             pulse.Start();
-            Task.Delay(500).ContinueWith(t=>shell.w.Dispatcher.BeginInvoke(new Action(()=>frame.Continue=false)));
+#if FIXTURE
+            var simulated=new Backend();
+            int before=ticks;
+            var task=Task.Run(()=>simulated.Run("simulation",8,null,ready=>{
+                shell.w.Dispatcher.BeginInvoke(new Action(delegate{
+                    if(ready)simulated.Send("retry");
+                    simulated.Send("stop");
+                }));
+            }));
+#else
+            var task=Task.Delay(500);
+#endif
+            task.ContinueWith(t=>shell.w.Dispatcher.BeginInvoke(new Action(()=>frame.Continue=false)));
             Dispatcher.PushFrame(frame);pulse.Stop();
+#if FIXTURE
+            Assert(task.Result.Code==0 && task.Result.Record=="@count|0" && ticks-before>=3,"worker and stop");
+#endif
             shell.busy=false;shell.w.Close();
         }
         Assert(ticks>=4,"Dispatcher stalled");

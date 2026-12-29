@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$Worker,
     [string]$Out='dist/AgentMobile',
+    [switch]$Fixture,
     [switch]$Smoke
 )
 $ErrorActionPreference='Stop'
@@ -19,7 +20,8 @@ try {
     $icon=[byte[]](0,0,1,0,1,0,0,0,0,0,1,0,32,0)+[BitConverter]::GetBytes([int]$png.Length)+[BitConverter]::GetBytes([int]22)+$png
     [IO.File]::WriteAllBytes("$temp\AgentMobile.ico",$icon)
     $sources=(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs').FullName
-    & $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /warnaserror+ /define:DESKTOP /main:Desktop `
+    $defines=if($Fixture){"DESKTOP,FIXTURE"}else{"DESKTOP"}
+    & $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /warnaserror+ "/define:$defines" /main:Desktop `
         "/out:$dest\AgentMobile.exe" "/win32icon:$temp\AgentMobile.ico" `
         "/resource:$PSScriptRoot\Shell.xaml,Shell.xaml" "/resource:$root\docs\media\icon.png,Logo.png" `
         "/reference:$wpf\WindowsBase.dll" "/reference:$wpf\PresentationCore.dll" "/reference:$wpf\PresentationFramework.dll" `

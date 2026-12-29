@@ -172,15 +172,16 @@ internal sealed partial class Desktop {
             Status(L("Checking device…","正在检查设备…"));
             outcome=await Perform(action);
         } catch(Exception e){outcome=e.Message;}
-        finally{
+        try {
             streaming=false;stopping=false;Render();
-            if(!closing){
+            if(!closing && !Find<Border>("ToolsPanel").IsVisible){
                 if(outcome.Length>0)Status(outcome);
                 try {
                     await Scan();
                     if(outcome=="")Status(phone==null?empty.Length>0?empty:L("Waiting for an iPhone…","正在等待 iPhone…"):L("Device check complete.","设备检查完成。"));
                 }catch(Exception e){SetPhone("");Status(outcome.Length>0?outcome+"  "+e.Message:e.Message);}
             }
+        } finally {
             busy=false;
             if(closing)w.Close();
             else {Render();timer.Start();}
