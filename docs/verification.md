@@ -436,3 +436,11 @@ Windows 构建机使用模拟输入渲染中英文主窗口和设备管理页，
 本地运行 `cargo test --locked -p mirror-input -p mirror-picture --all-targets`，488 + 5 + 15 项通过。模拟 USB 设备覆盖协议 v1/v2、分包和合包、并发端口、窗口恢复、重复和缺失数据、握手中断、身份不符、非法包长、取消、关闭、非法帧及整包边界。单独检查接口描述符和不允许直连的信任错误。`make lint` 通过。
 
 以上未连接真机。Apple 通信失效后能否独占原机 MI_01、实际握手和触控、未配置 MI_02 的投屏、退出恢复及模式 17 回退仍需人工验证。见[测试步骤](windows-iphone.md#真机验收)。
+
+### Windows AgentMobile.exe 0.11.0 内置 A/B 对比
+
+Windows 发布包取自 `f5faaa4` 的[构建任务](https://github.com/francize/agent-mobile/actions/runs/52552405270)。上游签名与哈希检查、模拟驱动管理、模拟后台进程和桌面界面检查通过。核对了下载产物的 SHA-256、压缩包目录、内置文件清单和工作进程关联。未安装驱动。同次 Windows 构建通过 Clippy 和 42 项 Rust 测试，两个任务均成功。
+
+本地运行 `make lint` 和 `cargo test --locked -p mirror-input -p mirror-picture --all-targets`，Rust 测试 488 + 5 + 15 项通过。用模拟采样构造 iOS 18 和 27 各两组共六轮，包含两次失败。另用 `python3 -B -m unittest scripts/test_compare_iphone.py` 检查移动中零绘制、静止一分钟、CPU 读数、重复标注、恢复耗时、触控失败但进程正常退出及记录中断。
+
+两组均为 AgentMobile 内置实现。未运行 Mirract 客户端。iOS 18 和 27 的四组真机结果、第二部手机的驱动准备与撤销、实际通信通道、连续触控、信任弹窗和重进均待人工验证。操作和测量口径见[对比步骤](windows-iphone.md#真机验收)。

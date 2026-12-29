@@ -76,3 +76,9 @@ B 对应后台模式 18。无需撤销已有的 MI_02 绑定。已有绑定的�
 - video_independent、video_parent、video_display 标记实际视频路径。B 在 apple_selected 或 rust_handshake 后需检查 touch_ready，rust_attempt 只说明尝试。touch_offline、touch_failed、touch_retry 反映中断和重试。usb_config 依次为活动配置、目标配置、视频接口号、IN 和 OUT 地址，使用十进制。release 表示收到的确认数和期望数。
 - preview_end、touch_released、restore_begin、restore_natural、restored、cycle_attempt、apple_restored 与 exit 分别描述退出阶段。same_ready 是退出后复查发现同一台手机且具备触控条件，不能证明下一次实际操作成功。缺少 exit 的异常中断记录须单列。exit 返回 0 时也需要检查触控和画面是否成功。
 - feedback 是选填实测结果，重复标注取最后一条。三项用斜线分隔。第一项 0 未知、1 跟手、2 延迟、3 不可用。第二项 0 未知、1 无信任弹框、2 有弹框。第三项 0 未知、1 重进正常、2 重进异常。
+
+### 收到 CSV 后复核
+
+可在分析电脑用 `python3 scripts/compare-iphone.py <文件路径>` 生成 JSON 汇总。脚本不联网，测试者只需通过应用导出 CSV。按应用版本、机型、iOS 完整版本和组别分开，输出每轮详情及各项有效样本数和中位数。相同机型和版本的多部手机无法从脱敏日志区分，建议分批导出。
+
+滑动窗口选取当秒有按住鼠标移动的区间，把其绘制数之和除以实际秒数之和。没有移动的静置和恢复区间不会拉低此指标，有移动但零刷新仍参与。首个间隔可能跨过静止期。motion_worker_cpu_cores 用相邻两次有效采样的后台 CPU 增量除以桌面经过时间，1 表示占满一个逻辑核，首次采样和缺失读数不计。统计量的样本数可能不同，请同时检查失败轮次、CPU、画面尺寸、手工标注和实际通道。exit_zero 只代表进程返回码。未检测到真实点击效果时不做反控成功结论。
