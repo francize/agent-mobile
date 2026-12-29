@@ -19,6 +19,7 @@ use tokio::sync::{oneshot, watch};
 
 pub(crate) async fn probe() -> Result<()> {
     let (phone, _guard) = reserve_usb_phone().await?;
+    crate::desktop::check(&phone.id)?;
     tokio::task::spawn_blocking(move || -> Result<()> {
         let dev = Device::initial(&phone.id)?;
         if dev.active() {
@@ -31,8 +32,17 @@ pub(crate) async fn probe() -> Result<()> {
     .await?
 }
 
+pub(crate) fn filter_status(serial: &str) -> &'static str {
+    match device::filter_present(serial) {
+        Ok(false) => "absent",
+        Ok(true) if filter::prerequisites(serial).is_ok() => "ready",
+        Ok(true) => "invalid",
+        Err(_) => "unknown",
+    }
+}
 pub(crate) async fn probe_filter() -> Result<()> {
     let (phone, _guard) = reserve_usb_phone().await?;
+    crate::desktop::check(&phone.id)?;
     tokio::task::spawn_blocking(move || filter::probe(&phone.id)).await?
 }
 
@@ -94,24 +104,30 @@ pub(crate) fn bind(remove: bool) -> Result<()> {
 
 pub(crate) async fn maintenance() -> Result<()> {
     let (phone, _guard) = reserve_usb_phone().await?;
+    crate::desktop::check(&phone.id)?;
     ensure!(
         phone.os_version.starts_with("18."),
         "Only iOS 18 / 仅适用 iOS 18"
     );
     let stop = Arc::new(AtomicBool::new(false));
     let quitting = stop.clone();
+    let original = phone.id.clone();
     let mut worker = tokio::task::spawn_blocking(move || {
         let (tx, _rx) = std::sync::mpsc::sync_channel(1);
         let (started, _ready) = oneshot::channel();
         filter::capture(&phone.id, tx, started, &quitting, filter::Action::Hold)
     });
-    tokio::select! {
+    let result = tokio::select! {
         result=&mut worker=>result?,
-        _=tokio::signal::ctrl_c()=>{
+        _=crate::desktop::interrupted()=>{
             stop.store(true,Ordering::Release);
             worker.await?
         }
+    };
+    if result.is_ok() && crate::desktop::enabled() && !apple_ready(&original, 10).await {
+        restore_apple(&original).await;
     }
+    result
 }
 
 pub(crate) async fn run(
@@ -128,6 +144,7 @@ pub(crate) async fn run(
     };
     let diagnose = action != filter::Action::Normal;
     let (phone, guard) = reserve_usb_phone().await?;
+    crate::desktop::check(&phone.id)?;
     if action == filter::Action::Independent {
         ensure!(
             phone.os_version.starts_with("18."),
@@ -189,7 +206,7 @@ pub(crate) async fn run(
         preview=async {
             tokio::select! {
                 result=session=>result,
-                _=tokio::signal::ctrl_c()=>Ok(()),
+                _=crate::desktop::interrupted()=>Ok(()),
                 _=tokio::time::sleep(Duration::from_secs(1800))=>Ok(()),
             }
         }=>{
@@ -206,26 +223,39 @@ pub(crate) async fn run(
         println!("Checking Apple USB / 检查苹果服务能否访问原手机");
         let connected = apple_ready(&original, 10).await
             || (recover && result.is_ok() && recover_mux(&original, &permission).await);
-        let connected =
-            if !connected && diagnose && result.is_ok() && decoded.load(Ordering::Acquire) {
-                let id = original.clone();
-                match tokio::task::spawn_blocking(move || filter::cycle_original(&id)).await? {
-                    Ok(()) => apple_ready(&original, 20).await,
-                    Err(error) => {
-                        eprintln!("USB replug / 模拟拔插未确认 {error:#}");
-                        apple_ready(&original, 5).await
-                    }
-                }
-            } else {
-                connected
-            };
         if connected {
             println!("Apple USB responsive / 原手机已响应");
+        } else if diagnose
+            && result.is_ok()
+            && (decoded.load(Ordering::Acquire) || crate::desktop::enabled())
+        {
+            restore_apple(&original).await;
         } else {
-            eprintln!("Apple USB unavailable / 苹果服务未恢复，请退出后重新插拔原手机并检查模式 4");
+            eprintln!("Apple USB unavailable / 苹果服务未恢复，请退出后重新插拔原手机");
         }
     }
     result
+}
+
+async fn restore_apple(original: &str) {
+    let connected = {
+        let id = original.to_owned();
+        match tokio::task::spawn_blocking(move || filter::cycle_original(&id))
+            .await
+            .unwrap_or_else(|e| Err(e.into()))
+        {
+            Ok(()) => apple_ready(original, 20).await,
+            Err(error) => {
+                eprintln!("USB replug / 模拟拔插未确认 {error:#}");
+                apple_ready(original, 5).await
+            }
+        }
+    };
+    if connected {
+        println!("Apple USB responsive / 原手机已响应");
+    } else {
+        eprintln!("Apple USB unavailable / 苹果服务未恢复，请退出后重新插拔原手机并检查模式 4");
+    }
 }
 
 async fn wait_for_frame(mut view: watch::Receiver<Option<Arc<Bitmap>>>) -> Result<()> {

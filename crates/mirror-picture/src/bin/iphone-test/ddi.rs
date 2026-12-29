@@ -4,7 +4,8 @@ use mirror_input::{install_image, reserve_usb_phone, usb_touch_state};
 use sha2::{Digest, Sha256};
 use std::{ffi::OsString, io::Read, path::Path, time::Duration};
 
-const ORIGIN: &str = "https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/ddi-27C47.1/PersonalizedImages/Xcode_iOS_DDI_Personalized";
+const ORIGIN: &str =
+    "https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/ddi-27C47.1/PersonalizedImages";
 // Keep in sync with DeveloperImage.swift, personalized form.
 const FILES: [(&str, usize, &str); 3] = [
     (
@@ -23,6 +24,38 @@ const FILES: [(&str, usize, &str); 3] = [
         "90e3ceb3dfb331f1336a8825a033057ca9472ed7a327bb9aedf86caf734bc51e",
     ),
 ];
+
+const CRYPTEX: [(&str, usize, &str); 5] = [
+    (
+        "BuildManifest.plist",
+        804_097,
+        "82dfaea6380c3c4e4c9f2d367b0f8524d3ccf3669ad5ce7d4a4f84b9daed61cb",
+    ),
+    (
+        "Image.dmg.cryptex_info",
+        428,
+        "d4cc2a0ac05e7df055e508a121188f046e0c811fb51df3196b47fa6d27631dfc",
+    ),
+    (
+        "Image.dmg.root_hash",
+        229,
+        "757685da3dbc0d572682359ae9fb6ddcc53bf46f9af178359d55a03c6d40f500",
+    ),
+    (
+        "Image.dmg.trustcache",
+        1_983,
+        "d679b8aba65c3b38a0effb50c6e64865bcf83501bf614e212bd1343731b540ba",
+    ),
+    (
+        "Image.dmg",
+        19_717_632,
+        "e4b0de4bdf85edaacd01da60813e19aace08c727acb4ceb0e5309c7a3d2d8cea",
+    ),
+];
+
+fn files(cryptex: bool) -> &'static [(&'static str, usize, &'static str)] {
+    if cryptex { &CRYPTEX } else { &FILES }
+}
 
 fn verify(bytes: &[u8], size: usize, hash: &str) -> bool {
     bytes.len() == size && format!("{:x}", Sha256::digest(bytes)) == hash
@@ -116,36 +149,74 @@ async fn run(local: Option<tempfile::TempDir>, allow_apple: bool) -> Result<()> 
     super::confirm("MOUNT")?;
     let dir = match local {
         Some(dir) => dir,
-        None => download().await?,
+        None => download(false).await?,
     };
+    apply(&phone.id, guard, dir, allow_apple).await
+}
+
+/// The desktop confirms download and signing independently. Both sources
+/// end in a private directory containing only the pinned, verified bytes.
+pub(super) async fn desktop(source: Option<&Path>, allow_apple: bool, major: u32) -> Result<()> {
+    let (phone, guard) = reserve_usb_phone().await?;
+    super::desktop::check(&phone.id)?;
+    ensure!(
+        matches!(major, 18 | 27) && phone.os_version.starts_with(&format!("{major}.")),
+        "iOS changed / 系统版本变化"
+    );
+    let cryptex = major == 27;
+    ensure!(
+        !cryptex || allow_apple,
+        "Apple signing required / iOS 27 需要苹果签名"
+    );
     ensure!(!usb_touch_state(&phone.id).await?, "Already ready / 已就绪");
+    let dir = if let Some(path) = source {
+        let dir = tempfile::tempdir()?;
+        copy_verified(path, dir.path(), files(cryptex))?;
+        dir
+    } else {
+        tokio::time::timeout(Duration::from_secs(240), download(cryptex))
+            .await
+            .context("Download timed out / 下载超时")??
+    };
+    apply(&phone.id, guard, dir, allow_apple).await
+}
+
+async fn apply(
+    id: &str,
+    guard: impl Send,
+    dir: tempfile::TempDir,
+    allow_apple: bool,
+) -> Result<()> {
+    ensure!(!usb_touch_state(id).await?, "Already ready / 已就绪");
     drop(guard);
     println!("Mounting / 正在挂载");
-    tokio::time::timeout(
-        Duration::from_secs(180),
-        async {
-            if allow_apple {install_image(&phone.id, dir.path(), false).await}
-            else {mirror_input::install_cached_image(&phone.id,dir.path()).await}
-        },
-    )
+    let result = tokio::time::timeout(Duration::from_secs(180), async {
+        if allow_apple {
+            install_image(id, dir.path(), false).await
+        } else {
+            mirror_input::install_cached_image(id, dir.path()).await
+        }
+    })
     .await
-    .context("Mount timeout / 挂载超时，请检查模式 4")?
-    .map_err(|e| match e {
-        mirror_input::SetupError::Signing if !allow_apple => anyhow::anyhow!("Offline ticket unavailable / 未取得手机缓存签名。允许访问苹果签名服务时可加 --allow-apple 重试"),
-        _=>anyhow::anyhow!("Mount / 挂载失败 {e:?}")
-    })?;
-    ensure!(
-        usb_touch_state(&phone.id).await?,
-        "Check mode 4 / 请检查模式 4"
-    );
-    println!("Touch services found / 已确认触控服务，请测试模式 3");
+    .context("Mount timeout / 挂载超时，请检查连接")?;
+    if let Err(e) = result {
+        if matches!(e, mirror_input::SetupError::Signing) && !allow_apple {
+            println!("@ticket");
+            anyhow::bail!(
+                "Offline ticket unavailable / 未取得手机缓存签名。允许访问苹果签名服务时可加 --allow-apple 重试"
+            );
+        }
+        anyhow::bail!("Mount / 挂载失败 {e:?}");
+    }
+    ensure!(usb_touch_state(id).await?, "Check USB / 请检查连接");
+    println!("Touch services found / 已确认触控服务");
     Ok(())
 }
 
 #[test]
 fn files_are_pinned_and_truncation_is_rejected() {
     let swift = include_str!("../../../../../app/Sources/MirrorKit/DeveloperImage.swift");
-    for (name, size, hash) in FILES {
+    for &(name, size, hash) in FILES.iter().chain(&CRYPTEX) {
         assert!(swift.lines().any(|s| s.contains(name)
             && s.contains(hash)
             && s.replace('_', "").contains(&size.to_string())));
@@ -154,17 +225,22 @@ fn files_are_pinned_and_truncation_is_rejected() {
     }
 }
 
-async fn download() -> Result<tempfile::TempDir> {
+async fn download(cryptex: bool) -> Result<tempfile::TempDir> {
     let dir = tempfile::tempdir()?;
     let client = reqwest::Client::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(240))
         .build()?;
-    for (name, size, hash) in FILES {
+    let folder = if cryptex {
+        "Xcode_iOS_DDI_Cryptex"
+    } else {
+        "Xcode_iOS_DDI_Personalized"
+    };
+    for &(name, size, hash) in files(cryptex) {
         println!("Download / 下载 {name}");
         let mut response = client
-            .get(format!("{ORIGIN}/{name}"))
+            .get(format!("{ORIGIN}/{folder}/{name}"))
             .send()
             .await?
             .error_for_status()?;

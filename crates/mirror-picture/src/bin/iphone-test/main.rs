@@ -1,4 +1,6 @@
 #[cfg(windows)]
+mod desktop;
+#[cfg(windows)]
 mod preview;
 #[cfg(any(test, windows))]
 mod qt;
@@ -12,7 +14,12 @@ mod window;
 async fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if !args.is_empty() {
-        if let Err(error) = ddi::command(&args).await {
+        let result = if args[0] == "--desktop" {
+            desktop::run(&args[1..]).await
+        } else {
+            ddi::command(&args).await
+        };
+        if let Err(error) = result {
             eprintln!("Error / 出错 {error:#}");
             std::process::exit(1);
         }
@@ -58,6 +65,9 @@ fn main() {
 mod ddi;
 #[cfg(windows)]
 fn confirm(word: &str) -> anyhow::Result<()> {
+    if desktop::enabled() {
+        return desktop::confirm(word);
+    }
     println!("Type {word} to proceed, anything else cancels / 输入 {word} 继续，其他输入取消");
     let mut line = String::new();
     std::io::stdin().read_line(&mut line)?;

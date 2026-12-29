@@ -46,7 +46,7 @@ pub use iphone_picture::{
 };
 pub use lane::{Picture, PictureFormat, Shown};
 pub use pair::pair;
-pub use report::probe_report;
+pub use report::{UsbStatus, connected_iphones, inspect_iphone, probe_report};
 pub use session::{ControlEvent, ControlSession, InputHandle};
 pub use sim::{SimOptions, SimPhone};
 pub use tree::*;

@@ -15,7 +15,7 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-fn prerequisites(serial: &str) -> Result<()> {
+pub(super) fn prerequisites(serial: &str) -> Result<()> {
     let installed = device::filter_present(serial)?;
     println!("Parent libusb0 / 父设备过滤驱动 {installed}");
     let driver = api::driver_verified();
@@ -495,10 +495,18 @@ pub(super) fn capture(
                     return Ok(());
                 }
                 if action == Action::Hold {
-                    if let Err(e) = device::binding::inspect(serial) {
-                        eprintln!("Candidate check / 候选检查 {e:#}");
-                    }
+                    let bound = match device::binding::inspect(serial) {
+                        Ok(bound) => bound,
+                        Err(e) if crate::desktop::enabled() => return Err(e),
+                        Err(e) => {
+                            eprintln!("Candidate check / 候选检查 {e:#}");
+                            false
+                        }
+                    };
                     let _hold = device::binding::hold()?;
+                    if crate::desktop::enabled() {
+                        println!("@hold|{bound}");
+                    }
                     println!(
                         "MI_02 HOLD · 5 min · Ctrl+C to restore / 保持接口五分钟，不安装。完成后按 Ctrl+C 恢复"
                     );
@@ -529,7 +537,12 @@ pub(super) fn capture(
                         drop(dev);
                         return play(&video, tx, started, stop);
                     }
-                    Err(e) => println!("WinUSB MI_02 unavailable / 独立接口不可用 {e:#}"),
+                    Err(e) => {
+                        if action == Action::Independent && crate::desktop::enabled() {
+                            println!("@video-unavailable");
+                        }
+                        println!("WinUSB MI_02 unavailable / 独立接口不可用 {e:#}");
+                    }
                 }
             }
             ensure!(

@@ -41,7 +41,7 @@ use record::{Files, Recorder, Wire};
 type Display = DisplayServiceClient<Stream>;
 
 pub(crate) const INSTRUMENTS: &str = "com.apple.instruments.dtservicehub";
-const SERVICE: &str = "com.apple.coredevice.displayservice";
+pub(crate) const SERVICE: &str = "com.apple.coredevice.displayservice";
 const MAIN_DISPLAY: i64 = 1;
 /// What Apple's own client claims to support.
 const FEATURES: u64 = 140;

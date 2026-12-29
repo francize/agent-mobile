@@ -6,7 +6,7 @@ mod identity;
 mod usb;
 mod video;
 #[cfg(windows)]
-pub(super) use usb::{bind, maintenance, probe, probe_filter, run};
+pub(super) use usb::{bind, filter_status, maintenance, probe, probe_filter, run};
 
 use anyhow::{Context, Result, ensure};
 use std::time::Instant;

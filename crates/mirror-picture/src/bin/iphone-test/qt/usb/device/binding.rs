@@ -215,7 +215,7 @@ impl List {
     }
 }
 
-pub(in crate::qt::usb) fn inspect(serial: &str) -> Result<()> {
+pub(in crate::qt::usb) fn inspect(serial: &str) -> Result<bool> {
     let (expected, child) = target()?;
     ensure!(
         matches_parent(&format!(r"USB\VID_05AC&PID_12A8\{expected}"), serial),
@@ -225,7 +225,10 @@ pub(in crate::qt::usb) fn inspect(serial: &str) -> Result<()> {
     let dev = list.open(&child, true)?;
     list.inbox(&dev)?;
     println!("MI_02 inbox candidate verified / 已确认系统候选驱动，尚未验证安装");
-    Ok(())
+    let key = format!(r"{ENUM}\{child}");
+    Ok(values(&key, "Service")
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case("WinUSB")))
 }
 
 fn parameters(list: &List, d: &SP_DEVINFO_DATA) -> Result<()> {
@@ -294,6 +297,7 @@ pub(in crate::qt::usb) fn change(remove: bool) -> Result<()> {
     };
     drop(maintenance()?);
     let (serial, child) = target()?;
+    crate::desktop::check(&serial)?;
     let key = format!(r"{ENUM}\{child}");
     let list = List::new(!remove)?;
     let d = list.open(&child, !remove)?;
@@ -365,6 +369,9 @@ pub(in crate::qt::usb) fn change(remove: bool) -> Result<()> {
             }
             check(DiUninstallDevice(null_mut(), list.0, &d, 0, &mut reboot))?;
         }
+    }
+    if reboot != 0 && crate::desktop::enabled() {
+        std::process::exit(3010);
     }
     if reboot != 0 {
         println!("Restart Windows required / 保存工作后重启电脑");

@@ -193,6 +193,7 @@ pub(super) async fn window(
     pad: bool,
     mut view: watch::Receiver<Option<Arc<Bitmap>>>,
 ) -> Result<()> {
+    super::desktop::check(&phone.id)?;
     println!("{} · iOS {}", phone.model, phone.os_version);
     let connect = || {
         let (events, status) = mpsc::unbounded_channel();
@@ -206,6 +207,10 @@ pub(super) async fn window(
     let start = Instant::now();
     let mut state = TouchState::Starting(start);
     let result = loop {
+        if super::desktop::stopping() {
+            break Ok(());
+        }
+        window.retry |= super::desktop::retry();
         let previous = state;
         while let Ok(event) = status.try_recv() {
             match event {

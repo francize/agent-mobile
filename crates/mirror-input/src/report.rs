@@ -27,11 +27,57 @@ pub async fn probe_report() -> anyhow::Result<String> {
     Ok(report)
 }
 
+/// Private desktop worker input. Never print the summary's name or identifier.
+pub struct UsbStatus {
+    pub phone: DeviceSummary,
+    pub developer: Option<bool>,
+    pub image: Option<bool>,
+    pub touch: bool,
+    pub display: bool,
+    pub screenshots: bool,
+}
+
+/// A cheap presence check that never starts a session or a tunnel.
+pub async fn connected_iphones() -> anyhow::Result<Vec<String>> {
+    Ok(timeout(USBMUXD, usb_devices())
+        .await??
+        .into_iter()
+        .map(|d| d.udid)
+        .collect())
+}
+
+pub async fn inspect_iphone(id: &str) -> anyhow::Result<UsbStatus> {
+    let mut devices = timeout(USBMUXD, usb_devices()).await??;
+    anyhow::ensure!(
+        devices.len() == 1 && devices[0].udid == id,
+        "USB changed / 手机连接已变化"
+    );
+    Ok(inspect(devices.remove(0)).await.status())
+}
+
 struct Findings {
     summary: DeviceSummary,
     mounter: MounterState,
     /// Names the phone offers over the tunnel, or why there is none.
     services: Result<Vec<String>, String>,
+}
+
+impl Findings {
+    fn status(self) -> UsbStatus {
+        let names = self.services.unwrap_or_default();
+        let offers = |name: &str| names.iter().any(|s| s == name);
+        UsbStatus {
+            phone: self.summary,
+            developer: self.mounter.developer_mode,
+            image: self
+                .mounter
+                .image
+                .map(|d| matches!(d, DeveloperImage::Mounted { .. })),
+            touch: TOUCH_SERVICES.into_iter().all(offers),
+            display: offers(crate::iphone_picture::SERVICE),
+            screenshots: offers(crate::iphone_picture::INSTRUMENTS),
+        }
+    }
 }
 
 async fn inspect(device: UsbmuxdDevice) -> Findings {
@@ -143,6 +189,15 @@ mod tests {
             },
             services,
         }
+    }
+
+    #[test]
+    fn desktop_never_infers_services_from_a_mounted_image() {
+        let f = findings(Err("not ready".into())).status();
+        assert_eq!(f.image, Some(true));
+        assert!(!f.touch && !f.display && !f.screenshots);
+        let f = findings(Ok(TOUCH_SERVICES.into_iter().map(String::from).collect())).status();
+        assert!(f.touch && !f.display);
     }
 
     #[test]
