@@ -522,3 +522,55 @@ mod tests {
         ));
     }
 }
+
+// libusb-win32 publishes its numbered direct-access link on the parent interface.
+pub(super) fn filter_slot(serial: &str) -> Result<u8> {
+    use windows_sys::Win32::System::Registry::{KEY_QUERY_VALUE, RRF_RT_REG_DWORD, RegCloseKey};
+    let id = strings(&ids()?)
+        .find(|id| matches_parent(id, serial))
+        .context("Missing USB parent")?;
+    let instance = wide(&id);
+    let guid = GUID::from_u128(0xf9f3ff14_ae21_48a0_8a25_8011a7a931d9);
+    let mut n = 0;
+    // SAFETY: query only this present instance. Open an existing key for reading
+    // and close it before checking the returned DWORD.
+    unsafe {
+        let rc = CM_Get_Device_Interface_List_SizeW(&mut n, &guid, instance.as_ptr(), 0);
+        ensure!(
+            rc == CR_SUCCESS && (2..=65536).contains(&n),
+            "Filter interface / 过滤接口 rc={rc} size={n}"
+        );
+        let mut buf = vec![0u16; n as usize];
+        let rc = CM_Get_Device_Interface_ListW(&guid, instance.as_ptr(), buf.as_mut_ptr(), n, 0);
+        ensure!(
+            rc == CR_SUCCESS && strings(&buf).count() == 1,
+            "Expected one filter interface / 过滤接口数量异常 rc={rc}"
+        );
+        let mut key = null_mut();
+        let rc = CM_Open_Device_Interface_KeyW(
+            buf.as_ptr(),
+            KEY_QUERY_VALUE,
+            RegDisposition_OpenExisting,
+            &mut key,
+            0,
+        );
+        ensure!(rc == CR_SUCCESS, "Filter key / 接口注册表 rc={rc}");
+        let mut slot = 0u32;
+        let mut size = 4;
+        let rc = RegGetValueW(
+            key,
+            null(),
+            wide("LUsb0").as_ptr(),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&raw mut slot).cast(),
+            &mut size,
+        );
+        RegCloseKey(key);
+        ensure!(
+            rc == 0 && size == 4 && (1..=255).contains(&slot),
+            "Filter link / 接口编号 rc={rc} value={slot}"
+        );
+        Ok(slot as u8)
+    }
+}

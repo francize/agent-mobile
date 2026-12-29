@@ -26,6 +26,11 @@ pub struct Node {
     name: [u8; 512],
     bus: *mut Bus,
     pub descriptor: [u8; 18],
+    config: *mut c_void,
+    private: *mut c_void,
+    number: u8,
+    child_count: u8,
+    children: *mut *mut Node,
 }
 type Number = unsafe extern "C" fn(Handle, i32) -> i32;
 type Bulk = unsafe extern "C" fn(Handle, i32, *mut u8, i32, i32) -> i32;
@@ -156,4 +161,28 @@ impl Api {
 fn packed_abi() {
     assert_eq!(std::mem::offset_of!(Bus, devices), 528);
     assert_eq!(std::mem::offset_of!(Node, descriptor), 536);
+}
+
+// usb_open retains the node until usb_close. This pinned Windows backend
+// parses the filename before "--" and does not require a configuration tree.
+impl Node {
+    pub fn direct(slot: u8) -> Box<Self> {
+        // SAFETY: all fields are raw pointers, bytes or byte arrays. The DLL
+        // borrows this node but never owns it or adds it to its bus list.
+        let mut node: Box<Self> = Box::new(unsafe { std::mem::zeroed() });
+        let path = format!(r"\\.\libusb0-{slot:04}--0x05ac-0x12a8");
+        node.name[..path.len()].copy_from_slice(path.as_bytes());
+        node.number = slot;
+        node
+    }
+}
+#[cfg(test)]
+#[test]
+fn link_layout() {
+    let node = Node::direct(3);
+    assert!(
+        node.name
+            .starts_with(b"\\\\.\\libusb0-0003--0x05ac-0x12a8\0")
+    );
+    assert_eq!(std::mem::size_of::<Node>(), 580);
 }

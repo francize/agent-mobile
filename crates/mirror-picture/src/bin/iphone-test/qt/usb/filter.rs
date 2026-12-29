@@ -14,7 +14,7 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-pub(super) fn probe(serial: &str) -> Result<()> {
+fn prerequisites(serial: &str) -> Result<()> {
     let installed = device::filter_present(serial)?;
     println!("Parent libusb0 / 父设备过滤驱动 {installed}");
     let driver = api::driver_verified();
@@ -27,7 +27,23 @@ pub(super) fn probe(serial: &str) -> Result<()> {
     );
     driver?;
     library?;
-    println!("Prerequisites detected / 已检测到前置条件，尚未验证驱动可用性");
+    Ok(())
+}
+
+pub(super) fn probe(serial: &str) -> Result<()> {
+    prerequisites(serial)?;
+    let api = Api::load()?;
+    let dev = locate(&api, serial)?;
+    println!(
+        "Identity matched / 手机身份匹配 · direct / 直连 {}",
+        dev.owned_node.is_some()
+    );
+    let active = dev.active()?;
+    println!("Active config / 当前配置 {active}");
+    let advertised = dev.video()?.is_some();
+    println!("FF/2A advertised / 已公布视频接口 {advertised}");
+    ensure!(!advertised, "Video already active / 请先关闭采集程序并拔插");
+    println!("Ready for mode 10 / 可试模式 10");
     Ok(())
 }
 
@@ -35,6 +51,7 @@ struct Phone<'a> {
     api: &'a Api,
     handle: Handle,
     claimed: Option<Pipes>,
+    owned_node: Option<Box<api::Node>>,
 }
 impl Drop for Phone<'_> {
     fn drop(&mut self) {
@@ -46,55 +63,140 @@ impl Drop for Phone<'_> {
     }
 }
 
-fn locate<'a>(api: &'a Api, serial: &str) -> Result<Phone<'a>> {
-    let expected = serial.replace('-', "");
-    ensure!(!expected.is_empty(), "Missing phone identity");
-    // SAFETY: no enumeration occurs while a node or handle is in use. Lists
-    // belong to the pinned DLL. Re-read the identity on the actual open handle.
-    unsafe {
+fn same_id(raw: &[u8], expected: &str) -> bool {
+    let clean = expected.replace('-', "");
+    !clean.is_empty()
+        && clean.bytes().all(|b| b.is_ascii_hexdigit())
+        && std::str::from_utf8(raw).is_ok_and(|s| s.replace('-', "").eq_ignore_ascii_case(&clean))
+}
+
+fn raw_id(data: &[u8], expected: &str) -> bool {
+    data.len() >= 4
+        && data[0] as usize == data.len()
+        && data[1] == 3
+        && data.len().is_multiple_of(2)
+        && data[2..].chunks_exact(2).all(|p| p[1] == 0)
+        && same_id(
+            &data[2..].iter().step_by(2).copied().collect::<Vec<_>>(),
+            expected,
+        )
+}
+
+fn identify(dev: &Phone<'_>, serial: &str) -> Result<()> {
+    let d = dev.descriptor(1, 0, 18)?;
+    ensure!(
+        d[..2] == [18, 1] && d[8..12] == [0xac, 5, 0xa8, 0x12],
+        "Unexpected USB device / 设备描述不匹配"
+    );
+    ensure!(d[16] != 0, "Missing serial index / 无序列号索引");
+    let mut id = [0u8; 256];
+    // SAFETY: both calls use the live handle and bounded output buffer.
+    let n = unsafe { (dev.api.string)(dev.handle, d[16].into(), id.as_mut_ptr(), id.len()) };
+    if (1..256).contains(&n) {
         ensure!(
-            (api.find_buses)() >= 0 && (api.find_devices)() >= 0,
-            "USB enumeration failed"
+            same_id(&id[..n as usize], serial),
+            "Serial mismatch / 序列号不匹配"
         );
+        return Ok(());
+    }
+    // Some transports fail fetching the language table. Ask for the USB
+    // string directly using en-US and validate the complete UTF-16LE result.
+    let mut raw = [0u8; 254];
+    let m = unsafe {
+        (dev.api.control)(
+            dev.handle,
+            0x80,
+            6,
+            0x300 + i32::from(d[16]),
+            0x409,
+            raw.as_mut_ptr(),
+            254,
+            1000,
+        )
+    };
+    ensure!(
+        (4..=254).contains(&m) && raw_id(&raw[..m as usize], serial),
+        "Serial read / 序列号读取或校验失败 simple={n} raw={m}"
+    );
+    Ok(())
+}
+
+fn locate<'a>(api: &'a Api, serial: &str) -> Result<Phone<'a>> {
+    ensure!(same_id(serial.as_bytes(), serial), "Invalid phone identity");
+    let (mut buses, mut nodes, mut candidates) = (0, 0, 0);
+    let mut last = String::from("none");
+    // SAFETY: DLL-owned nodes stay live until the next enumeration, which
+    // happens only after dropping the returned phone.
+    unsafe {
+        let b = (api.find_buses)();
+        ensure!(b >= 0, "USB bus scan / 总线枚举 {b}");
+        let n = (api.find_devices)();
+        ensure!(n >= 0, "USB scan / 设备枚举 {n}");
         let mut bus = (api.buses)();
         while !bus.is_null() {
+            buses += 1;
             let mut node = (*bus).devices;
             while !node.is_null() {
+                nodes += 1;
                 let current = node;
                 node = (*node).next;
                 let desc = (*current).descriptor;
                 if desc[8..12] != [0xac, 5, 0xa8, 0x12] {
                     continue;
                 }
+                candidates += 1;
                 let handle = (api.open)(current);
                 if handle.is_null() {
+                    last = "open failed".into();
                     continue;
                 }
                 let dev = Phone {
                     api,
                     handle,
                     claimed: None,
+                    owned_node: None,
                 };
-                let mut d = [0u8; 18];
-                if (api.descriptor)(handle, 1, 0, d.as_mut_ptr(), 18) != 18
-                    || d[8..12] != [0xac, 5, 0xa8, 0x12]
-                    || d[16] == 0
-                {
-                    continue;
-                }
-                let mut id = [0; 256];
-                let n = (api.string)(handle, d[16].into(), id.as_mut_ptr(), id.len());
-                if (1..256).contains(&n)
-                    && std::str::from_utf8(&id[..n as usize])
-                        .is_ok_and(|s| s.replace('-', "").eq_ignore_ascii_case(&expected))
-                {
-                    return Ok(dev);
+                match identify(&dev, serial) {
+                    Ok(()) => return Ok(dev),
+                    Err(e) => last = e.to_string(),
                 }
             }
             bus = (*bus).next;
         }
     }
-    bail!("No matching filtered phone / 未找到序列号匹配的过滤设备")
+    let direct = || -> Result<Phone<'a>> {
+        let mut node = api::Node::direct(device::filter_slot(serial)?);
+        // SAFETY: stable boxed storage is retained through usb_close.
+        let handle = unsafe { (api.open)(&mut *node) };
+        if handle.is_null() {
+            bail!("Direct open / 直连失败 {}", std::io::Error::last_os_error());
+        }
+        let dev = Phone {
+            api,
+            handle,
+            claimed: None,
+            owned_node: Some(node),
+        };
+        identify(&dev, serial)?;
+        Ok(dev)
+    };
+    direct().with_context(|| {
+        format!(
+            "Filter scan / 过滤枚举 buses={buses} nodes={nodes} candidates={candidates} last={last}"
+        )
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn identity_requires_complete_serial() {
+    let raw = [10, 3, b'a', 0, b'B', 0, b'1', 0, b'2', 0];
+    assert!(raw_id(&raw, "AB-12"));
+    assert!(!raw_id(&raw[..8], "AB-12"));
+    assert!(!raw_id(&raw, "AB13"));
+    assert!(!same_id(b"AB12", "12"));
+    assert!(!same_id(b"", "-"));
+    assert!(!raw_id(&[4, 3, b'a', 1], "A"));
 }
 
 impl Phone<'_> {
@@ -207,7 +309,7 @@ pub(super) fn capture(
     started: oneshot::Sender<()>,
     stop: &AtomicBool,
 ) -> Result<()> {
-    probe(serial)?;
+    prerequisites(serial)?;
     let api = Api::load()?;
     let dev = locate(&api, serial)?;
     let old = dev.active()?;
@@ -222,12 +324,19 @@ pub(super) fn capture(
     drop(dev);
     let end = Instant::now() + Duration::from_secs(12);
     let result = (|| {
+        let mut last = String::from("waiting");
         while Instant::now() < end && !stop.load(Ordering::Acquire) {
             sleep(Duration::from_millis(300));
-            let Ok(mut dev) = locate(&api, serial) else {
-                continue;
+            let (mut dev, p) = match locate(&api, serial).and_then(|dev| {
+                let p = dev.video()?.context("FF/2A absent")?;
+                Ok((dev, p))
+            }) {
+                Ok(pair) => pair,
+                Err(e) => {
+                    last = format!("{e:#}");
+                    continue;
+                }
             };
-            let Some(p) = dev.video()? else { continue };
             println!(
                 "FF/2A · config / 配置 {} · MI_{:02X} · IN {:02X} OUT {:02X}",
                 p.config, p.interface, p.input, p.output
@@ -239,7 +348,7 @@ pub(super) fn capture(
             dev.claimed = Some(p);
             return play(&dev, tx, started, stop);
         }
-        bail!("No video interface / 未发现视频接口")
+        bail!("No video interface / 未发现视频接口 {last}")
     })();
     // Always reopen by serial, never reuse a stale node after a USB reset.
     let restored = (|| -> Result<()> {
