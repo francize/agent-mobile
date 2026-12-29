@@ -53,6 +53,7 @@ struct Phone<'a> {
     api: &'a Api,
     handle: Handle,
     claimed: Option<Pipes>,
+    activated: bool,
     owned_node: Option<Box<api::Node>>,
 }
 impl Drop for Phone<'_> {
@@ -171,6 +172,7 @@ fn locate<'a>(api: &'a Api, serial: &str, report: bool) -> Result<Phone<'a>> {
                     api,
                     handle,
                     claimed: None,
+                    activated: false,
                     owned_node: None,
                 };
                 match identify(&dev, serial, report) {
@@ -192,6 +194,7 @@ fn locate<'a>(api: &'a Api, serial: &str, report: bool) -> Result<Phone<'a>> {
             api,
             handle,
             claimed: None,
+            activated: false,
             owned_node: Some(node),
         };
         identify(&dev, serial, report)?;
@@ -237,7 +240,7 @@ impl Phone<'_> {
         );
         Ok(value)
     }
-    fn switch(&self, on: bool) {
+    fn switch(&self, on: bool) -> i32 {
         // SAFETY: device request with no data phase. Verify via re-enumeration.
         let n = unsafe {
             (self.api.control)(
@@ -252,6 +255,7 @@ impl Phone<'_> {
             )
         };
         println!("USB mode request / 模式请求 {on} · result / 返回 {n}");
+        n
     }
     fn set(&self, value: u8) -> Result<()> {
         // SAFETY: value comes from this device's own configuration descriptors.
@@ -273,6 +277,26 @@ impl Phone<'_> {
 }
 
 impl Transport for Phone<'_> {
+    fn wake_video(&self) -> Result<()> {
+        ensure!(self.activated, "No confirmed activation / 未确认本次切换");
+        let p = self.claimed.context("No claimed video interface")?;
+        ensure!(
+            self.active()? == p.config,
+            "Video configuration changed / 视频配置已变化"
+        );
+        // The mode-10 capture path only claims a freshly activated interface.
+        // SAFETY: vendor OUT request without a data phase, on the verified phone.
+        let n = unsafe {
+            (self.api.control)(self.handle, 0x40, 0x40, 0x6400, 0x6400, &mut 0u8, 0, 1000)
+        };
+        println!("Handshake control / 握手控制请求 result={n}");
+        ensure!(n == 0, "Control request failed / 控制请求失败 {n}");
+        self.send(&crate::qt::ping())
+            .context("Startup PING / 主动握手")?;
+        println!("Startup PING sent / 已发送主动握手包");
+        Ok(())
+    }
+
     fn first_timeout(&self) -> Duration {
         Duration::from_secs(45)
     }
@@ -333,7 +357,7 @@ pub(super) fn capture(
     println!(
         "Keep unlocked and connected / 保持解锁和连接，若出现信任提示，请核对电脑后在手机上操作"
     );
-    dev.switch(true);
+    let activation = dev.switch(true);
     drop(dev);
     let end = Instant::now() + Duration::from_secs(12);
     let result = (|| {
@@ -360,6 +384,7 @@ pub(super) fn capture(
             ensure!(n == 0, "Video claim failed ({n})");
             println!("Video claimed / 视频接口已打开，开始读取");
             dev.claimed = Some(p);
+            dev.activated = activation == 0;
             let result = play(&dev, tx, started, stop);
             if result.is_err() {
                 println!("Config after failure / 失败时配置 {:?}", dev.active());
@@ -384,16 +409,27 @@ pub(super) fn capture(
         };
         dev.switch(false);
         drop(dev);
+        // Give the Apple composite driver a chance to select its own
+        // configuration before considering a manual selection.
+        let settle = Instant::now() + Duration::from_secs(2);
         let end = Instant::now() + Duration::from_secs(10);
         while Instant::now() < end {
             sleep(Duration::from_millis(300));
             if let Ok(dev) = locate(&api, serial, false)
                 && matches!(dev.video(), Ok(None))
+                && let Ok(active) = dev.active()
             {
-                if dev.active()? != old {
-                    dev.set(old)?
+                if active == old {
+                    println!(
+                        "Original configuration selected automatically / 已自动恢复配置 {old}"
+                    );
+                    return Ok(());
                 }
-                return Ok(());
+                if Instant::now() >= settle {
+                    println!("Restoring configuration / 切回原配置 {active} -> {old}");
+                    dev.set(old)?;
+                    return Ok(());
+                }
             }
         }
         bail!("USB restore timeout")

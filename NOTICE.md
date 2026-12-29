@@ -252,3 +252,8 @@ The optional Windows parent-filter experiment uses the published C ABI of
 The user-mode DLL and kernel driver are separate upstream components. Neither
 is bundled with the test executable. See the upstream distribution for its
 LGPL and GPL terms. The test does not install software.
+
+The one-shot QuickTime startup recovery uses USB protocol observations from
+[Mirract transport](https://github.com/RayrenSX/iPhoneMirror/blob/main/src/Core/src/Transport/LibUsb0Transport.cpp)
+and [session handling](https://github.com/RayrenSX/iPhoneMirror/blob/main/src/Core/src/Capture/CaptureSession.cpp).
+The Rust implementation reuses this project's QuickTime packet encoder.

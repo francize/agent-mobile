@@ -25,6 +25,10 @@ fn atom(tag: &Tag, fields: &[&[u8]]) -> Vec<u8> {
     out
 }
 
+fn ping() -> Vec<u8> {
+    atom(b"ping", &[&(1u64 << 32).to_le_bytes()])
+}
+
 fn tag(data: &[u8]) -> Result<Tag> {
     let mut t = *data.first_chunk::<4>().context("short tag")?;
     t.reverse();
@@ -131,7 +135,7 @@ impl Session {
         while rest.len() >= 4 && size(rest)? <= rest.len() {
             let (kind, body) = take(&mut rest)?;
             match &kind {
-                b"ping" => send(&atom(b"ping", &[&(1u64 << 32).to_le_bytes()]))?,
+                b"ping" => send(&ping())?,
                 b"sync" => self.sync(body, &mut send)?,
                 b"asyn" => {
                     let command = tag(body.get(8..).context("short async")?)?;
@@ -248,6 +252,14 @@ mod tests {
         );
         let data = atom(b"sdat", &[&[0, 0, 0, 2, 101, 3]]);
         message(10, b"feed", &atom(b"sbuf", &[&data, &fields]))
+    }
+
+    #[test]
+    fn startup_ping_wire_format() {
+        assert_eq!(
+            ping(),
+            [16, 0, 0, 0, b'g', b'n', b'i', b'p', 0, 0, 0, 0, 1, 0, 0, 0]
+        );
     }
 
     #[test]

@@ -37,6 +37,9 @@ pub(crate) async fn probe_filter() -> Result<()> {
 }
 
 trait Transport {
+    fn wake_video(&self) -> Result<()> {
+        Ok(())
+    }
     fn first_timeout(&self) -> Duration {
         Duration::from_secs(15)
     }
@@ -234,6 +237,7 @@ fn stream(
     let mut reads = 0u64;
     let mut writes = 0u64;
     let mut empty = 0u64;
+    let mut attempted = false;
     while !stop.load(Ordering::Acquire) {
         let n = dev.read(&mut buf).with_context(|| {
             format!("Bulk IN / 视频读取 reads={reads} writes={writes} empty={empty}")
@@ -243,6 +247,16 @@ fn stream(
             "QuickTime first frame timeout / 等待首帧超时"
         );
         if n == 0 {
+            if !logged
+                && !attempted
+                && first.elapsed() >= Duration::from_secs(1)
+                && !stop.load(Ordering::Acquire)
+            {
+                attempted = true;
+                if let Err(e) = dev.wake_video() {
+                    eprintln!("Handshake recovery / 握手尝试未确认，继续监听 {e:#}");
+                }
+            }
             empty += 1;
             if !logged && (empty == 1 || empty.is_multiple_of(5)) {
                 println!("Waiting for USB / 等待 USB 数据 empty={empty}");
@@ -307,6 +321,50 @@ fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wake_once_only_before_any_data() {
+        use std::cell::Cell;
+        struct Silent {
+            reads: Cell<usize>,
+            wakes: Cell<usize>,
+            initial_data: bool,
+        }
+        impl Transport for Silent {
+            fn read(&self, buf: &mut [u8]) -> Result<usize> {
+                let i = self.reads.get();
+                self.reads.set(i + 1);
+                if i == 0 && self.initial_data {
+                    buf[0] = 16;
+                    return Ok(1);
+                }
+                if i == 1 {
+                    sleep(Duration::from_millis(1010));
+                }
+                ensure!(i < 4, "end of fixture");
+                Ok(0)
+            }
+            fn wake_video(&self) -> Result<()> {
+                self.wakes.set(self.wakes.get() + 1);
+                bail!("synthetic timeout")
+            }
+            fn send(&self, _: &[u8]) -> Result<()> {
+                bail!("unexpected write")
+            }
+        }
+        for initial_data in [false, true] {
+            let dev = Silent {
+                reads: Cell::new(0),
+                wakes: Cell::new(0),
+                initial_data,
+            };
+            let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+            let error =
+                stream(&dev, &mut Session::default(), tx, &AtomicBool::new(false)).unwrap_err();
+            assert_eq!(error.root_cause().to_string(), "end of fixture");
+            assert_eq!(dev.wakes.get(), usize::from(!initial_data));
+        }
+    }
+
     #[tokio::test]
     async fn first_frame_gate_preserves_first_paint() {
         let (tx, view) = watch::channel(None);
