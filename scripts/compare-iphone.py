@@ -45,18 +45,28 @@ def summarize(rows):
     feedback = next((r["value"] for r in reversed(rows) if r["event"] == "feedback"), None)
     route = next((r["event"] for r in rows if r["event"] in
                   {"video_independent", "video_display", "video_parent"}), None)
-    mux = None
-    if "touch_ready" in events:
-        if "rust_handshake" in events:
-            mux = "rust"
-        elif "apple_selected" in events or meta["group"] in ("A", "A_alt"):
-            mux = "apple"
+    # A user retry after a stopped Rust transport may succeed through Apple.
+    # Attribute each ready event in order, not to the first attempted handshake.
+    selected = "apple" if meta["group"] in ("A", "A_alt") else None
+    connections = []
+    for row in rows:
+        event = row["event"]
+        if event in {"apple_selected", "apple_retry"}:
+            selected = "apple"
+        elif event in {"rust_handshake", "mux_version"}:
+            selected = "rust"
+        elif event == "touch_ready":
+            connections.append(selected)
+    mux = connections[-1] if connections else None
     errors = sorted(e for e in events if e.endswith(("_error", "_offline", "_failed", "_timeout"))
                     or e in {"timeout", "worker_exception", "bad_sample", "parent_blocked", "independent_missing"})
     exited = any(r["event"] == "exit" and r["value"] == "0" for r in rows)
     report = {
         "run": meta["run"], "plan": meta["plan"], "observed_video": route,
         "touch_ready_mux": mux, "rust_attempt": "rust_attempt" in events,
+        "touch_connections": connections, "decoded": total("frames_decoded"), "draws": total("draws"),
+        "transport_events": [(r["elapsed_ms"], r["event"], r["value"]) for r in rows
+                             if r["event"].startswith(("apple_", "mux_", "rust_", "touch_", "restore_"))],
         "errors": errors, "exit_zero": exited, "complete": "exit" in events,
         "same_ready": "same_ready" in events, "cycle_attempt": "cycle_attempt" in events,
         "feedback": feedback, "first_draw_worker_ms": first / 1000 if first else None,

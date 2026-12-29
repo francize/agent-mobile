@@ -48,17 +48,18 @@ iOS 18 第一次使用独立视频时，过滤驱动只附加到确认过的原�
 
 每次只接一部已信任、已解锁并具备触控服务的手机。已有模式 17 的手机保留驱动。iOS 27 的 A 不依赖过滤器。首次运行 B 可能需单独授权准备它的父驱动。第二部手机只复用本工具已有的系统服务，复核签名、文件、服务路径和原安装快照后，将独立的父设备记录写入原快照的 ComparisonPhone 子项。恢复时先撤销第二部手机的绑定，最后才可撤销原设备和服务。iOS 18 的视频绑定应在撤销该机的父设备绑定之前删除。若第二部为 iOS 18，则只允许在已记录第一部是 iOS 27 的情况下创建这个关系。拒绝接管其他软件安装的服务。
 
-测试时关闭“优先等待 USB 自行恢复”选项，使 A 保留默认恢复方式。B 自动启用优先等待恢复。对比两套完整方案时视频、控制与退出策略可能同时变化。不能仅凭两组差值判断某一组件的效果。
+测试时关闭“优先等待 USB 自行恢复”选项，使 A 保留默认恢复方式。B 使用下文单次关闭与连续确认策略。对比两套完整方案时视频、控制与退出策略可能同时变化。不能仅凭两组差值判断某一组件的效果。
 
 ### B 的连接判定
 
 B 对应后台模式 18。无需撤销已有的 MI_02 绑定。已有绑定的电脑可以验证新路径，无法证明全新电脑的安装体验。
 
 1. 切换 USB 配置前，用系统 Apple USBMux 在已信任的原机上验证 Lockdown 会话。配对记录仅在进程内持有，不写入文件。当前实验没有本地监听端口，也不更改系统 Apple 服务。
-2. 配置 5 的 FF/2A 视频通过父设备过滤驱动采集，跳过独立的 MI_02 WinUSB 视频句柄。解码首帧后检查原机 Apple 通道，成功则显示“父驱动 + Apple USBMux”。如果锁屏、拒绝信任或设备身份变化被明确报告，则停止尝试。
-3. 连续两次传输失败、设备消失或超时后才允许尝试 Rust USBMux。先独占原机已启动的 WinUSB 管理子接口 MI_01，再打开独立的父设备过滤句柄，核验序列号、配置 5 和 FF/FE/02 端点。若已有程序占用、接口变化或申请失败则退出，不强行关闭其他程序、不改驱动、不再次设置 USB 配置。
+2. 配置 5 的 FF/2A 视频通过父设备过滤驱动采集，跳过独立的 MI_02 WinUSB 视频句柄。首帧解码后，窗口在探测 Apple 通道期间保持绘制，触控就绪前不发送鼠标操作。Apple 探测成功则使用原生连接，锁屏、拒绝信任或设备身份变化会终止启动。
+3. 两次传输失败、设备消失或超时后才允许尝试 Rust USBMux。0.11.1 起不再对 Windows MI_01 子设备请求独占打开。用单独的父过滤句柄核验序列号、配置 5、视频和管理端点，再通过 libusb0 申请 FF/FE 管理接口。申请失败不会抢占、重置整机或再次选择配置。成功后仅在第一次握手前尝试清除管理端点的停滞状态，使用 16 KiB 读取和 2 秒 USB 超时。参考 [Mirract 的 USB 传输实现](https://github.com/RayrenSX/iPhoneMirror/blob/30e07cad0c9a90e701f3778ce368cef363d3eb34/tools/iostouch/qt/usbmux_usb.py)。
 4. “父驱动 + Rust USBMux”表示已开始握手。只有看到“触控已连接”且实际点击、拖动有效才能判为成功。[直连实现](../crates/mirror-input/src/direct_mux.rs)使用有界队列和进程内双向流承载 Lockdown 和开发者隧道。触控、键盘、剪贴板和方向查询复用[原有服务](../crates/mirror-input/src/tunnel.rs)。[视频与通信](../crates/mirror-picture/src/bin/iphone-test/qt/usb/filter/mux.rs)在独立线程读写。
-5. 本次只在创建触控会话时选择通道。中途触控失败时会结束实验，等待 USB 恢复后可按 A 启动原方案。不会自动重放手势或切换驱动。桌面 B 采用上文优先自然恢复策略。
+5. 触控会话失败后保留视频。点击“重试触控”或按 F8 时，若 Rust 传输仍存活，复用相同的 USBMux 会话，仅重建触控服务连接。若读取已经退出，重试只用 Apple。不会在一次 USB 配置内再次发送 VERSION，不重放手势，不重绑驱动。关闭预览时触控仍未就绪会记录 parent_failed。
+6. 先结束控制会话，等管理接口线程退出，再请求停止 QuickTime、关闭视频句柄。B 在约 12 秒窗口内观察原手机，确认仍在配置 5 且存在视频接口时最多发一次关闭请求，连续两次观察到配置 3、视频接口消失且原机管理节点已启动才确认恢复。该时间会受系统调用超时影响。随后仍需验证原机的 Apple 服务，原有受限的模拟拔插仅在设备确认离线且满足上述检查时启用。
 
 ### 真机验收
 
@@ -75,6 +76,7 @@ B 对应后台模式 18。无需撤销已有的 MI_02 绑定。已有绑定的�
 - mouse_down/move/up 是电脑输入，hid_down/move/up 是本地 HID 写入成功计数。合并移动、重置和取消都会改变计数。写入成功无法证明手机画面已响应。未保存坐标、内容、原始错误文本、设备标识、配对记录或手机画面。
 - video_independent、video_parent、video_display 标记实际视频路径。B 在 apple_selected 或 rust_handshake 后需检查 touch_ready，rust_attempt 只说明尝试。touch_offline、touch_failed、touch_retry 反映中断和重试。usb_config 依次为活动配置、目标配置、视频接口号、IN 和 OUT 地址，使用十进制。release 表示收到的确认数和期望数。
 - preview_end、touch_released、restore_begin、restore_natural、restored、cycle_attempt、apple_restored 与 exit 分别描述退出阶段。same_ready 是退出后复查发现同一台手机且具备触控条件，不能证明下一次实际操作成功。缺少 exit 的异常中断记录须单列。exit 返回 0 时也需要检查触控和画面是否成功。
+- 0.11.1 保留原列和历史轮次。apple_probe_* 记录两次 Apple 连接失败类别，mux_identified 表示确认原机，mux_pipes 是管理接口号、IN、OUT、最大包长。mux_claim 是 libusb0 返回值，mux_clear 为端点和清除结果。mux_first_in 为首个回包字节数，mux_version 为协商后的协议版本，mux_write_error 为预期长度和实际结果，mux_read_error 为读取错误码。mux_release 记录正常收尾时释放管理接口的返回值，mux_stopped 记录管理线程处理完成。touch_stage 仅保留已知故障阶段。apple_retry 后新的 touch_ready 归入 Apple。restore_observe 记录活动配置和有无视频接口。未观察到状态时记录 restore_wait。
 - feedback 是选填实测结果，重复标注取最后一条。三项用斜线分隔。第一项 0 未知、1 跟手、2 延迟、3 不可用。第二项 0 未知、1 无信任弹框、2 有弹框。第三项 0 未知、1 重进正常、2 重进异常。
 
 ### 收到 CSV 后复核

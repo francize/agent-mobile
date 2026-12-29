@@ -444,3 +444,11 @@ Windows 发布包取自 `f5faaa4` 的[构建任务](https://github.com/francize/
 本地运行 `make lint` 和 `cargo test --locked -p mirror-input -p mirror-picture --all-targets`，Rust 测试 488 + 5 + 15 项通过。用模拟采样构造 iOS 18 和 27 各两组共六轮，包含两次失败。另用 `python3 -B -m unittest scripts/test_compare_iphone.py` 检查移动中零绘制、静止一分钟、CPU 读数、重复标注、恢复耗时、触控失败但进程正常退出及记录中断。
 
 两组均为 AgentMobile 内置实现。未运行 Mirract 客户端。iOS 18 和 27 的四组真机结果、第二部手机的驱动准备与撤销、实际通信通道、连续触控、信任弹窗和重进均待人工验证。操作和测量口径见[对比步骤](windows-iphone.md#真机验收)。
+
+### Windows AgentMobile.exe 0.11.1 父驱动管理接口
+
+0.11.0 用户实测中 iOS 27 的两轮 B 均解码出画面，但 WinUSB 子设备独占打开失败，未进入协议握手，绘制数均为零，退出后未识别到原机。旧日志的 MI_01_busy 不能区分具体 Windows 错误。iOS 18 和 27 的 A 均有绘制与触控连接记录，退出后检测到原机。未收到 iOS 18 的旧版 B 样本。
+
+修复构建 `6860b46` 的 [Windows 验证](https://github.com/francize/agent-mobile/actions/runs/52560460713)通过。Clippy、43 项 Windows Rust 测试、WPF 模拟界面、驱动文件验证、CSV 导出和隐私检查通过。包内驱动和 DLL 与 0.11.0 逐字节一致。下载摘要、压缩包完整性、包内 SHA-256、主程序和后台程序的哈希关联已验证。
+
+本地 `make lint`、Rust 490 + 5 + 16 项和两项离线分析测试通过。临时模拟程序使用真实管理接口线程代码、模拟 DLL 与模拟协议端，覆盖申请失败、身份不符、成功后关闭和释放。用旧版 CSV 验证分析兼容性，另以合成记录检查手动重试转到 Apple 时能正确标识两次连接。没有连接真机或变更驱动。实际父驱动申请、协议协商、触控手感和 USB 恢复仍待两版系统真机验证。

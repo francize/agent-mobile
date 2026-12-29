@@ -12,7 +12,7 @@ class ComparisonTest(unittest.TestCase):
     def test_motion_and_recovery(self):
         base = dict(run="1", app="test", model="test", ios="18", group="B", plan="parent_graceful",
                     event="sample", elapsed_ms=0, value="", worker_cpu_ms="", worker_rss_bytes="")
-        for key in ("first_draw_us interval_us mouse_down mouse_move mouse_up draws decode_calls "
+        for key in ("first_draw_us frames_decoded interval_us mouse_down mouse_move mouse_up draws decode_calls "
                     "decode_total_us gaps_gt50ms gap_max_us hid_down hid_move hid_up hid_fail "
                     "hid_calls hid_total_us queue_full source_w source_h draw_w draw_h").split():
             base[key] = 0
@@ -56,3 +56,22 @@ class ComparisonTest(unittest.TestCase):
         self.assertTrue(failed["exit_zero"])
         self.assertIn("rust_failed", failed["errors"])
         self.assertFalse(partial["complete"])
+
+    def test_manual_retry_uses_final_connected_route(self):
+        stream = io.StringIO(
+            "run,app,model,ios,group,plan,elapsed_ms,event,value\n"
+            "1,test,test,27,B,parent,0,begin,\n"
+            "1,test,test,27,B,parent,1,rust_handshake,\n"
+            "1,test,test,27,B,parent,2,mux_version,2\n"
+            "1,test,test,27,B,parent,3,touch_ready,\n"
+            "1,test,test,27,B,parent,4,mux_read_error,-5\n"
+            "1,test,test,27,B,parent,5,touch_offline,\n"
+            "1,test,test,27,B,parent,6,mux_stopped,\n"
+            "1,test,test,27,B,parent,7,apple_retry,\n"
+            "1,test,test,27,B,parent,8,touch_ready,\n"
+        )
+        run = compare(stream)[0]["runs"][0]
+        self.assertEqual(run["touch_ready_mux"], "apple")
+        self.assertEqual(run["touch_connections"], ["rust", "apple"])
+        self.assertIn(("4", "mux_read_error", "-5"), run["transport_events"])
+        self.assertFalse(run["complete"])
