@@ -406,20 +406,29 @@ pub(super) fn cycle_original(serial: &str) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Action {
+    Normal,
+    Diagnose,
+    Hold,
+    Independent,
+}
+
 pub(super) fn capture(
     serial: &str,
     tx: SyncSender<Vec<u8>>,
     started: oneshot::Sender<()>,
     stop: &AtomicBool,
-    diagnose: bool,
+    action: Action,
 ) -> Result<()> {
+    let diagnose = action != Action::Normal;
     prerequisites(serial)?;
     let api = Api::load()?;
     let dev = locate(&api, serial, false)?;
     let old = dev.active()?;
     ensure!(
         !diagnose || old == 3,
-        "Mode 12 requires configuration 3 / 模式 12 仅限配置 3"
+        "Requires configuration 3 / 仅限配置 3"
     );
     ensure!(
         dev.video()?.is_none(),
@@ -470,6 +479,12 @@ pub(super) fn capture(
             if stop.load(Ordering::Acquire) {
                 return Ok(());
             }
+            if matches!(action, Action::Hold | Action::Independent) {
+                ensure!(
+                    active == 5 && p.config == 5 && p.interface == 2,
+                    "Need active configuration 5 MI_02 / 需要系统选中配置 5"
+                );
+            }
             if diagnose {
                 drop(dev);
                 let live =
@@ -478,6 +493,27 @@ pub(super) fn capture(
                 device::report_children(serial);
                 if stop.load(Ordering::Acquire) {
                     return Ok(());
+                }
+                if action == Action::Hold {
+                    if let Err(e) = device::binding::inspect(serial) {
+                        eprintln!("Candidate check / 候选检查 {e:#}");
+                    }
+                    let _hold = device::binding::hold()?;
+                    println!(
+                        "MI_02 HOLD · 5 min · Ctrl+C to restore / 保持接口五分钟，不安装。完成后按 Ctrl+C 恢复"
+                    );
+                    let limit = Instant::now() + Duration::from_secs(300);
+                    while !stop.load(Ordering::Acquire) && Instant::now() < limit {
+                        sleep(Duration::from_millis(200));
+                    }
+                    device::report_children(serial);
+                    return Ok(());
+                }
+                if action == Action::Independent {
+                    ensure!(
+                        live,
+                        "Apple offline before video / 申请视频前苹果服务未响应"
+                    );
                 }
                 dev = locate(&api, serial, false)?;
                 ensure!(
@@ -496,6 +532,10 @@ pub(super) fn capture(
                     Err(e) => println!("WinUSB MI_02 unavailable / 独立接口不可用 {e:#}"),
                 }
             }
+            ensure!(
+                action != Action::Independent,
+                "MI_02 unavailable, no parent fallback / 独立视频接口不可用，已停止"
+            );
             println!("Video path libusb0 / 使用父设备过滤接口");
             dev.claim_video(p, step == config::OpenStep::Select, old)?;
             println!("Video claimed / 视频接口已打开，开始读取");

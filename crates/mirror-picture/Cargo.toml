@@ -12,6 +12,8 @@ anyhow.workspace = true
 [target.'cfg(windows)'.dependencies]
 mirror-input = { path = "../mirror-input" }
 sha2 = "0.10"
+tempfile.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 tokio.workspace = true
 windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_Security", "Win32_System_IO", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Usb"] }
 windows = { version = "0.62", features = [

@@ -88,15 +88,56 @@ async fn recover_mux(id: &str, allowed: &AtomicBool) -> bool {
     live
 }
 
+pub(crate) fn bind(remove: bool) -> Result<()> {
+    device::binding::change(remove)
+}
+
+pub(crate) async fn maintenance() -> Result<()> {
+    let (phone, _guard) = reserve_usb_phone().await?;
+    ensure!(
+        phone.os_version.starts_with("18."),
+        "Only iOS 18 / 仅适用 iOS 18"
+    );
+    let stop = Arc::new(AtomicBool::new(false));
+    let quitting = stop.clone();
+    let mut worker = tokio::task::spawn_blocking(move || {
+        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        let (started, _ready) = oneshot::channel();
+        filter::capture(&phone.id, tx, started, &quitting, filter::Action::Hold)
+    });
+    tokio::select! {
+        result=&mut worker=>result?,
+        _=tokio::signal::ctrl_c()=>{
+            stop.store(true,Ordering::Release);
+            worker.await?
+        }
+    }
+}
+
 pub(crate) async fn run(
     tx: SyncSender<Vec<u8>>,
     view: watch::Receiver<Option<Arc<Bitmap>>>,
     mode: &str,
 ) -> Result<()> {
-    let filtered = matches!(mode, "10" | "11" | "12");
+    let filtered = matches!(mode, "10" | "11" | "12" | "17");
     let recover = mode == "11";
-    let diagnose = mode == "12";
+    let action = match mode {
+        "17" => filter::Action::Independent,
+        "12" => filter::Action::Diagnose,
+        _ => filter::Action::Normal,
+    };
+    let diagnose = action != filter::Action::Normal;
     let (phone, guard) = reserve_usb_phone().await?;
+    if action == filter::Action::Independent {
+        ensure!(
+            phone.os_version.starts_with("18."),
+            "Only iOS 18 / 仅适用 iOS 18"
+        );
+        ensure!(
+            mirror_input::usb_touch_state(&phone.id).await?,
+            "Developer image missing / 请先运行模式 13"
+        );
+    }
     let serial = phone.id.clone();
     let original = phone.id.clone();
     let stop = Arc::new(AtomicBool::new(false));
@@ -104,7 +145,7 @@ pub(crate) async fn run(
     let (started, ready) = oneshot::channel();
     let mut worker = tokio::task::spawn_blocking(move || {
         if filtered {
-            filter::capture(&serial, tx, started, &quitting, diagnose)
+            filter::capture(&serial, tx, started, &quitting, action)
         } else {
             capture(&serial, tx, started, &quitting)
         }

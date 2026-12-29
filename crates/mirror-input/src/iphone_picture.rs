@@ -122,6 +122,28 @@ pub async fn reserve_usb_phone() -> Result<(DeviceSummary, impl Send + 'static)>
     Ok((phone, guard))
 }
 
+/// Identify the same trusted iOS 18 phone before explicit setup or HID preview.
+pub async fn usb_touch_state(id: &str) -> Result<bool> {
+    use crate::tunnel::{DeveloperImage, read_mounter};
+    let device = only_iphone().await?;
+    ensure!(device.udid == id, "USB device changed / 手机已变化");
+    let provider = provider(&device);
+    let state = read_mounter(&provider).await;
+    ensure!(
+        state.developer_mode == Some(true),
+        "Check Developer Mode / 请检查开发者模式"
+    );
+    if state.image == Some(DeveloperImage::Absent) {
+        return Ok(false);
+    }
+    let (_adapter, services) = open_tunnel(&provider).await.map_err(told)?;
+    ensure!(
+        has_touch_services(&services),
+        "Touch services missing / 缺少触控服务，未替换已有镜像"
+    );
+    Ok(true)
+}
+
 /// Require a live Lockdown response after switching back. A stale USBMux
 /// listing alone cannot establish that Apple has reopened the device.
 pub async fn usb_phone_responsive(id: &str) -> bool {

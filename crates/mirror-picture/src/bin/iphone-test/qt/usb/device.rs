@@ -1,4 +1,5 @@
 //! Only the matching composite child's own WinUSB interface may receive the switch request.
+pub(super) mod binding;
 mod hub;
 use anyhow::{Context, Result, bail, ensure};
 use std::{

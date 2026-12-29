@@ -59,6 +59,10 @@ impl Hub {
 }
 
 pub(super) fn inspect(serial: &str, ids: &[u16]) -> Result<bool> {
+    Ok(selected(serial, ids)?.is_some())
+}
+
+pub(super) fn selected(serial: &str, ids: &[u16]) -> Result<Option<(u8, u8)>> {
     let id = strings(ids)
         .find(|id| matches_parent(id, serial))
         .context("No matching USB parent")?;
@@ -155,7 +159,7 @@ pub(super) fn inspect(serial: &str, ids: &[u16]) -> Result<bool> {
                     "FF/2A selected / 当前配置已含视频接口 MI_{:02X}",
                     cfg.video.unwrap_or_default()
                 );
-                return Ok(true);
+                return Ok(cfg.video.map(|mi| (active, mi)));
             }
         }
         let video = cfg
@@ -171,5 +175,5 @@ pub(super) fn inspect(serial: &str, ids: &[u16]) -> Result<bool> {
     } else {
         println!("No FF/2A advertised / 当前未发现视频配置");
     }
-    Ok(false)
+    Ok(None)
 }

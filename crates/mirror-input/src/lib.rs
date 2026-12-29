@@ -42,7 +42,7 @@ pub use iphone_apps::IphoneApps;
 pub use iphone_eyes::IphoneEyes;
 pub use iphone_picture::{
     preview_iphone, preview_screenshots, record_picture, reserve_usb_phone, usb_phone_responsive,
-    wait_for_usb_phone,
+    usb_touch_state, wait_for_usb_phone,
 };
 pub use lane::{Picture, PictureFormat, Shown};
 pub use pair::pair;

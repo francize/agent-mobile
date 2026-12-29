@@ -132,6 +132,9 @@ pub async fn run(mode: &str) -> Result<()> {
             println!("{}", include_str!("../../../../../NOTICE.md"));
             return Ok(());
         }
+        "13" => return super::ddi::mount().await,
+        "14" => return super::qt::maintenance().await,
+        "15" | "16" => return super::qt::bind(mode == "16"),
         "9" => return super::qt::probe_filter().await,
         "6" => return super::qt::probe().await,
         "5" => return super::screenshot::run().await,
@@ -139,12 +142,12 @@ pub async fn run(mode: &str) -> Result<()> {
             println!("{}", probe_report().await?);
             return Ok(());
         }
-        "1" | "2" | "3" | "7" | "10" | "11" | "12" => {}
-        _ => bail!("Choose 1–12 / 请选择 1–12"),
+        "1" | "2" | "3" | "7" | "10" | "11" | "12" | "17" => {}
+        _ => bail!("Choose 1–17 / 请选择 1–17"),
     }
     let pad = mode == "3";
     let gpu = mode == "1";
-    let qt = matches!(mode, "7" | "10" | "11" | "12");
+    let qt = matches!(mode, "7" | "10" | "11" | "12" | "17");
     let (tx, rx) = sync_channel(if qt { 1 } else { 16 });
     let (frames, view) = watch::channel(None);
     if !pad {
