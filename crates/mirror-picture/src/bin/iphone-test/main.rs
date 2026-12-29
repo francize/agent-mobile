@@ -11,7 +11,7 @@ mod window;
 #[tokio::main]
 async fn main() {
     println!(
-        "AgentMobile · USB v7.6 · Connect ONE unlocked iPhone / 只接一部已解锁的手机
+        "AgentMobile · USB v7.7 · Connect ONE unlocked iPhone / 只接一部已解锁的手机
 1  iOS 27 · GPU request / 尝试硬解
 2  iOS 27 · CPU
 3  Touch pad only / 仅触控板 (iOS 18 / 27)

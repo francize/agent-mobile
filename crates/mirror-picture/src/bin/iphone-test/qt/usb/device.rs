@@ -289,6 +289,13 @@ impl Device {
         Ok(dev)
     }
 
+    pub(super) fn separate_video(serial: &str) -> Result<Self> {
+        // Never open the Apple USBMux child while probing for an independent video path.
+        let mut video = Self::open(serial, 2, false)?;
+        video.prepare()?;
+        Ok(video)
+    }
+
     pub(super) fn video(serial: &str) -> Result<Self> {
         if let Ok(dev) = Self::open(serial, 2, false)
             && dev.active()

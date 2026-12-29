@@ -84,7 +84,20 @@ pub(crate) async fn run(
             println!("Video ready / 首帧已就绪，开始连接触控");
         }
         drop(guard);
-        window(phone, false, view).await
+        let id = phone.id.clone();
+        let probe = async {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            println!(
+                "Apple USB during video / 投屏中原手机苹果连接 {}",
+                mirror_input::usb_phone_responsive(&id).await
+            );
+        };
+        let preview = window(phone, false, view);
+        tokio::pin!(preview);
+        tokio::select! {
+            result = &mut preview => result,
+            () = probe, if filtered => preview.await,
+        }
     };
     let result = tokio::select! {
         result=&mut worker=>result?,
@@ -207,7 +220,9 @@ fn play(
         eprintln!("Stream failed / 采集失败 {e:#}");
     }
     if session.audio.is_some() || session.video.is_some() {
-        let _ = session.stop(|p| dev.send(p));
+        if let Err(error) = session.stop(|p| dev.send(p)) {
+            eprintln!("Stop request / 停止采集请求失败 {error:#}");
+        }
         let end = Instant::now() + Duration::from_secs(2);
         let mut buf = vec![0; 1 << 20];
         while !session.released && Instant::now() < end {
@@ -219,6 +234,7 @@ fn play(
                 break;
             }
         }
+        println!("QuickTime release / 收到释放确认 {}", session.released);
     }
     result
 }

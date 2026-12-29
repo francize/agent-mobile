@@ -17,6 +17,7 @@ use windows_sys::{
 pub struct Window {
     hwnd: HWND,
     pub ready: bool,
+    pub retry: bool,
     held: Option<(f64, f64)>,
     pad: bool,
 }
@@ -67,10 +68,35 @@ impl Window {
             Ok(Self {
                 hwnd,
                 ready: false,
+                retry: false,
                 held: None,
                 pad,
             })
         }
+    }
+
+    pub fn touch_status(&mut self, ready: bool, waiting: bool) {
+        if !ready && self.held.take().is_some() {
+            // SAFETY: release only this preview's mouse capture.
+            unsafe {
+                if GetCapture() == self.hwnd {
+                    ReleaseCapture();
+                }
+            }
+        }
+        self.ready = ready;
+        if self.pad {
+            return;
+        }
+        let title = if ready {
+            w!("AgentMobile · Touch ready / 触控已连接")
+        } else if waiting {
+            w!("AgentMobile · Connecting touch / 正在连接触控")
+        } else {
+            w!("AgentMobile · View only / 仅预览 · F8 Retry / 重试触控")
+        };
+        // SAFETY: static UTF-16 string, owner thread.
+        unsafe { SetWindowTextW(self.hwnd, title) };
     }
 
     pub fn poll(&mut self, input: &InputHandle, frame: Option<&Bitmap>, mut paint: bool) -> bool {
@@ -91,6 +117,15 @@ impl Window {
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT || (msg.message == WM_KEYDOWN && msg.wParam == 27) {
                     return false;
+                }
+                if msg.hwnd == self.hwnd
+                    && msg.message == WM_KEYDOWN
+                    && msg.wParam == VK_F8 as usize
+                    && msg.lParam & (1 << 30) == 0
+                    && !self.ready
+                    && !self.pad
+                {
+                    self.retry = true;
                 }
                 if msg.hwnd == self.hwnd && self.ready && (self.pad || frame.is_some()) {
                     let x = ((msg.lParam as i16 as i32 - left) as f64) / dw.max(1) as f64;
@@ -139,6 +174,12 @@ impl Window {
                     ..Default::default()
                 };
                 let dc = GetDC(self.hwnd);
+                // Default monochrome reduction destroys gradients and fine text.
+                if (dw < fw || dh < fh) && SetStretchBltMode(dc, HALFTONE) != 0 {
+                    SetBrushOrgEx(dc, 0, 0, null_mut());
+                } else {
+                    SetStretchBltMode(dc, COLORONCOLOR);
+                }
                 StretchDIBits(
                     dc,
                     left,

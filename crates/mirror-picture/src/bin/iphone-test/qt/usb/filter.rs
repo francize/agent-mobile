@@ -448,6 +448,17 @@ pub(super) fn capture(
             if stop.load(Ordering::Acquire) {
                 return Ok(());
             }
+            if active == p.config && p.interface == 2 {
+                match device::Device::separate_video(serial) {
+                    Ok(video) => {
+                        println!("Video path WinUSB MI_02 / 独立视频接口，保留苹果连接");
+                        drop(dev);
+                        return play(&video, tx, started, stop);
+                    }
+                    Err(e) => println!("WinUSB MI_02 unavailable / 独立接口不可用 {e:#}"),
+                }
+            }
+            println!("Video path libusb0 / 使用父设备过滤接口");
             dev.claim_video(p, step == config::OpenStep::Select, old)?;
             println!("Video claimed / 视频接口已打开，开始读取");
             let result = play(&dev, tx, started, stop);

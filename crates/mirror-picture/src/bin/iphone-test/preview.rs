@@ -145,7 +145,7 @@ pub async fn run(mode: &str) -> Result<()> {
     let pad = mode == "3";
     let gpu = mode == "1";
     let qt = matches!(mode, "7" | "10");
-    let (tx, rx) = sync_channel(if qt { 3 } else { 16 });
+    let (tx, rx) = sync_channel(if qt { 1 } else { 16 });
     let (frames, view) = watch::channel(None);
     if !pad {
         let (raw, latest) = watch::channel(None);
@@ -169,33 +169,75 @@ pub async fn run(mode: &str) -> Result<()> {
     .await
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TouchState {
+    Starting(Instant),
+    Ready,
+    Offline,
+}
+
+impl TouchState {
+    fn timed_out(self, now: Instant) -> bool {
+        matches!(self, Self::Starting(start) if now.duration_since(start) >= Duration::from_secs(45))
+    }
+    fn retry(self, requested: bool) -> bool {
+        requested && self == Self::Offline
+    }
+}
+
 pub(super) async fn window(
     phone: DeviceSummary,
     pad: bool,
     mut view: watch::Receiver<Option<Arc<Bitmap>>>,
 ) -> Result<()> {
     println!("{} · iOS {}", phone.model, phone.os_version);
-    let (events, mut status) = mpsc::unbounded_channel();
-    let control = ControlSession::open(phone.id, events);
-    let input = control.input();
+    let connect = || {
+        let (events, status) = mpsc::unbounded_channel();
+        let control = ControlSession::open(phone.id.clone(), events);
+        let input = control.input();
+        (Some(control), status, input)
+    };
+    let (mut control, mut status, mut input) = connect();
     let mut window = Window::new(pad)?;
+    window.touch_status(false, true);
     let start = Instant::now();
+    let mut state = TouchState::Starting(start);
     let result = loop {
+        let previous = state;
         while let Ok(event) = status.try_recv() {
             match event {
                 ControlEvent::Ready => {
                     println!("Touch ready / 触控已连接");
-                    window.ready = true;
+                    state = TouchState::Ready;
+                    window.touch_status(true, false);
                 }
                 ControlEvent::Unavailable(reason, detail) => {
                     eprintln!("Touch / 触控: {reason:?} {detail}");
-                    if pad {
-                        break;
-                    }
+                    state = TouchState::Offline;
                 }
-                ControlEvent::Closed => window.ready = false,
+                ControlEvent::Closed => state = TouchState::Offline,
                 _ => {}
             }
+        }
+        if state.timed_out(Instant::now()) {
+            eprintln!("Touch timeout / 触控连接超时");
+            state = TouchState::Offline;
+        }
+        if status.is_closed() && status.is_empty() {
+            state = TouchState::Offline;
+        }
+        if state == TouchState::Offline && previous != state {
+            drop(control.take());
+            status.close();
+            window.touch_status(false, false);
+            if !pad {
+                eprintln!("View only · F8 retry touch / 仅预览，解锁原手机后按 F8 重试触控");
+            }
+        }
+        if state.retry(std::mem::take(&mut window.retry)) {
+            (control, status, input) = connect();
+            window.touch_status(false, true);
+            state = TouchState::Starting(Instant::now());
         }
         if !pad
             && (view.has_changed().is_err()
@@ -216,7 +258,9 @@ pub(super) async fn window(
         }
         sleep(Duration::from_millis(4)).await;
     };
-    let _ = timeout(Duration::from_secs(3), control.close()).await;
+    if let Some(control) = control {
+        let _ = timeout(Duration::from_secs(3), control.close()).await;
+    }
     result
 }
 
@@ -224,6 +268,20 @@ pub(super) async fn window(
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn retry_only_after_disconnect_and_on_request() {
+        let start = Instant::now();
+        let pending = TouchState::Starting(start);
+        assert!(!pending.retry(true));
+        assert!(!TouchState::Ready.retry(true));
+        assert!(!TouchState::Offline.retry(false));
+        assert!(TouchState::Offline.retry(true));
+        let later = start + Duration::from_secs(45);
+        assert!(!pending.timed_out(start));
+        assert!(pending.timed_out(later));
+        assert!(!TouchState::Ready.timed_out(later));
+    }
 
     #[test]
     fn congestion_and_decoder_exit_are_distinct() {
