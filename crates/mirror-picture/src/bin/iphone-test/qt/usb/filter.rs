@@ -275,20 +275,22 @@ impl Phone<'_> {
 impl Transport for Phone<'_> {
     fn read(&self, buf: &mut [u8]) -> Result<usize> {
         let p = self.claimed.context("Video not claimed")?;
+        // Bound individual reads. Session reassembles split records.
+        let size = buf.len().min(64 * 1024);
         // SAFETY: the synchronous transfer cannot outlive buf.
         let n = unsafe {
             (self.api.read)(
                 self.handle,
                 p.input.into(),
                 buf.as_mut_ptr(),
-                buf.len().try_into()?,
-                500,
+                size.try_into()?,
+                1500,
             )
         };
         if n == -116 {
             return Ok(0);
         }
-        ensure!(n >= 0 && n as usize <= buf.len(), "Video read failed ({n})");
+        ensure!(n >= 0 && n as usize <= size, "Video read failed ({n})");
         Ok(n as usize)
     }
     fn send(&self, data: &[u8]) -> Result<()> {
@@ -350,11 +352,16 @@ pub(super) fn capture(
             // SAFETY: this is the validated FF/2A interface in the selected configuration.
             let n = unsafe { (api.claim)(dev.handle, p.interface.into()) };
             ensure!(n == 0, "Video claim failed ({n})");
+            println!("Video claimed / 视频接口已打开，开始读取");
             dev.claimed = Some(p);
             return play(&dev, tx, started, stop);
         }
         bail!("No video interface / 未发现视频接口 {last}")
     })();
+    if let Err(e) = &result {
+        eprintln!("Capture ended / 采集退出 {e:#}");
+    }
+    println!("Restoring USB / 正在恢复 USB 配置 {old}");
     // Always reopen by serial, never reuse a stale node after a USB reset.
     let restored = (|| -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -384,8 +391,8 @@ pub(super) fn capture(
     if let Err(e) = &restored {
         eprintln!("Reconnect cable / 请重新插拔手机 {e:#}");
     }
-    result?;
-    restored?;
-    println!("USB configuration restored / 原配置已恢复");
-    Ok(())
+    if restored.is_ok() {
+        println!("USB configuration restored / 原配置已恢复");
+    }
+    result.and(restored)
 }

@@ -71,7 +71,10 @@ pub(crate) async fn run(
         if !filtered {
             wait_for_usb_phone(&phone.id).await?;
         } else {
-            println!("Touch depends on USBMux / 控制连接不可用时仅预览");
+            // Keep the original receiver unseen for the first window paint.
+            println!("Waiting for decoded video / 等待首帧，暂不启动反控");
+            wait_for_frame(view.clone()).await?;
+            println!("Video ready / 首帧已就绪，开始连接触控");
         }
         drop(guard);
         window(phone, false, view).await
@@ -82,9 +85,22 @@ pub(crate) async fn run(
         _=tokio::signal::ctrl_c()=>Ok(()),
         _=tokio::time::sleep(Duration::from_secs(1800))=>Ok(()),
     };
+    if let Err(e) = &result {
+        eprintln!("Preview ended / 预览结束 {e:#}");
+    } else {
+        println!("Preview stopped / 已请求结束预览");
+    }
     stop.store(true, Ordering::Release);
     worker.await??;
     result
+}
+
+async fn wait_for_frame(mut view: watch::Receiver<Option<Arc<Bitmap>>>) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(22), view.wait_for(Option::is_some))
+        .await
+        .context("First decode timeout / 等待解码超时")?
+        .context("Video channel closed / 首帧前视频通道关闭")?;
+    Ok(())
 }
 
 fn wait(serial: &str, on: bool) -> Result<Device> {
@@ -160,6 +176,9 @@ fn play(
         }
         stream(dev, &mut session, tx, stop)
     })();
+    if let Err(e) = &result {
+        eprintln!("Stream failed / 采集失败 {e:#}");
+    }
     if session.audio.is_some() || session.video.is_some() {
         let _ = session.stop(|p| dev.send(p));
         let end = Instant::now() + Duration::from_secs(2);
@@ -188,13 +207,22 @@ fn stream(
     let mut first = Instant::now();
     let mut heard = first;
     let mut logged = false;
+    let mut reads = 0u64;
+    let mut writes = 0u64;
+    let mut empty = 0u64;
     while !stop.load(Ordering::Acquire) {
-        let n = dev.read(&mut buf)?;
+        let n = dev.read(&mut buf).with_context(|| {
+            format!("Bulk IN / 视频读取 reads={reads} writes={writes} empty={empty}")
+        })?;
         ensure!(
             count != 0 || first.elapsed() < Duration::from_secs(15),
             "QuickTime first frame timeout / 等待首帧超时"
         );
         if n == 0 {
+            empty += 1;
+            if !logged && (empty == 1 || empty.is_multiple_of(5)) {
+                println!("Waiting for USB / 等待 USB 数据 empty={empty}");
+            }
             ensure!(
                 heard.elapsed() < Duration::from_secs(30),
                 "USB silent / USB 无响应"
@@ -205,10 +233,21 @@ fn stream(
             println!("QuickTime USB data / 已收到 USB 数据");
             logged = true;
         }
+        reads += 1;
+        if reads <= 4 {
+            println!("USB IN / 读取 #{reads} · {n} bytes");
+        }
         heard = Instant::now();
         s.push(
             &buf[..n],
-            |p| dev.send(p),
+            |p| {
+                dev.send(p).context("Bulk OUT / 握手写入")?;
+                writes += 1;
+                if writes <= 6 {
+                    println!("USB OUT / 写入 #{writes} · {} bytes", p.len());
+                }
+                Ok(())
+            },
             |mut picture| {
                 let deadline = Instant::now() + Duration::from_millis(500);
                 // The phone is pull-driven. Delay the next read instead of losing references.
@@ -239,4 +278,24 @@ fn stream(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn first_frame_gate_preserves_first_paint() {
+        let (tx, view) = watch::channel(None);
+        tx.send(Some(Arc::new(Bitmap {
+            width: 1,
+            height: 1,
+            pixels: vec![0],
+        })))
+        .unwrap();
+        wait_for_frame(view.clone()).await.unwrap();
+        assert!(view.has_changed().unwrap());
+        let (tx, view) = watch::channel(None);
+        drop(tx);
+        assert!(wait_for_frame(view).await.is_err());
+    }
 }
