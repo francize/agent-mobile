@@ -1,4 +1,4 @@
-AgentMobile 0.10.0 · Windows 11 x64 · iPhone 预览版
+AgentMobile 0.11.0 · Windows 11 x64 · iPhone 预览版
 
 解压整个文件夹到本机，保留 runtime。退出旧测试工具、其他预览和同步。
 电脑需已安装 Apple Devices，并可正常识别这部手机。仅用 USB 连接一部
@@ -22,19 +22,40 @@ AgentMobile 0.10.0 · Windows 11 x64 · iPhone 预览版
   过滤驱动。Windows 如提示重启，保存工作并重启电脑，再接回同一部手机。
   根据提示配置独立视频。应用协调 USB 切换与恢复，仅在需要时请求管理员
   权限和视频接口绑定确认。不要在切换中拔线。也可选择免改驱动的兼容投屏。
-• iOS 27 使用原生视频流，默认 CPU 解码，可选尝试硬解。无须配置 iOS 18 驱动。
+• iOS 27 的 A 使用原生视频流和 CPU 解码，不需父驱动。B 需要父驱动。
 
-仅用父驱动试投屏（实验，iOS 18）
-父驱动和触控服务就绪后，点主窗口下方“仅用父驱动试投屏”。已安装独立
-视频驱动的电脑也能试，不需要先卸载。此路径的画面直接使用父设备过滤驱动。
-触控优先用苹果服务。通信不可用时才尝试 Rust USBMux，需独占原机管理接口。
-实际使用的通道会显示在主窗口和本次运行记录。连接失败请等待 USB 恢复，
-再用主按钮配置或启动独立视频（原模式 17）。本实验不使用自然恢复选项。
+两套方案都在 AgentMobile 内运行
+A · AgentMobile 自有方案
+  iOS 18 走模式 17，使用独立 MI_02 视频和 Apple USBMux 触控。对比前请取消
+  “优先等待 USB 自行恢复”选项，以便使用原有的退出方式。
+  iOS 27 走原生 Display 视频和 CPU 解码。
+B · Mirract 参考方案（实验）
+  两个系统均尝试通过父驱动采集 QuickTime 视频，优先 Apple USBMux，通信
+  不可用并且能独占管理接口时才尝试 Rust USBMux。退出优先等待自然恢复。
+  这是 AgentMobile 自己的实现，不需要安装 Mirract。无需撤销已有 MI_02。
+  iOS 27 若提示准备父驱动，只在同意后点击、核对系统授权，再次点击 B 开始。
+  父驱动按手机分别绑定，可复用本工具为第一部手机安装并校验过的驱动。
+  新增绑定只支持一部额外的手机。先使用原 iOS 18 手机，再换 iOS 27 手机。
+  需要撤销时先撤销第二部手机的绑定，再处理第一部。不要手工删除服务。
+
+怎样对比
+1. 暂停同步，每次只接一部已解锁的手机。不要运行其他投屏应用。
+2. 同一部手机分别点 A、B。建议先 A 后 B，再反过来。每次手机都停在设置
+   列表，窗口大小不变。分别点击、连续上下拖动 20 秒，静置 60 秒后再次拖动。
+3. 关闭预览，等 USB 恢复，再进同一方案检查反控。若弹信任提示，请核对电脑。
+   失败也会保留记录。打开“对比日志”，按列表选择对应轮次并保存实测标注。
+4. 换另一部手机重复。两部都测完后点击“对比日志 → 导出全部 CSV”。
+   只需发送这一份 CSV。保留原文件，避免用表格软件另存时更改字段。
+   列表记录尝试次数，未说明成功。硬解、兼容、仅触控不计入两组。
+5. 日志自动保存在 %LOCALAPPDATA%\AgentMobile\CompareV1，最多 60 轮。
+   包含时间、机型、系统、通道、首帧、逐秒性能、触控计数、退出恢复和实测标注。
+   不记录设备唯一标识、坐标、图像或按键内容，不自动上传。在面板中可清空。
+   解码、绘制和触控写入耗时均为电脑侧测量，不能当作手机端到端延迟。
 
 日常使用
 在预览中点击或按住鼠标左键拖动。若仅能预览，解锁手机，点“重试触控”。
 关闭预览或点击“结束会话”，待手机恢复再拔线。预览版请按约 30 分钟一轮使用。
-iOS 18 退出时如苹果通信未恢复，程序可能对原手机模拟一次拔插。
+QuickTime 退出时如苹果通信未恢复，程序可能对原手机模拟一次拔插。
 “设备管理”中的“优先等待 USB 自行恢复”为本次运行的可选实验，默认关闭。
 开启后会额外等待释放和自然恢复。只能确认手机离线且通信接口已启动时才尝试
 模拟拔插。若仍未恢复，结束操作后重新连接手机并刷新。在本次运行记录中可
@@ -50,3 +71,10 @@ cached ticket. iOS 27 needs the Cryptex files and Apple signing. Close the previ
 and wait for USB recovery before unplugging. Plan for sessions of about 30 minutes.
 Remove the video binding before removing the filter. See NOTICE.txt and source/
 for third-party notices, libusb-win32 license terms and corresponding source.
+
+Use A and B on the same phone. B is an experimental implementation inspired by
+Mirract. It requires the parent filter and uses a separate Rust USBMux channel
+only when needed and available. Allow USB recovery before changing phones.
+A/B logs stores up to 60 local attempts. Select a run to annotate, then export
+all attempts to one CSV. No device IDs, coordinates or images are exported.
+Remove the second binding before removing the original filter.

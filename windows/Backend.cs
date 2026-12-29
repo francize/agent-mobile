@@ -205,9 +205,11 @@ internal static partial class Setup {
             k.SetValue("Parent",id);k.SetValue("Version",SysHash);k.SetValue("Platform",is27?"27":"18");
             k.SetValue("OriginalUpper",new string[0],RegistryValueKind.MultiString);k.Flush();
         }
+        bool attached=false;
         try{
             Require(Same(Target(),id),"Phone changed / 手机已变化");
             Change(id,true);
+            attached=true;
             Restart(id,"Verify");
             for(int i=0;i<15;i++){
                 Thread.Sleep(1000);
@@ -216,7 +218,9 @@ internal static partial class Setup {
             }
             throw new InvalidOperationException("Verify after reconnect / 请重新连接后验证");
         }catch(PendingRestart){throw;}catch{
-            DetachExtra(id);throw;
+            if(attached)DetachExtra(id);
+            else if(Secondary(id) && Filters(Devices+id,"UpperFilters").Length==0)LM.DeleteSubKey(Extra);
+            throw;
         }
     }
     // Configuration 3 hides the video interface. A missing service is only

@@ -205,13 +205,13 @@ internal sealed partial class Desktop {
                     if(outcome=="")Status(phone==null?empty.Length>0?empty:L("Waiting for an iPhone…","正在等待 iPhone…"):L("Device check complete.","设备检查完成。"));
                 }catch(Exception e){SetPhone("");Status(outcome.Length>0?outcome+"  "+e.Message:e.Message);}
             }
-        } finally {
             if(trial!=null){
                 var t=trial;trial=null;
                 var current=scanned?phone:null;
                 await Task.Run(()=>t.After(current,closing));
                 if(t.Failed)Status(L("Recording failed. Check local disk space.","对比日志写入失败，请检查本地磁盘空间。"));
             }
+        } finally {
             busy=false;
             if(closing)w.Close();
             else {Render();if(!restart)timer.Start();}
