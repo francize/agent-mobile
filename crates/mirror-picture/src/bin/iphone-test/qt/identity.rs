@@ -39,6 +39,31 @@ pub(super) fn shape(data: &[u8]) -> String {
     format!("len={len} pad={} other={other}", len - end)
 }
 
+// Pass only one literal instance to PnPUtil. Never pass a hardware ID or a wildcard.
+pub(super) fn mux_instance(id: &str) -> bool {
+    let Some((prefix, suffix)) = id.rsplit_once('\\') else {
+        return false;
+    };
+    prefix.eq_ignore_ascii_case(r"USB\VID_05AC&PID_12A8&MI_01")
+        && !suffix.is_empty()
+        && suffix.bytes().all(|b| b.is_ascii_hexdigit() || b == b'&')
+        && suffix.bytes().any(|b| b.is_ascii_hexdigit())
+}
+
+#[test]
+fn only_literal_mux_children_are_allowed() {
+    assert!(mux_instance(r"USB\VID_05AC&PID_12A8&MI_01\6&FADE&0&0001"));
+    for id in [
+        r"USB\VID_05AC&PID_12A8\FADE",
+        r"USB\VID_05AC&PID_12A8&MI_02\FADE",
+        r"USB\VID_05AC&PID_12A8&MI_01\",
+        r"USB\VID_05AC&PID_12A8&MI_01\*",
+        r"USB\VID_05AC&PID_12A8&MI_01\FADE /reboot",
+    ] {
+        assert!(!mux_instance(id));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

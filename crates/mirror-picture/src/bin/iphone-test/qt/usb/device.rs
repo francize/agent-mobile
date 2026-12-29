@@ -546,6 +546,71 @@ pub(super) fn filter_slot(serial: &str) -> Result<u8> {
     }
 }
 
+// Only the OS utility is elevated. No command shell, driver installation,
+// hardware-ID selection, parent restart or automatic reboot.
+pub(super) fn restart_mux(serial: &str) -> Result<()> {
+    use windows_sys::{
+        Win32::{
+            Foundation::WAIT_OBJECT_0,
+            System::{
+                SystemInformation::GetSystemDirectoryW,
+                Threading::{GetExitCodeProcess, WaitForSingleObject},
+            },
+            UI::Shell::{
+                SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+            },
+        },
+        core::w,
+    };
+    ensure!(
+        filter_present(serial)?,
+        "Original filter missing / 原手机过滤接口不可用"
+    );
+    let id = node(serial, 1)?;
+    ensure!(
+        crate::qt::identity::mux_instance(&id),
+        "Unexpected MI_01 instance"
+    );
+    let key = format!(r"SYSTEM\CurrentControlSet\Enum\{id}");
+    ensure!(
+        values(&key, "Service")
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case("WINUSB")),
+        "MI_01 needs WinUSB"
+    );
+    let args = wide(&format!(r#"/restart-device "{id}""#));
+    let mut dir = [0u16; 512];
+    // SAFETY: all strings are NUL terminated and live through the call.
+    // The process handle is closed on every path following a successful launch.
+    unsafe {
+        let n = GetSystemDirectoryW(dir.as_mut_ptr(), dir.len() as u32) as usize;
+        ensure!(n > 0 && n < dir.len(), "System directory unavailable");
+        let exe = wide(&format!(r"{}\pnputil.exe", String::from_utf16(&dir[..n])?));
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+            lpVerb: w!("runas"),
+            lpFile: exe.as_ptr(),
+            lpDirectory: dir.as_ptr(),
+            lpParameters: args.as_ptr(),
+            nShow: 1,
+            ..Default::default()
+        };
+        check(ShellExecuteExW(&mut info))?;
+        ensure!(!info.hProcess.is_null(), "Missing PnPUtil handle");
+        let mut code = 0;
+        let done = WaitForSingleObject(info.hProcess, 15000) == WAIT_OBJECT_0
+            && GetExitCodeProcess(info.hProcess, &mut code) != 0;
+        CloseHandle(info.hProcess);
+        ensure!(
+            done,
+            "PnPUtil completion unknown / 未确认完成，请等待命令退出"
+        );
+        ensure!(code == 0, "PnPUtil MI_01 exit / 返回 {code}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

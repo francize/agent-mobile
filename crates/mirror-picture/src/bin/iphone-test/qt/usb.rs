@@ -55,10 +55,44 @@ impl Transport for Device {
     }
 }
 
+async fn apple_ready(id: &str, seconds: u64) -> bool {
+    tokio::time::timeout(Duration::from_secs(seconds), async {
+        while !mirror_input::usb_phone_responsive(id).await {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await
+    .is_ok()
+}
+
+// Each phase permits one attempt. A denied or inconclusive launch disarms
+// recovery for the rest of the session. Never retry pairing automatically.
+async fn recover_mux(id: &str, allowed: &AtomicBool) -> bool {
+    if !allowed.swap(false, Ordering::AcqRel) {
+        return false;
+    }
+    println!(
+        "MI_01 offline · check Windows UAC for PnPUtil / 苹果连接无响应，请核对系统设备工具的管理员提示"
+    );
+    let serial = id.to_owned();
+    match tokio::task::spawn_blocking(move || device::restart_mux(&serial)).await {
+        Ok(Ok(())) => allowed.store(true, Ordering::Release),
+        Ok(Err(e)) => {
+            eprintln!("MI_01 restart skipped or failed / 通信接口未重启或未确认 {e:#}");
+            return false;
+        }
+        Err(_) => return false,
+    }
+    let live = apple_ready(id, 12).await;
+    println!("MI_01 after restart / 重启接口后原手机响应 {live}");
+    live
+}
+
 pub(crate) async fn run(
     tx: SyncSender<Vec<u8>>,
     view: watch::Receiver<Option<Arc<Bitmap>>>,
     filtered: bool,
+    recover: bool,
 ) -> Result<()> {
     let (phone, guard) = reserve_usb_phone().await?;
     let serial = phone.id.clone();
@@ -73,6 +107,8 @@ pub(crate) async fn run(
             capture(&serial, tx, started, &quitting)
         }
     });
+    let permission = AtomicBool::new(recover);
+    let during = &permission;
     let session = async move {
         ready.await.context("QuickTime startup failed / 启动失败")?;
         if !filtered {
@@ -81,6 +117,9 @@ pub(crate) async fn run(
             // Keep the original receiver unseen for the first window paint.
             println!("Waiting for decoded video / 等待首帧，暂不启动反控");
             wait_for_frame(view.clone()).await?;
+            if recover && !apple_ready(&phone.id, 5).await {
+                recover_mux(&phone.id, during).await;
+            }
             println!("Video ready / 首帧已就绪，开始连接触控");
         }
         drop(guard);
@@ -119,13 +158,8 @@ pub(crate) async fn run(
     };
     if filtered {
         println!("Checking Apple USB / 检查苹果服务能否访问原手机");
-        let connected = tokio::time::timeout(Duration::from_secs(10), async {
-            while !mirror_input::usb_phone_responsive(&original).await {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
-        })
-        .await
-        .is_ok();
+        let connected = apple_ready(&original, 10).await
+            || (recover && result.is_ok() && recover_mux(&original, &permission).await);
         if connected {
             println!("Apple USB responsive / 原手机已响应");
         } else {

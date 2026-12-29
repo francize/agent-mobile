@@ -139,12 +139,12 @@ pub async fn run(mode: &str) -> Result<()> {
             println!("{}", probe_report().await?);
             return Ok(());
         }
-        "1" | "2" | "3" | "7" | "10" => {}
-        _ => bail!("Choose 1–10 / 请选择 1–10"),
+        "1" | "2" | "3" | "7" | "10" | "11" => {}
+        _ => bail!("Choose 1–11 / 请选择 1–11"),
     }
     let pad = mode == "3";
     let gpu = mode == "1";
-    let qt = matches!(mode, "7" | "10");
+    let qt = matches!(mode, "7" | "10" | "11");
     let (tx, rx) = sync_channel(if qt { 1 } else { 16 });
     let (frames, view) = watch::channel(None);
     if !pad {
@@ -161,7 +161,7 @@ pub async fn run(mode: &str) -> Result<()> {
         });
     }
     if qt {
-        return super::qt::run(tx, view, mode == "10").await;
+        return super::qt::run(tx, view, mode != "7", mode == "11").await;
     }
     preview_iphone((!pad).then_some(Video(tx)), async move |phone| {
         window(phone, pad, view).await
