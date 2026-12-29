@@ -1,0 +1,31 @@
+name: Publish MCP Registry metadata
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    if: github.repository == 'francize/agent-mobile' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify that the release matches the launcher source
+        run: |
+          scripts/pack-mcpb.sh
+          echo "$(jq -r '.packages[0].fileSha256' server.json)  dist/agent-mobile.mcpb" | sha256sum --check
+          curl --fail --location --retry 3 "$(jq -r '.packages[0].identifier' server.json)" -o "$RUNNER_TEMP/release.mcpb"
+          cmp dist/agent-mobile.mcpb "$RUNNER_TEMP/release.mcpb"
+      - name: Publish via GitHub OIDC
+        run: |
+          curl -fsSL --retry 3 https://github.com/modelcontextprotocol/registry/releases/download/v1.8.50/mcp-publisher_linux_amd64.tar.gz -o publisher.tar.gz
+          echo '7a76f23fb02bf81b974dd01722be76c9f6bfb57c9a4ff4752d8d6c13869c6592  publisher.tar.gz' | sha256sum --check
+          tar xzf publisher.tar.gz mcp-publisher
+          ./mcp-publisher validate
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish --skip-existing
