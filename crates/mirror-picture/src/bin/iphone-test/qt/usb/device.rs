@@ -169,6 +169,33 @@ fn values(key: &str, name: &str) -> Vec<String> {
     strings(&buf).collect()
 }
 
+pub(super) fn report_children(serial: &str) {
+    for mi in [1, 2] {
+        let Ok(id) = node(serial, mi) else {
+            println!("MI_{mi:02X} absent / 子设备未枚举");
+            continue;
+        };
+        let key = format!(r"SYSTEM\CurrentControlSet\Enum\{id}");
+        let service = values(&key, "Service")
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "none".into());
+        let winusb = values(&key, "CompatibleIDs")
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(r"USB\MS_COMP_WINUSB"));
+        let (mut node, mut status, mut problem) = (0, 0, 0);
+        // SAFETY: use the present child instance of the matched parent. All outputs are local.
+        let known = unsafe {
+            CM_Locate_DevNodeW(&mut node, wide(&id).as_ptr(), 0) == CR_SUCCESS
+                && CM_Get_DevNode_Status(&mut status, &mut problem, node, 0) == CR_SUCCESS
+        };
+        println!(
+            "MI_{mi:02X} driver / 驱动 {service} · problem / 问题码 {:?} · WinUSB compatible / 兼容标识 {winusb}",
+            known.then_some(problem)
+        );
+    }
+}
+
 fn path(serial: &str, mi: u8, report: bool) -> Result<Vec<u16>> {
     let id = node(serial, mi)?;
     let key = format!(r"SYSTEM\CurrentControlSet\Enum\{id}");
@@ -605,6 +632,10 @@ pub(super) fn restart_mux(serial: &str) -> Result<()> {
         ensure!(
             done,
             "PnPUtil completion unknown / 未确认完成，请等待命令退出"
+        );
+        ensure!(
+            code != 3010,
+            "3010 · Windows restart required / 请保存工作并重启电脑，本次不再请求重启接口"
         );
         ensure!(code == 0, "PnPUtil MI_01 exit / 返回 {code}");
     }

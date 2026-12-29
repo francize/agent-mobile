@@ -389,16 +389,38 @@ fn settle_interface(serial: &str) {
     println!("Filter status unknown / 未确认接口稳定，重新校验手机身份");
 }
 
+pub(super) fn cycle_original(serial: &str) -> Result<()> {
+    prerequisites(serial)?;
+    let api = Api::load()?;
+    let dev = locate(&api, serial, false)?;
+    ensure!(
+        config::can_cycle(dev.active()?, dev.video()?.is_some()),
+        "Not in normal configuration / 非正常配置，跳过拔插"
+    );
+    identify(&dev, serial, false)?;
+    println!("Cycle original phone once / 正在模拟拔插原手机一次");
+    // SAFETY: verified parent and serial, no active claims. CYCLE_PORT only.
+    let n = unsafe { api.cycle(dev.handle)? };
+    println!("USB cycle / 模拟拔插 result={n}");
+    ensure!(n == 0, "usb_reset_ex {n}");
+    Ok(())
+}
+
 pub(super) fn capture(
     serial: &str,
     tx: SyncSender<Vec<u8>>,
     started: oneshot::Sender<()>,
     stop: &AtomicBool,
+    diagnose: bool,
 ) -> Result<()> {
     prerequisites(serial)?;
     let api = Api::load()?;
     let dev = locate(&api, serial, false)?;
     let old = dev.active()?;
+    ensure!(
+        !diagnose || old == 3,
+        "Mode 12 requires configuration 3 / 模式 12 仅限配置 3"
+    );
     ensure!(
         dev.video()?.is_none(),
         "Video already advertised / 请先关闭采集程序并拔插"
@@ -410,8 +432,8 @@ pub(super) fn capture(
         "Keep unlocked and connected / 保持解锁和连接，若出现信任提示，请核对电脑后在手机上操作"
     );
     let activation = dev.switch(true);
-    settle_interface(serial);
     drop(dev);
+    settle_interface(serial);
     let reopened = Instant::now();
     let end = reopened + Duration::from_secs(12);
     let result = (|| {
@@ -447,6 +469,22 @@ pub(super) fn capture(
             }
             if stop.load(Ordering::Acquire) {
                 return Ok(());
+            }
+            if diagnose {
+                drop(dev);
+                let live =
+                    tokio::runtime::Handle::current().block_on(super::apple_ready(serial, 6));
+                println!("Apple USB before claim / 申请视频前苹果连接 {live}");
+                device::report_children(serial);
+                if stop.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                dev = locate(&api, serial, false)?;
+                ensure!(
+                    dev.active()? == active && dev.video()? == Some(p),
+                    "USB changed during check / 检查期间接口变化"
+                );
+                dev.activated = activation == 0;
             }
             if active == p.config && p.interface == 2 {
                 match device::Device::separate_video(serial) {
@@ -484,8 +522,8 @@ pub(super) fn capture(
             }
         };
         dev.switch(false);
-        settle_interface(serial);
         drop(dev);
+        settle_interface(serial);
         // Give the Apple composite driver a chance to select its own
         // configuration before considering a manual selection.
         let settle = Instant::now() + Duration::from_secs(2);

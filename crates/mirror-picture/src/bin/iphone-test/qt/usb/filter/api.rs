@@ -117,6 +117,17 @@ pub fn verified() -> Result<(File, Vec<u16>)> {
 }
 
 impl Api {
+    // Resolve this optional export only for the port recovery experiment.
+    pub unsafe fn cycle(&self, handle: Handle) -> Result<i32> {
+        // SAFETY: pinned module, caller keeps the matching verified phone open.
+        unsafe {
+            let proc = GetProcAddress(self._module.0, c"usb_reset_ex".as_ptr().cast())
+                .context("usb_reset_ex")?;
+            let reset: unsafe extern "C" fn(Handle, u32) -> i32 = std::mem::transmute(proc);
+            Ok(reset(handle, 2))
+        }
+    }
+
     pub fn load() -> Result<Self> {
         let (_lock, path) = verified()?;
         // SAFETY: exact binary and signatures from its matching header. Dependencies

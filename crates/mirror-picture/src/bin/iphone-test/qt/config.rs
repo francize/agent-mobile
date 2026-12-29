@@ -128,8 +128,20 @@ pub(super) fn open_step(active: u8, original: u8, video: u8, settled: bool) -> O
     }
 }
 
+// Opt-in port cycling is limited to the tested normal Apple configuration.
+pub(super) fn can_cycle(active: u8, advertised: bool) -> bool {
+    active == 3 && !advertised
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_cycle_during_video_or_on_unknown_config() {
+        for active in 0..=u8::MAX {
+            assert!(!super::can_cycle(active, true));
+            assert_eq!(super::can_cycle(active, false), active == 3);
+        }
+    }
     use super::*;
     #[test]
     fn wait_for_automatic_selection_and_preserve_unknown_configurations() {

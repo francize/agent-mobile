@@ -91,9 +91,11 @@ async fn recover_mux(id: &str, allowed: &AtomicBool) -> bool {
 pub(crate) async fn run(
     tx: SyncSender<Vec<u8>>,
     view: watch::Receiver<Option<Arc<Bitmap>>>,
-    filtered: bool,
-    recover: bool,
+    mode: &str,
 ) -> Result<()> {
+    let filtered = matches!(mode, "10" | "11" | "12");
+    let recover = mode == "11";
+    let diagnose = mode == "12";
     let (phone, guard) = reserve_usb_phone().await?;
     let serial = phone.id.clone();
     let original = phone.id.clone();
@@ -102,13 +104,15 @@ pub(crate) async fn run(
     let (started, ready) = oneshot::channel();
     let mut worker = tokio::task::spawn_blocking(move || {
         if filtered {
-            filter::capture(&serial, tx, started, &quitting)
+            filter::capture(&serial, tx, started, &quitting, diagnose)
         } else {
             capture(&serial, tx, started, &quitting)
         }
     });
     let permission = AtomicBool::new(recover);
     let during = &permission;
+    let decoded = AtomicBool::new(false);
+    let first_frame = &decoded;
     let session = async move {
         ready.await.context("QuickTime startup failed / 启动失败")?;
         if !filtered {
@@ -117,6 +121,7 @@ pub(crate) async fn run(
             // Keep the original receiver unseen for the first window paint.
             println!("Waiting for decoded video / 等待首帧，暂不启动反控");
             wait_for_frame(view.clone()).await?;
+            first_frame.store(true, Ordering::Release);
             if recover && !apple_ready(&phone.id, 5).await {
                 recover_mux(&phone.id, during).await;
             }
@@ -160,6 +165,19 @@ pub(crate) async fn run(
         println!("Checking Apple USB / 检查苹果服务能否访问原手机");
         let connected = apple_ready(&original, 10).await
             || (recover && result.is_ok() && recover_mux(&original, &permission).await);
+        let connected =
+            if !connected && diagnose && result.is_ok() && decoded.load(Ordering::Acquire) {
+                let id = original.clone();
+                match tokio::task::spawn_blocking(move || filter::cycle_original(&id)).await? {
+                    Ok(()) => apple_ready(&original, 20).await,
+                    Err(error) => {
+                        eprintln!("USB replug / 模拟拔插未确认 {error:#}");
+                        apple_ready(&original, 5).await
+                    }
+                }
+            } else {
+                connected
+            };
         if connected {
             println!("Apple USB responsive / 原手机已响应");
         } else {
