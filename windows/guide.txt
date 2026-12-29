@@ -1,4 +1,4 @@
-AgentMobile 0.11.0 · Windows 11 x64 · iPhone 预览版
+AgentMobile 0.11.1 · Windows 11 x64 · iPhone 预览版
 
 解压整个文件夹到本机，保留 runtime。退出旧测试工具、其他预览和同步。
 电脑需已安装 Apple Devices，并可正常识别这部手机。仅用 USB 连接一部
@@ -31,7 +31,9 @@ A · AgentMobile 自有方案
   iOS 27 走原生 Display 视频和 CPU 解码。
 B · Mirract 参考方案（实验）
   两个系统均尝试通过父驱动采集 QuickTime 视频，优先 Apple USBMux，通信
-  不可用并且能独占管理接口时才尝试 Rust USBMux。退出优先等待自然恢复。
+  不可用时，通过父驱动申请 FF/FE 管理接口并尝试 Rust USBMux，不独占 WinUSB 子设备。
+  已有画面但无法触控时可点“重试触控”或按 F8。若 USBMux 读取已结束，重试只走
+  Apple 通道。先关预览，等到恢复完成再换方案或拔线。
   这是 AgentMobile 自己的实现，不需要安装 Mirract。无需撤销已有 MI_02。
   iOS 27 若提示准备父驱动，只在同意后点击、核对系统授权，再次点击 B 开始。
   父驱动按手机分别绑定，可复用本工具为第一部手机安装并校验过的驱动。

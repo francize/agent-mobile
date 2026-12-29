@@ -77,6 +77,12 @@ pub struct Control {
 }
 
 impl Control {
+    /// Once the reader has exited, the next user retry must use Apple.
+    /// Never issue VERSION twice on one capture configuration.
+    pub fn closed(&self) -> bool {
+        self.requests.is_closed()
+    }
+
     pub fn open(&self, events: mpsc::UnboundedSender<ControlEvent>) -> ControlSession {
         let direct = self.clone();
         ControlSession::start(events, async move {
@@ -107,13 +113,18 @@ pub async fn prepare(id: &str) -> Result<(Control, Runner)> {
             record: Arc::new(record),
             requests,
         },
-        Runner { id: id.into(), rx },
+        Runner {
+            id: id.into(),
+            rx,
+            started: false,
+        },
     ))
 }
 
 /// Each write is a complete USB transfer, including an explicit empty transfer
 /// after packets ending on a bulk packet boundary. Read timeouts return zero.
 pub trait Bulk {
+    fn negotiated(&mut self, _version: u32) {}
     fn read(&mut self, buf: &mut [u8]) -> Result<usize>;
     fn write(&mut self, buf: &[u8]) -> Result<()>;
 }
@@ -121,18 +132,21 @@ pub trait Bulk {
 pub struct Runner {
     id: String,
     rx: mpsc::Receiver<Connect>,
+    started: bool,
 }
 
 impl Runner {
     pub fn run(
-        self,
+        &mut self,
         id: &str,
         io: &mut impl Bulk,
         max_packet: u16,
         stop: impl Fn() -> bool,
     ) -> Result<()> {
         ensure!(self.id == id, "USB phone changed");
-        wire::run(self.rx, io, max_packet, stop)
+        ensure!(!self.started, "USBMux VERSION already attempted");
+        self.started = true;
+        wire::run(&mut self.rx, io, max_packet, stop)
     }
 }
 
@@ -149,7 +163,7 @@ fn transport(e: &IdeviceError) -> bool {
 }
 
 impl Control {
-    pub async fn needs_direct(&self) -> Result<bool> {
+    pub async fn needs_direct(&self, report: impl Fn(&'static str)) -> Result<bool> {
         for attempt in 0..2 {
             let probe = async {
                 let devices = tunnel::usb_devices().await?;
@@ -172,7 +186,10 @@ impl Control {
                 Ok(Err(e)) if !transport(&e) => {
                     anyhow::bail!("Check phone, trust and connection / 请检查手机、信任和连接")
                 }
-                _ => {}
+                Ok(Err(IdeviceError::DeviceNotFound)) => report("absent"),
+                Ok(Err(IdeviceError::Timeout)) | Err(_) => report("timeout"),
+                Ok(Err(IdeviceError::Socket(_))) => report("socket"),
+                Ok(Err(_)) => report("bad_device"),
             }
             if attempt == 0 {
                 tokio::time::sleep(Duration::from_millis(400)).await;

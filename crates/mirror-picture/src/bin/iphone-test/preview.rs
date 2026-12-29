@@ -201,7 +201,7 @@ pub(super) async fn window(
     pad: bool,
     view: watch::Receiver<Option<Arc<Bitmap>>>,
 ) -> Result<()> {
-    controlled_window(phone, pad, view, None, false).await
+    controlled_window(phone, pad, view, None, None).await
 }
 
 pub(super) async fn controlled_window(
@@ -209,22 +209,32 @@ pub(super) async fn controlled_window(
     pad: bool,
     mut view: watch::Receiver<Option<Arc<Bitmap>>>,
     direct: Option<mirror_input::direct_mux::Control>,
-    parent: bool,
+    existing: Option<Window>,
 ) -> Result<()> {
     super::desktop::check(&phone.id)?;
     println!("{} · iOS {}", phone.model, phone.os_version);
-    let connect = || {
+    let parent = existing.is_some();
+    let connect = |retry: bool| {
         println!("@touch_connect");
         let (events, status) = mpsc::unbounded_channel();
         let control = match &direct {
+            Some(c) if retry && c.closed() => {
+                // The USB worker has released its claim. A new VERSION is
+                // unsafe in this configuration. Only retry through Apple.
+                println!("@apple_retry");
+                ControlSession::open(phone.id.clone(), events)
+            }
             Some(c) => c.open(events),
             None => ControlSession::open(phone.id.clone(), events),
         };
         let input = control.input();
         (Some(control), status, input)
     };
-    let (mut control, mut status, mut input) = connect();
-    let mut window = Window::new(pad)?;
+    let (mut control, mut status, mut input) = connect(false);
+    let mut window = match existing {
+        Some(w) => w,
+        None => Window::new(pad)?,
+    };
     window.touch_status(false, true);
     let start = Instant::now();
     let mut state = TouchState::Starting(start);
@@ -261,17 +271,13 @@ pub(super) async fn controlled_window(
             drop(control.take());
             status.close();
             window.touch_status(false, false);
-            if parent {
-                println!("@parent-failed");
-                break Ok(());
-            }
             if !pad {
                 eprintln!("View only · F8 retry touch / 仅预览，解锁原手机后按 F8 重试触控");
             }
         }
         if state.retry(std::mem::take(&mut window.retry)) {
             println!("@touch_retry");
-            (control, status, input) = connect();
+            (control, status, input) = connect(true);
             window.touch_status(false, true);
             state = TouchState::Starting(Instant::now());
         }
@@ -289,11 +295,14 @@ pub(super) async fn controlled_window(
             let current = view.borrow_and_update();
             (current.clone(), current.has_changed())
         };
-        if !window.poll(&input, bitmap.as_deref(), changed) {
+        if !window.poll(Some(&input), bitmap.as_deref(), changed) {
             break Ok(());
         }
         sleep(Duration::from_millis(4)).await;
     };
+    if parent && state != TouchState::Ready {
+        println!("@parent-failed");
+    }
     println!("@preview_end");
     if let Some(control) = control {
         let closed = timeout(Duration::from_secs(3), control.close())

@@ -139,7 +139,7 @@ pub(crate) async fn maintenance() -> Result<()> {
 
 pub(crate) async fn run(
     tx: SyncSender<Vec<u8>>,
-    view: watch::Receiver<Option<Arc<Bitmap>>>,
+    mut view: watch::Receiver<Option<Arc<Bitmap>>>,
     mode: &str,
 ) -> Result<()> {
     let parent = mode == "18";
@@ -209,8 +209,32 @@ pub(crate) async fn run(
             }
             println!("Video ready / 首帧已就绪，开始连接触控");
         }
+        let mut existing = None;
         let direct = if let Some((control, runner)) = backup {
-            match control.needs_direct().await {
+            // Pump the preview on its owner thread during both probes. The
+            // first paint must not depend on a successful control session.
+            let mut window = crate::window::Window::new(false)?;
+            window.touch_status(false, true);
+            let needed = {
+                let probe = control.needs_direct(|reason| println!("@apple_probe_{reason}"));
+                tokio::pin!(probe);
+                loop {
+                    let (frame, changed) = {
+                        let current = view.borrow_and_update();
+                        (current.clone(), current.has_changed())
+                    };
+                    if crate::desktop::stopping() || !window.poll(None, frame.as_deref(), changed) {
+                        println!("@preview_end");
+                        return Ok(());
+                    }
+                    tokio::select! {
+                        result = &mut probe => break result,
+                        _ = tokio::time::sleep(Duration::from_millis(4)) => {}
+                    }
+                }
+            };
+            existing = Some(window);
+            match needed {
                 Ok(false) => {
                     println!("Apple USBMux ready / 使用苹果原生触控连接");
                     None
@@ -242,7 +266,7 @@ pub(crate) async fn run(
             );
         };
         in_window.store(true, Ordering::Release);
-        let preview = controlled_window(phone, false, view, direct, parent);
+        let preview = controlled_window(phone, false, view, direct, existing);
         tokio::pin!(preview);
         tokio::select! {
             result = &mut preview => result,
@@ -409,6 +433,10 @@ fn play(
         }
         stream(dev, &mut session, tx, stop)
     })();
+    finish_stream(dev, &mut session, result)
+}
+
+fn finish_stream(dev: &impl Transport, session: &mut Session, result: Result<()>) -> Result<()> {
     if let Err(e) = &result {
         eprintln!("Stream failed / 采集失败 {e:#}");
     }

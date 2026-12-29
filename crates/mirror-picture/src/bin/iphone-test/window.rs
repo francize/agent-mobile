@@ -99,7 +99,12 @@ impl Window {
         unsafe { SetWindowTextW(self.hwnd, title) };
     }
 
-    pub fn poll(&mut self, input: &InputHandle, frame: Option<&Bitmap>, mut paint: bool) -> bool {
+    pub fn poll(
+        &mut self,
+        input: Option<&InputHandle>,
+        frame: Option<&Bitmap>,
+        mut paint: bool,
+    ) -> bool {
         let new_picture = paint;
         // SAFETY: all window operations run on its creating thread. GDI copies pixels synchronously.
         unsafe {
@@ -128,7 +133,11 @@ impl Window {
                 {
                     self.retry = true;
                 }
-                if msg.hwnd == self.hwnd && self.ready && (self.pad || frame.is_some()) {
+                if msg.hwnd == self.hwnd
+                    && self.ready
+                    && (self.pad || frame.is_some())
+                    && let Some(input) = input
+                {
                     let x = ((msg.lParam as i16 as i32 - left) as f64) / dw.max(1) as f64;
                     let y = (((msg.lParam >> 16) as i16 as i32 - top) as f64) / dh.max(1) as f64;
                     let point = (x.clamp(0., 1.), y.clamp(0., 1.));
@@ -161,6 +170,7 @@ impl Window {
                 return false;
             }
             if GetCapture() != self.hwnd
+                && let Some(input) = input
                 && let Some((x, y)) = self.held.take()
             {
                 crate::metrics::input(Up);

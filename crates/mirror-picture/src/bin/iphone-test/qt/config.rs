@@ -188,6 +188,37 @@ pub(super) fn management(data: &[u8], video: Pipes) -> Result<(Pipes, u16)> {
     Ok((mux, max_packet))
 }
 
+// B only. A disappearing device is not proof of recovery and a delayed
+// re-enumeration must never result in a second mode request.
+#[derive(Default)]
+pub(super) struct ParentRestore {
+    disabled: bool,
+    normal: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum RestoreStep {
+    Wait,
+    Disable,
+    Ready,
+}
+
+impl ParentRestore {
+    pub(super) fn observe(&mut self, state: Option<(u8, bool)>) -> RestoreStep {
+        let normal = state == Some((3, false));
+        let stable = self.normal && normal;
+        self.normal = normal;
+        if stable {
+            RestoreStep::Ready
+        } else if !self.disabled && state == Some((5, true)) {
+            self.disabled = true;
+            RestoreStep::Disable
+        } else {
+            RestoreStep::Wait
+        }
+    }
+}
+
 // Opt-in port cycling is limited to the tested normal Apple configuration.
 pub(super) fn confirmed_empty(mux_count: Option<usize>) -> bool {
     mux_count == Some(0)
@@ -199,6 +230,24 @@ pub(super) fn can_cycle(active: u8, advertised: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn parent_restore_waits_for_same_phone_and_disables_only_once() {
+        use RestoreStep::*;
+        let mut restore = ParentRestore::default();
+        assert_eq!(restore.observe(None), Wait);
+        assert_eq!(restore.observe(Some((4, true))), Wait);
+        assert_eq!(restore.observe(Some((5, true))), Disable);
+        assert_eq!(restore.observe(None), Wait);
+        assert_eq!(restore.observe(Some((5, true))), Wait);
+        assert_eq!(restore.observe(Some((3, false))), Wait);
+        assert_eq!(restore.observe(None), Wait);
+        assert_eq!(restore.observe(Some((3, false))), Wait);
+        assert_eq!(restore.observe(Some((3, false))), Ready);
+        let mut natural = ParentRestore::default();
+        assert_eq!(natural.observe(Some((3, false))), Wait);
+        assert_eq!(natural.observe(Some((3, false))), Ready);
+    }
+
     #[test]
     fn mux_uses_only_distinct_management_pipes() {
         let mut data = vec![

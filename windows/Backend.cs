@@ -93,7 +93,7 @@ internal sealed class Backend {
         else if(line.StartsWith("Error / "))r.Error=line.Substring(0,Math.Min(line.Length,420));
         else if(line.StartsWith("@hold|") && hold!=null)hold(line=="@hold|true");
         else if(update!=null && (line.StartsWith("Parent video") || line.StartsWith("Rust USBMux") ||
-             line.StartsWith("Apple USBMux ready") || line.StartsWith("Touch ready") || line.StartsWith("View only") ||
+             line=="@apple_retry" || line.StartsWith("Apple USBMux ready") || line.StartsWith("Touch ready") || line.StartsWith("View only") ||
              line.StartsWith("Restoring USB") || line.StartsWith("Video path WinUSB") ||
              line.StartsWith("Apple USB responsive") || line.StartsWith("Download /") ||
              line.StartsWith("Mounting /") || line.StartsWith("Video ready") ||

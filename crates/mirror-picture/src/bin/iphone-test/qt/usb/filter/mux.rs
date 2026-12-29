@@ -1,5 +1,6 @@
 //! Single-phone parent-filter experiment. USBMux never enumerates, selects
-//! configurations, resets pipes, or takes the video worker's handle.
+//! configurations or takes the video worker's handle. Only its own claimed
+//! management endpoints may be cleared, once before the first VERSION.
 use super::{Api, Phone, Pipes, api, config, device, identify};
 use anyhow::{Result, bail, ensure};
 use mirror_input::direct_mux::{Bulk, Runner};
@@ -39,6 +40,7 @@ pub(super) fn with_reader(
                         if let Err(e) = serve(serial, video, runner, done) {
                             eprintln!("Rust USBMux failed / 备用通道未连接 {e:#}");
                         }
+                        println!("@mux_stopped");
                         break;
                     }
                 }
@@ -62,7 +64,8 @@ struct Input {
 unsafe impl Send for Input {}
 impl Input {
     fn listen(self, tx: mpsc::SyncSender<Vec<u8>>, done: &AtomicBool) -> Result<()> {
-        let mut data = vec![0; 65536];
+        let mut data = vec![0; 16384];
+        let mut first = true;
         while !done.load(Ordering::Acquire) {
             // SAFETY: a synchronous call with a bounded timeout and owned buffer.
             let n = unsafe {
@@ -70,14 +73,21 @@ impl Input {
                     self.handle,
                     self.endpoint.into(),
                     data.as_mut_ptr(),
-                    65536,
-                    300,
+                    data.len() as i32,
+                    2000,
                 )
             };
             if matches!(n, 0 | -116) {
                 continue;
             }
-            ensure!((1..=65536).contains(&n), "USBMux read {n}");
+            if !(1..=data.len() as i32).contains(&n) {
+                println!("@mux_read_error|{n}");
+                bail!("USBMux read {n}");
+            }
+            if first {
+                println!("@mux_first_in|{n}");
+                first = false;
+            }
             if tx.send(data[..n as usize].to_vec()).is_err() {
                 break;
             }
@@ -104,6 +114,9 @@ impl Bulk for Output {
             Err(_) => bail!("USBMux reader closed"),
         }
     }
+    fn negotiated(&mut self, version: u32) {
+        println!("@mux_version|{version}");
+    }
     fn write(&mut self, data: &[u8]) -> Result<()> {
         let size = i32::try_from(data.len())?;
         // SAFETY: the pinned backend consumes this buffer synchronously. Use
@@ -114,16 +127,20 @@ impl Bulk for Output {
         } else {
             data.as_ptr().cast_mut()
         };
-        let n = unsafe { (self.write)(self.handle, self.endpoint.into(), ptr, size, 1000) };
-        ensure!(n == size, "USBMux write {n}/{size}");
+        let n = unsafe { (self.write)(self.handle, self.endpoint.into(), ptr, size, 2000) };
+        if n != size {
+            println!("@mux_write_error|{size}|{n}");
+            bail!("USBMux write {n}/{size}");
+        }
         Ok(())
     }
 }
 
-fn serve(serial: &str, video: Pipes, runner: Runner, done: impl Fn() -> bool) -> Result<()> {
-    println!("@mux_exclusive");
-    let _exclusive = device::exclusive_mux(serial)?;
-    println!("@mux_open");
+fn serve(serial: &str, video: Pipes, mut runner: Runner, done: impl Fn() -> bool) -> Result<()> {
+    // The Apple WinUSB child may still have open handles even if Lockdown
+    // disappeared. Claim FF/FE through the same filter as FF/2A, using a
+    // separate handle because the DLL caches one interface per handle.
+    println!("@mux_parent");
     let api = Api::open_module(false)?;
     let mut node = api::Node::direct(device::filter_slot(serial)?);
     // SAFETY: use a private stable node, kept in Phone until usb_close.
@@ -137,6 +154,7 @@ fn serve(serial: &str, video: Pipes, runner: Runner, done: impl Fn() -> bool) ->
         owned_node: Some(node),
     };
     identify(&dev, serial, false)?;
+    println!("@mux_identified");
     ensure!(dev.active()? == 5, "USBMux configuration changed");
     let mut found = None;
     for i in 0..dev.descriptor(1, 0, 18)?[17].min(16) {
@@ -155,13 +173,30 @@ fn serve(serial: &str, video: Pipes, runner: Runner, done: impl Fn() -> bool) ->
     if done() {
         return Ok(());
     }
-    // SAFETY: exclusive management child, independently verified active parent.
+    println!(
+        "@mux_pipes|{}|{}|{}|{packet}",
+        pipes.interface, pipes.input, pipes.output
+    );
+    // SAFETY: revalidated the same active parent. Respect driver rejection;
+    // never set configuration here as that would invalidate live video.
     let claim = unsafe { (api.claim)(handle, pipes.interface.into()) };
     println!("@mux_claim|{claim}");
     ensure!(claim == 0, "USBMux claim {claim}");
     dev.claimed = Some(pipes);
     ensure!(dev.active()? == 5, "USBMux configuration changed");
-    println!("Rust USBMux FF/FE / 已独占管理接口，正在握手");
+    for endpoint in [pipes.input, pipes.output] {
+        if done() {
+            return Ok(());
+        }
+        // SAFETY: only clear the claimed FF/FE bulk endpoints, neither of
+        // which may alias FF/2A. No transfers have started on this handle.
+        let result = unsafe { (api.clear_halt)(handle, endpoint.into()) };
+        println!("@mux_clear|{endpoint}|{result}");
+    }
+    if done() {
+        return Ok(());
+    }
+    println!("Rust USBMux FF/FE / 已申请管理接口，正在握手");
     let (tx, chunks) = mpsc::sync_channel(4);
     let input = Input {
         handle,
@@ -169,7 +204,7 @@ fn serve(serial: &str, video: Pipes, runner: Runner, done: impl Fn() -> bool) ->
         endpoint: pipes.input,
     };
     let ended = AtomicBool::new(false);
-    thread::scope(|scope| {
+    let result = thread::scope(|scope| {
         let end = &ended;
         scope.spawn(move || {
             if let Err(e) = input.listen(tx, end) {
@@ -184,5 +219,8 @@ fn serve(serial: &str, video: Pipes, runner: Runner, done: impl Fn() -> bool) ->
             chunks,
         };
         runner.run(serial, &mut usb, packet, done)
-    })
+    });
+    let released = dev.release();
+    println!("@mux_release|{released}");
+    result
 }

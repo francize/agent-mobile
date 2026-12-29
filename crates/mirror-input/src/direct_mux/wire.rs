@@ -237,7 +237,7 @@ fn transfer(io: &mut impl Bulk, packet: u16, frame: Vec<u8>) -> Result<()> {
 }
 
 pub(super) fn run(
-    mut requests: mpsc::Receiver<Connect>,
+    requests: &mut mpsc::Receiver<Connect>,
     io: &mut impl Bulk,
     packet: u16,
     stop: impl Fn() -> bool,
@@ -246,6 +246,9 @@ pub(super) fn run(
         matches!(packet, 64 | 512 | 1024),
         "Unsupported bulk packet size"
     );
+    if stop() || requests.is_closed() {
+        return Ok(());
+    }
     let mut framing = Framing::default();
     let mut ports = BTreeMap::<u16, Channel>::new();
     let mut next = 1u16;
@@ -275,6 +278,7 @@ pub(super) fn run(
                     framing.received = u16::MAX;
                     transfer(io, packet, framing.encode(SETUP, &[7]))?;
                 }
+                io.negotiated(framing.version);
                 continue;
             }
             match kind {

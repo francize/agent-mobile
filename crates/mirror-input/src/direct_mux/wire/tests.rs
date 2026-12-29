@@ -111,7 +111,7 @@ async fn two_ports_round_trip_over_fragmented_usb() {
         let (tx, rx) = mpsc::channel(8);
         let task = tokio::task::spawn_blocking(move || {
             let mut peer = Peer::new(version);
-            run(rx, &mut peer, 512, || false).unwrap();
+            run(&mut { rx }, &mut peer, 512, || false).unwrap();
             peer
         });
         timeout(Duration::from_secs(5), async move {
@@ -252,9 +252,10 @@ fn cancellation_reset_and_invalid_ack() {
 fn wrong_phone_or_packet_size_stops_before_any_io() {
     for (serial, size) in [("test-phone-b", 512), ("test-phone-a", 0)] {
         let (_tx, rx) = mpsc::channel(8);
-        let runner = super::super::Runner {
+        let mut runner = super::super::Runner {
             id: "test-phone-a".into(),
             rx,
+            started: false,
         };
         let mut peer = Peer::new(2);
         assert!(runner.run(serial, &mut peer, size, || true).is_err());
@@ -269,9 +270,9 @@ fn stop_during_handshake_closes_pending_requests() {
     tx.try_send(Connect { port: 62078, reply }).unwrap();
     let mut peer = Peer::new(2);
     let reads = std::cell::Cell::new(0);
-    run(rx, &mut peer, 512, || {
+    run(&mut { rx }, &mut peer, 512, || {
         reads.set(reads.get() + 1);
-        reads.get() > 1
+        reads.get() > 2
     })
     .unwrap();
     assert_eq!(peer.writes, [20]);
@@ -280,4 +281,32 @@ fn stop_during_handshake_closes_pending_requests() {
         result.try_recv(),
         Err(oneshot::error::TryRecvError::Closed)
     ));
+}
+
+#[test]
+fn no_version_when_already_stopping() {
+    let (_tx, rx) = mpsc::channel(8);
+    let mut peer = Peer::new(2);
+    run(&mut { rx }, &mut peer, 512, || true).unwrap();
+    assert!(peer.writes.is_empty());
+}
+
+#[test]
+fn same_configuration_never_repeats_version() {
+    let (_tx, rx) = mpsc::channel(8);
+    let mut runner = super::super::Runner {
+        id: "fixture".into(),
+        rx,
+        started: false,
+    };
+    let mut peer = Peer::new(2);
+    let calls = std::cell::Cell::new(0);
+    runner
+        .run("fixture", &mut peer, 512, || {
+            calls.set(calls.get() + 1);
+            calls.get() > 2
+        })
+        .unwrap();
+    assert!(runner.run("fixture", &mut peer, 512, || false).is_err());
+    assert_eq!(peer.writes, [20]);
 }

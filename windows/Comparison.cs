@@ -40,7 +40,7 @@ internal sealed class Comparison {
         if(plan==null)throw new ArgumentException("Unexpected comparison route");
         name=date.ToString("yyyyMMdd-HHmmss-fff",Inv)+"_iOS"+(phone.Is18?"18":"27")+"_"+plan.Replace(',','_')+"_"+Guid.NewGuid().ToString("N").Substring(0,8);
         var model=Safe(phone.Model,@"iPhone(?:[0-9]{1,2},[0-9]{1,2}| [A-Za-z0-9 ()-]{1,32})").Replace(',','_');
-        prefix=String.Join(",",name,date.ToString("yyyy-MM-ddTHH:mm:ss.fffZ",Inv),"0.11.0",Environment.OSVersion.Version.ToString(),
+        prefix=String.Join(",",name,date.ToString("yyyy-MM-ddTHH:mm:ss.fffZ",Inv),"0.11.1",Environment.OSVersion.Version.ToString(),
             Environment.ProcessorCount.ToString(Inv),model,Safe(phone.Version,@"[0-9]{1,2}(?:\.[0-9]{1,3}){1,3}"),plan,
             Safe(phone.Filter,"ready|absent|invalid|unknown|na"),Safe(phone.Trust,"Trusted|Untrusted|Denied|Locked|Pending"),
             Safe(phone.Developer,"yes|no"),Safe(phone.Image,"yes|no"),phone.Touch?"1":"0",phone.Display?"1":"0")+",";
@@ -76,6 +76,10 @@ internal sealed class Comparison {
     static readonly string[,] Signals={
         {"@video_display","video_display"},{"@sampler_start","worker_ready"},{"@sampler_failed","sampler_failed"},{"@stop","stop_requested"},
         {"@decoder|cpu","decoder_cpu"},{"@touch_connect","touch_connect"},{"@touch_offline","touch_offline"},
+        {"@apple_probe_absent","apple_probe_absent"},{"@apple_probe_timeout","apple_probe_timeout"},
+        {"@apple_probe_socket","apple_probe_socket"},{"@apple_probe_bad_device","apple_probe_bad_device"},
+        {"@mux_parent","mux_parent"},{"@mux_identified","mux_identified"},{"@mux_stopped","mux_stopped"},
+        {"@restore_wait","restore_wait"},{"@restore_timeout","restore_timeout"},{"@apple_retry","apple_retry"},
         {"@touch_retry","touch_retry"},{"@touch_release|true","touch_released"},{"@touch_release|false","touch_release_timeout"},
         {"@preview_end","preview_end"},{"@parent-failed","parent_failed"},{"@parent-blocked","parent_blocked"},
         {"@video-unavailable","independent_missing"},{"@mux_exclusive","mux_exclusive_attempt"},{"@mux_open","mux_exclusive_ok"},
@@ -101,7 +105,10 @@ internal sealed class Comparison {
             else Mark("bad_sample");
             return;
         }
-        if(line.StartsWith("@usb_config|") || line.StartsWith("@release|") || line.StartsWith("@mux_claim|")){
+        if(line.StartsWith("@usb_config|") || line.StartsWith("@release|") || line.StartsWith("@mux_claim|") ||
+           line.StartsWith("@mux_pipes|") || line.StartsWith("@mux_clear|") || line.StartsWith("@mux_first_in|") ||
+           line.StartsWith("@mux_read_error|") || line.StartsWith("@mux_write_error|") ||
+           line.StartsWith("@mux_version|") || line.StartsWith("@mux_release|") || line.StartsWith("@restore_observe|")){
             var parts=line.Split('|');
             if(parts.Skip(1).All(v=>Regex.IsMatch(v,@"\A-?[0-9]{1,6}\z")))
                 Mark(parts[0].Substring(1),String.Join("/",parts.Skip(1)));
@@ -110,6 +117,8 @@ internal sealed class Comparison {
         if(line.StartsWith("Touch /")){
             var reason=Regex.Match(line,@"^Touch / 触控: (DeveloperModeOff|DdiMissing|DdiOutdated|Untrusted|Locked|Busy|DeviceGone|Error)\b");
             Mark("touch_failed",reason.Success?reason.Groups[1].Value:"unknown");
+            var stage=Regex.Match(line,@"^Touch / 触控: [A-Za-z]+ (lockdown|usbmuxd|pair record|tunnel|service list|touch|keyboard|clipboard):");
+            if(stage.Success)Mark("touch_stage",stage.Groups[1].Value.Replace(' ','_'));
             if(line.Contains("device socket io failed"))Mark("touch_socket_error");
             return;
         }
@@ -126,7 +135,7 @@ internal sealed class Comparison {
             if(key=="cycle_result" || key=="usb_enable" || key=="usb_disable" || key=="filter_stable")
                 v=Regex.Match(line,@"-?[0-9]{1,6}(?= ms$|$)").Value;
             if(key=="rust_failed" || key=="worker_error" || key=="stream_failed"){
-                foreach(string token in new[]{"MI_01 busy","USBMux claim","USBMux read","USBMux write","USBMux VERSION","USBMux configuration","USBMux parent open","USBMux reader closed","first frame timeout","Developer Mode","Developer image","No display service","Device changed","Video claim failed","No video","Trust","locked","timeout","socket","0x800"})
+                foreach(string token in new[]{"MI_01 busy","USBMux claim","USBMux magic","USBMux frame","USBMux TCP","USBMux acknowledgment","USBMux SYN","USBMux protocol","No FF/FE","USBMux read","USBMux write","USBMux VERSION","USBMux configuration","USBMux parent open","USBMux reader closed","first frame timeout","Developer Mode","Developer image","No display service","Device changed","Video claim failed","No video","Trust","locked","timeout","socket","0x800"})
                     if(line.IndexOf(token,StringComparison.OrdinalIgnoreCase)>=0){v=token.Replace(' ','_');break;}
             }
             Mark(key,v);return;

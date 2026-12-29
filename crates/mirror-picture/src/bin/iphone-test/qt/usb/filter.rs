@@ -295,12 +295,12 @@ impl Phone<'_> {
         Ok(())
     }
 
-    fn release(&mut self) {
+    fn release(&mut self) -> i32 {
         if let Some(p) = self.claimed.take() {
             // SAFETY: release only the interface claimed by this handle.
-            unsafe {
-                (self.api.release)(self.handle, p.interface.into());
-            }
+            unsafe { (self.api.release)(self.handle, p.interface.into()) }
+        } else {
+            0
         }
     }
 }
@@ -420,6 +420,49 @@ pub(super) enum Action {
     Hold,
     Independent,
     Parent,
+}
+
+fn restore_parent(api: &Api, serial: &str) -> Result<()> {
+    let mut policy = config::ParentRestore::default();
+    let mut requested = false;
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while Instant::now() < deadline {
+        sleep(Duration::from_millis(300));
+        // Avoid filter I/O during a PnP transition. Both the original
+        // parent and its Apple management child must be running again.
+        let current = device::management_started(serial)
+            .unwrap_or(false)
+            .then(|| locate(api, serial, false).ok())
+            .flatten();
+        let state = current
+            .as_ref()
+            .and_then(|dev| Some((dev.active().ok()?, dev.video().ok()?.is_some())));
+        if let Some((active, video)) = state {
+            println!("@restore_observe|{active}|{}", u8::from(video));
+        } else {
+            println!("@restore_wait");
+        }
+        match policy.observe(state) {
+            config::RestoreStep::Ready => {
+                if requested {
+                    println!("Original configuration selected automatically / 已自动恢复配置 3");
+                } else {
+                    println!("Natural USB restore / 手机已自行恢复 USB 配置 3");
+                }
+                return Ok(());
+            }
+            config::RestoreStep::Disable => {
+                let dev = current.context("Missing USB parent")?;
+                requested = true;
+                dev.switch(false);
+                drop(dev);
+                settle_interface(serial);
+            }
+            config::RestoreStep::Wait => {}
+        }
+    }
+    println!("@restore_timeout");
+    bail!("USB restore timeout")
 }
 
 pub(super) fn capture(
@@ -547,9 +590,16 @@ pub(super) fn capture(
                 let request = mux_request.context("No USBMux coordinator")?;
                 dev.claim_video(p, false, old)?;
                 println!("Parent video / 父设备视频通道 FF/2A");
-                return mux::with_reader(serial, p, request, stop, || {
-                    play(&dev, tx, started, stop)
+                // Stop control and join both mux workers before sending
+                // QuickTime stop or releasing any video endpoints.
+                let mut session = super::Session::default();
+                let streamed = mux::with_reader(serial, p, request, stop, || {
+                    if started.send(()).is_err() {
+                        return Ok(());
+                    }
+                    super::stream(&dev, &mut session, tx, stop)
                 });
+                return super::finish_stream(&dev, &mut session, streamed);
             }
             if active == p.config && p.interface == 2 {
                 match device::Device::separate_video(serial) {
@@ -587,6 +637,9 @@ pub(super) fn capture(
     println!("Restoring USB / 正在恢复 USB 配置 {old}");
     // Always reopen by serial, never reuse a stale node after a USB reset.
     let restored = (|| -> Result<()> {
+        if action == Action::Parent {
+            return restore_parent(&api, serial);
+        }
         if crate::desktop::graceful() && result.is_ok() {
             let until = Instant::now() + Duration::from_secs(3);
             while Instant::now() < until {

@@ -52,6 +52,10 @@ internal sealed partial class Desktop {
             if(line.StartsWith("Apple USBMux ready"))route=L("Parent + Apple USBMux","父驱动 + Apple USBMux");
             Render();
         }
+        else if(line=="@apple_retry"){
+            route=L("Parent + Apple retry","父驱动 + 重试 Apple");
+            Status(L("Retrying touch via Apple USB…","正在通过苹果服务重试触控…"));Render();
+        }
         else if(line.StartsWith("Touch ready"))Status(L("Touch connected. Drag to scroll.","触控已连接，按住鼠标拖动可滚动。"));
         else if(line.StartsWith("View only"))Status(L("View only. Unlock the phone and retry touch.","当前仅预览，请解锁手机并重试触控。"));
         else if(line.StartsWith("Restoring USB")){stopping=true;Status(L("Restoring USB. Keep the phone connected.","正在恢复 USB，请保持连接。"));Render();}

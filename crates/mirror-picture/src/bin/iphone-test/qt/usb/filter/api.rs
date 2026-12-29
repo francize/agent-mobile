@@ -56,6 +56,7 @@ pub struct Api {
     pub configure: Number,
     pub claim: Number,
     pub release: Number,
+    pub clear_halt: unsafe extern "C" fn(Handle, u32) -> i32,
     pub read: Bulk,
     pub write: Bulk,
 }
@@ -162,6 +163,7 @@ impl Api {
                 configure: symbol!("usb_set_configuration"),
                 claim: symbol!("usb_claim_interface"),
                 release: symbol!("usb_release_interface"),
+                clear_halt: symbol!("usb_clear_halt"),
                 read: symbol!("usb_bulk_read"),
                 write: symbol!("usb_bulk_write"),
             };
