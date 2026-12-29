@@ -1,0 +1,15 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.francize/agent-mobile",
+  "title": "AgentMobile",
+  "description": "Control real iPhone and Android devices over USB. Requires AgentMobile for Mac installed separately.",
+  "repository": {"url": "https://github.com/francize/agent-mobile", "source": "github"},
+  "websiteUrl": "https://agentmobile.run/mcp",
+  "version": "0.0.2",
+  "packages": [{
+    "registryType": "mcpb",
+    "identifier": "https://github.com/francize/agent-mobile/releases/download/v0.0.2/agent-mobile.mcpb",
+    "fileSha256": "e21ad026a93f222f666115826bf59aaf4a633a406a27c179b758349e384c07e3",
+    "transport": {"type": "stdio"}
+  }]
+}
