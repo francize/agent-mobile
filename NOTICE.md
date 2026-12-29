@@ -264,3 +264,7 @@ The optional Windows QuickTime shutdown experiment uses protocol observations fr
 [Mirract capture shutdown](https://github.com/RayrenSX/iPhoneMirror/blob/30e07cad0c9a90e701f3778ce368cef363d3eb34/src/Core/src/Capture/CaptureSession.cpp)
 and [USB recovery](https://github.com/RayrenSX/iPhoneMirror/blob/30e07cad0c9a90e701f3778ce368cef363d3eb34/src/Core/src/Capture/UsbConfigurationRestorePolicy.h).
 The desktop does not include a third-party USBMux proxy.
+
+The experimental Rust in-process USBMux transport uses wire-format observations
+from [Mirract USBMux](https://github.com/RayrenSX/iPhoneMirror/blob/30e07cad0c9a90e701f3778ce368cef363d3eb34/tools/iostouch/qt/usbmux_usb.py).
+No Python proxy is bundled.

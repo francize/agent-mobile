@@ -47,7 +47,7 @@ internal sealed partial class Desktop {
         Text("ToolsTitle",L("Device management","设备管理"));
         Text("ImageTitle",L("Developer image","开发者镜像"));
         Text("DriverTitle",L("iOS 18  ·  QuickTime USB","iOS 18  ·  QuickTime USB"));
-        Text("DriverDetail",L("Prepare the USB filter first, then the video interface. To undo, remove the video binding first. Windows may ask to restart.","首次使用先安装过滤驱动，再配置独立视频。回退时先撤销视频绑定。Windows 可能要求重启。"));
+        Text("DriverDetail",L("With the USB filter, try parent video or prepare independent video. To undo, remove the video binding first. Windows may ask to restart.","安装过滤驱动后可试父驱动投屏，或配置独立视频。回退时先撤销视频绑定。Windows 可能要求重启。"));
         Find<CheckBox>("Graceful").Content=L("Wait for natural USB recovery first (experimental, iOS 18)","优先等待 USB 自行恢复（实验，仅 iOS 18）");
         Text("ActivityTitle",L("Recent activity","本次运行记录"));
         Text("TrustLabel",L("Trust","电脑信任"));Text("ImageLabel",L("Developer image","开发者镜像"));
@@ -63,6 +63,8 @@ internal sealed partial class Desktop {
             try {System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(Backend.Dir,"NOTICE.txt")){UseShellExecute=true});}
             catch(Exception e){MessageBox.Show(w,e.Message,"AgentMobile");}
         };
+        Label("ParentTrial","Try parent filter only · Experimental","仅用父驱动试投屏（实验）");
+        ButtonAction("ParentTrial","parent");
         ButtonAction("Refresh","refresh");ButtonAction("Pad","pad");ButtonAction("Filter","filter");
         ButtonAction("Local","local");ButtonAction("Download","download");ButtonAction("Reveal","reveal");
         ButtonAction("Verify","verify");ButtonAction("Bind","bind");ButtonAction("UndoVideo","unbind");
@@ -121,6 +123,8 @@ internal sealed partial class Desktop {
         B("Verify").IsEnabled=ios18;
         Find<CheckBox>("Graceful").IsEnabled=driver && connected;
         B("Alt").IsEnabled=streaming?!stopping:!busy && prepared && (ios18?phone.Screenshots:phone.Display);
+        B("ParentTrial").Visibility=driver && prepared && !streaming?Visibility.Visible:Visibility.Collapsed;
+        B("ParentTrial").IsEnabled=driver && prepared && !busy && !restart;
         B("Pad").IsEnabled=!busy && prepared;
         Label("Pad","Touch pad","仅触控板");
         if(streaming)Label("Alt","Retry touch","重试触控");
@@ -150,7 +154,7 @@ internal sealed partial class Desktop {
             case "reveal":Header(L("Enable Developer Mode","开启开发者模式"),L("Open Settings → Privacy & Security on the iPhone. Enable Developer Mode, then restart and confirm.","在手机的「设置 → 隐私与安全性」中开启开发者模式，重启后确认。"),L("Show option on iPhone","在手机上显示开关"));break;
             case "mount":Header(L("Prepare touch control","准备触控服务"),L("Install the developer image from a local folder or confirm a download.","从本地目录挂载开发者镜像，或确认后下载。已有镜像会保留。"),L("Set up developer image","准备开发者镜像"));break;
             case "filter":Header(L("Set up fast mirroring","准备流畅投屏"),L("QuickTime needs a USB filter. Compatibility mode uses screenshots without changing drivers.","QuickTime 需要准备 USB 驱动。也可直接使用兼容投屏，无需改动驱动。"),L("Set up USB","配置 USB 驱动"));break;
-            case "bind":Header(L("Prepare video interface","准备独立视频接口"),L("Bind Windows WinUSB to the video interface. Keep sync and other previews closed.","请暂停同步并关闭其他预览。仅为视频接口配置系统 WinUSB。"),L("Set up video","配置独立视频"));break;
+            case "bind":Header(L("Prepare video interface","准备独立视频接口"),L("Bind Windows WinUSB to the video interface. Keep sync and other previews closed.","可以先试下方的父驱动投屏。若反控不可用，再为独立视频配置 WinUSB。"),L("Set up video","配置独立视频"));break;
             case "pad":Header(L("Touch control ready","触控已就绪"),L("No display service was detected. You can still use the touch pad.","未找到画面服务，可先用触控板操作手机。"),L("Open touch pad","打开触控板"));break;
             case "display":case "quicktime":case "compat":
                 Header(L("Ready to mirror","准备就绪"),Next=="quicktime"?L("QuickTime video and touch. Pause sync before starting. USB will reconnect briefly.","独立视频与触控已选定。请先暂停同步，开始和结束时 USB 会短暂重连。"):

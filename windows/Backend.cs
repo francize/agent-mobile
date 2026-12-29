@@ -47,7 +47,7 @@ internal sealed class Phone {
 internal sealed class Result {
     internal int Code;
     internal string Record="", Error="";
-    internal bool NoTicket, NeedVideo, Offline;
+    internal bool NoTicket, NeedVideo, Offline, ParentFailed, ParentBlocked;
 }
 
 internal sealed class Backend {
@@ -84,12 +84,15 @@ internal sealed class Backend {
     static void Read(Process p,Result r,string line,Action<string> update,Action<bool> hold) {
         if(String.IsNullOrEmpty(line))return;
         if(line.StartsWith("@phone|") || line.StartsWith("@count|") || line.StartsWith("@list|"))r.Record=line;
+        else if(line=="@parent-failed")r.ParentFailed=true;
+        else if(line=="@parent-blocked")r.ParentBlocked=true;
         else if(line=="@ticket")r.NoTicket=true;
         else if(line=="@video-unavailable")r.NeedVideo=true;
         else if(line.StartsWith("Apple USB unavailable"))r.Offline=true;
         else if(line.StartsWith("Error / "))r.Error=line.Substring(0,Math.Min(line.Length,420));
         else if(line.StartsWith("@hold|") && hold!=null)hold(line=="@hold|true");
-        else if(update!=null && (line.StartsWith("Touch ready") || line.StartsWith("View only") ||
+        else if(update!=null && (line.StartsWith("Parent video") || line.StartsWith("Rust USBMux") ||
+             line.StartsWith("Apple USBMux ready") || line.StartsWith("Touch ready") || line.StartsWith("View only") ||
              line.StartsWith("Restoring USB") || line.StartsWith("Video path WinUSB") ||
              line.StartsWith("Apple USB responsive") || line.StartsWith("Download /") ||
              line.StartsWith("Mounting /") || line.StartsWith("Video ready") ||

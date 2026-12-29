@@ -142,12 +142,12 @@ pub async fn run(mode: &str) -> Result<()> {
             println!("{}", probe_report().await?);
             return Ok(());
         }
-        "1" | "2" | "3" | "7" | "10" | "11" | "12" | "17" => {}
-        _ => bail!("Choose 1–17 / 请选择 1–17"),
+        "1" | "2" | "3" | "7" | "10" | "11" | "12" | "17" | "18" => {}
+        _ => bail!("Choose 1–18 / 请选择 1–18"),
     }
     let pad = mode == "3";
     let gpu = mode == "1";
-    let qt = matches!(mode, "7" | "10" | "11" | "12" | "17");
+    let qt = matches!(mode, "7" | "10" | "11" | "12" | "17" | "18");
     let (tx, rx) = sync_channel(if qt { 1 } else { 16 });
     let (frames, view) = watch::channel(None);
     if !pad {
@@ -191,13 +191,26 @@ impl TouchState {
 pub(super) async fn window(
     phone: DeviceSummary,
     pad: bool,
+    view: watch::Receiver<Option<Arc<Bitmap>>>,
+) -> Result<()> {
+    controlled_window(phone, pad, view, None, false).await
+}
+
+pub(super) async fn controlled_window(
+    phone: DeviceSummary,
+    pad: bool,
     mut view: watch::Receiver<Option<Arc<Bitmap>>>,
+    direct: Option<mirror_input::direct_mux::Control>,
+    parent: bool,
 ) -> Result<()> {
     super::desktop::check(&phone.id)?;
     println!("{} · iOS {}", phone.model, phone.os_version);
     let connect = || {
         let (events, status) = mpsc::unbounded_channel();
-        let control = ControlSession::open(phone.id.clone(), events);
+        let control = match &direct {
+            Some(c) => c.open(events),
+            None => ControlSession::open(phone.id.clone(), events),
+        };
         let input = control.input();
         (Some(control), status, input)
     };
@@ -238,6 +251,10 @@ pub(super) async fn window(
             drop(control.take());
             status.close();
             window.touch_status(false, false);
+            if parent {
+                println!("@parent-failed");
+                break Ok(());
+            }
             if !pad {
                 eprintln!("View only · F8 retry touch / 仅预览，解锁原手机后按 F8 重试触控");
             }

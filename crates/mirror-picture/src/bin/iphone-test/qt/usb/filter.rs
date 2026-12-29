@@ -1,5 +1,6 @@
 //! Optional existing parent filter. Never installs, rebinds or modifies Windows drivers.
 mod api;
+mod mux;
 use super::{Transport, device, play};
 use crate::qt::config::{self, Pipes};
 use crate::qt::identity::{canonical, raw_id, same_id, shape};
@@ -296,7 +297,7 @@ impl Phone<'_> {
 
     fn release(&mut self) {
         if let Some(p) = self.claimed.take() {
-            // SAFETY: release only the video interface claimed by this handle.
+            // SAFETY: release only the interface claimed by this handle.
             unsafe {
                 (self.api.release)(self.handle, p.interface.into());
             }
@@ -418,6 +419,7 @@ pub(super) enum Action {
     Diagnose,
     Hold,
     Independent,
+    Parent,
 }
 
 pub(super) fn capture(
@@ -426,6 +428,7 @@ pub(super) fn capture(
     started: oneshot::Sender<()>,
     stop: &AtomicBool,
     action: Action,
+    mux_request: Option<std::sync::mpsc::Receiver<mirror_input::direct_mux::Runner>>,
 ) -> Result<()> {
     let diagnose = action != Action::Normal;
     prerequisites(serial)?;
@@ -485,7 +488,7 @@ pub(super) fn capture(
             if stop.load(Ordering::Acquire) {
                 return Ok(());
             }
-            if matches!(action, Action::Hold | Action::Independent) {
+            if matches!(action, Action::Hold | Action::Independent | Action::Parent) {
                 ensure!(
                     active == 5 && p.config == 5 && p.interface == 2,
                     "Need active configuration 5 MI_02 / 需要系统选中配置 5"
@@ -535,6 +538,14 @@ pub(super) fn capture(
                     "USB changed during check / 检查期间接口变化"
                 );
                 dev.activated = activation == 0;
+            }
+            if action == Action::Parent {
+                let request = mux_request.context("No USBMux coordinator")?;
+                dev.claim_video(p, false, old)?;
+                println!("Parent video / 父设备视频通道 FF/2A");
+                return mux::with_reader(serial, p, request, stop, || {
+                    play(&dev, tx, started, stop)
+                });
             }
             if active == p.config && p.interface == 2 {
                 match device::Device::separate_video(serial) {

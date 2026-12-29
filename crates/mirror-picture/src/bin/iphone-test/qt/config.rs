@@ -128,6 +128,66 @@ pub(super) fn open_step(active: u8, original: u8, video: u8, settled: bool) -> O
     }
 }
 
+// Select only FF/FE/02 on the active composite configuration. Do not
+// infer endpoint numbers from MI_01 or from the video endpoint offsets.
+pub(super) fn management(data: &[u8], video: Pipes) -> Result<(Pipes, u16)> {
+    ensure!(
+        pipes(data)? == Some(video) && video.config == 5 && video.interface == 2,
+        "Video configuration changed"
+    );
+    let mut mux = Pipes {
+        config: 5,
+        interface: 1,
+        input: 0,
+        output: 0,
+    };
+    let mut max_packet = 0;
+    let mut selected = false;
+    let mut seen = false;
+    let mut rest = &data[9..];
+    while !rest.is_empty() {
+        let (d, tail) = rest.split_at(rest[0] as usize);
+        rest = tail;
+        match d[1] {
+            4 => {
+                selected = d[3] == 0 && d[5..8] == [255, 254, 2];
+                if selected {
+                    ensure!(!seen && d[2] == 1, "Unexpected management interface");
+                    seen = true;
+                }
+            }
+            5 if selected => {
+                ensure!(d.len() >= 7, "Truncated endpoint");
+                if d[3] & 3 != 2 {
+                    continue;
+                }
+                let address = d[2];
+                ensure!(
+                    address & 0x70 == 0
+                        && address & 15 != 0
+                        && address != video.input
+                        && address != video.output,
+                    "Invalid management endpoint"
+                );
+                if address & 128 == 0 {
+                    ensure!(mux.output == 0, "Ambiguous management OUT");
+                    max_packet = u16::from_le_bytes([d[4], d[5]]);
+                    mux.output = address;
+                } else {
+                    ensure!(mux.input == 0, "Ambiguous management IN");
+                    mux.input = address;
+                }
+            }
+            _ => {}
+        }
+    }
+    ensure!(
+        mux.input != 0 && mux.output != 0 && matches!(max_packet, 64 | 512 | 1024),
+        "Invalid USBMux pipes"
+    );
+    Ok((mux, max_packet))
+}
+
 // Opt-in port cycling is limited to the tested normal Apple configuration.
 pub(super) fn confirmed_empty(mux_count: Option<usize>) -> bool {
     mux_count == Some(0)
@@ -139,6 +199,33 @@ pub(super) fn can_cycle(active: u8, advertised: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mux_uses_only_distinct_management_pipes() {
+        let mut data = vec![
+            9, 2, 55, 0, 2, 5, 0, 0, 0, 9, 4, 1, 0, 2, 255, 254, 2, 0, 7, 5, 0x84, 2, 0, 2, 0, 7,
+            5, 3, 2, 0, 2, 0, 9, 4, 2, 0, 2, 255, 42, 0, 0, 7, 5, 0x86, 2, 0, 2, 0, 7, 5, 5, 2, 0,
+            2, 0,
+        ];
+        let video = pipes(&data).unwrap().unwrap();
+        let (p, size) = management(&data, video).unwrap();
+        assert_eq!((p.input, p.output, size), (0x84, 3, 512));
+        for (i, b) in [
+            (20, 0x86),
+            (27, 5),
+            (30, 0),
+            (11, 0),
+            (12, 1),
+            (16, 1),
+            (5, 3),
+            (18, 0),
+        ] {
+            let original = data[i];
+            data[i] = b;
+            assert!(management(&data, video).is_err());
+            data[i] = original;
+        }
+    }
+
     #[test]
     fn no_cycle_when_mux_is_unavailable_or_lists_any_phone() {
         assert!(!super::confirmed_empty(None));

@@ -46,7 +46,13 @@ internal sealed partial class Desktop {
         Status(L("Closing the preview and releasing USB…","正在关闭预览并释放 USB…"));Render();
     }
     void Event(string line) {
-        if(line.StartsWith("Touch ready"))Status(L("Touch connected. Drag to scroll.","触控已连接，按住鼠标拖动可滚动。"));
+        if(line.StartsWith("Parent video") || line.StartsWith("Apple USBMux ready") || line.StartsWith("Rust USBMux")){
+            Status(line);
+            if(line.StartsWith("Rust USBMux FF/FE"))route=L("Parent + Rust USBMux","父驱动 + Rust USBMux");
+            if(line.StartsWith("Apple USBMux ready"))route=L("Parent + Apple USBMux","父驱动 + Apple USBMux");
+            Render();
+        }
+        else if(line.StartsWith("Touch ready"))Status(L("Touch connected. Drag to scroll.","触控已连接，按住鼠标拖动可滚动。"));
         else if(line.StartsWith("View only"))Status(L("View only. Unlock the phone and retry touch.","当前仅预览，请解锁手机并重试触控。"));
         else if(line.StartsWith("Restoring USB")){stopping=true;Status(L("Restoring USB. Keep the phone connected.","正在恢复 USB，请保持连接。"));Render();}
         else if(line.StartsWith("USB mode request"))Status(L("Switching USB. Keep the phone unlocked.","正在切换 USB，请保持手机解锁。"));
@@ -161,14 +167,18 @@ internal sealed partial class Desktop {
                 return DriverResult(rc);
             case "bind":case "unbind":return await VideoSetup(action=="unbind");
         }
+        if(action=="parent" && !Confirm("Pause sync. USB will reconnect. Try parent video without using or changing the MI_02 driver? If Apple communication fails, try Rust USBMux for this trusted phone.",
+            "请先暂停同步。USB 将重连。仅用父驱动传输视频，不使用或更改 MI_02 驱动。若苹果通信失效，将尝试用 Rust USBMux 连接这部已信任的手机。继续吗？"))return "";
         streaming=true;stopping=false;metrics=fps="";
-        route=action=="quicktime"?"QuickTime USB":action=="pad"?L("Touch pad","触控板"):action=="compat"?L("Screenshots","连续截图"):
+        route=action=="parent"?L("Parent filter","父驱动视频"):action=="quicktime"?"QuickTime USB":action=="pad"?L("Touch pad","触控板"):action=="compat"?L("Screenshots","连续截图"):
                 action=="gpu"?"Display · GPU":"Display · CPU";
         Status(L("Starting ","正在启动 ")+route+"…");Render();
         if(action=="quicktime" && Find<CheckBox>("Graceful").IsChecked==true)
             action="quicktime-graceful";
         var result=await Job(action+" "+phone.Key,1950);
         if(result.Offline)Check(result);
+        if(result.ParentBlocked)return L("Check trust and unlock the original phone first.","请核对信任状态并解锁原手机。");
+        if(result.ParentFailed)return L("Touch unavailable. Use the main button for independent video (mode 17).","备用反控未连接。请用主按钮配置或启动独立视频（模式 17）。");
         if(result.NeedVideo) {
             needsVideo=true;
             return L("Video interface unavailable. Check video setup or use Compatibility.","独立视频接口不可用，请配置视频接口或使用兼容投屏。");

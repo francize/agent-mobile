@@ -8,7 +8,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 [assembly:System.Reflection.AssemblyTitle("AgentMobile")]
-[assembly:System.Reflection.AssemblyVersion("0.9.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.10.0.0")]
 
 internal sealed partial class Desktop {
     [STAThread]
@@ -67,9 +67,11 @@ internal sealed partial class Desktop {
             Assert(shell.phone==null && !shell.B("Bind").IsEnabled,"multiple phones");
             shell.SetPhone(row);shell.Render();
             string locale=zh?"zh":"en";
+            Assert(shell.B("ParentTrial").IsEnabled && shell.Next=="quicktime","parent opt-in and independent default");
             shell.Snapshot(locale+"-ready");
             shell.Tools(true);shell.Snapshot(locale+"-tools");shell.Tools(false);
             shell.SetPhone(row.Replace("18.7.8","27.3").Replace("true|false|true","true|true|true"));shell.Render();
+            Assert(!shell.B("ParentTrial").IsEnabled,"no parent on iOS 27");
             shell.Snapshot(locale+"-display");
             shell.SetPhone(row);
             shell.restart=true;shell.Render();
@@ -77,7 +79,9 @@ internal sealed partial class Desktop {
             shell.restart=false;
             shell.Find<System.Windows.Controls.CheckBox>("Graceful").IsChecked=true;
             shell.needsVideo=true;
-            Assert(shell.Next=="bind","binding needed");
+            shell.Render();
+            Assert(shell.Next=="bind" && shell.B("ParentTrial").IsEnabled,"parent without MI_02");
+            shell.Snapshot(locale+"-parent");
             shell.SetPhone(row.Replace(new string('a',64),new string('b',64)));
             Assert(shell.Next=="quicktime","do not reuse binding state");
             Assert(shell.Find<System.Windows.Controls.CheckBox>("Graceful").IsChecked==false,"reset USB experiment");

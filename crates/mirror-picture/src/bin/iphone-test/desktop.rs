@@ -217,6 +217,7 @@ pub async fn run(args: &[OsString]) -> Result<()> {
     }
     let mode = match cmd {
         "quicktime" => "17",
+        "parent" => "18",
         "quicktime-graceful" => {
             GRACEFUL.store(true, Ordering::Release);
             "17"

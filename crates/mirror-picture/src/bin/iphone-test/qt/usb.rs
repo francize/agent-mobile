@@ -1,7 +1,7 @@
 //! All USB operations stay on one blocking worker. The main thread owns the window.
 mod device;
 mod filter;
-use super::super::preview::{Bitmap, window};
+use super::super::preview::{Bitmap, controlled_window};
 use super::Session;
 use anyhow::{Context, Result, bail, ensure};
 use device::Device;
@@ -115,7 +115,14 @@ pub(crate) async fn maintenance() -> Result<()> {
     let mut worker = tokio::task::spawn_blocking(move || {
         let (tx, _rx) = std::sync::mpsc::sync_channel(1);
         let (started, _ready) = oneshot::channel();
-        filter::capture(&phone.id, tx, started, &quitting, filter::Action::Hold)
+        filter::capture(
+            &phone.id,
+            tx,
+            started,
+            &quitting,
+            filter::Action::Hold,
+            None,
+        )
     });
     let result = tokio::select! {
         result=&mut worker=>result?,
@@ -135,17 +142,19 @@ pub(crate) async fn run(
     view: watch::Receiver<Option<Arc<Bitmap>>>,
     mode: &str,
 ) -> Result<()> {
-    let filtered = matches!(mode, "10" | "11" | "12" | "17");
+    let parent = mode == "18";
+    let filtered = matches!(mode, "10" | "11" | "12" | "17" | "18");
     let recover = mode == "11";
     let action = match mode {
         "17" => filter::Action::Independent,
+        "18" => filter::Action::Parent,
         "12" => filter::Action::Diagnose,
         _ => filter::Action::Normal,
     };
     let diagnose = action != filter::Action::Normal;
     let (phone, guard) = reserve_usb_phone().await?;
     crate::desktop::check(&phone.id)?;
-    if action == filter::Action::Independent {
+    if action == filter::Action::Independent || parent {
         ensure!(
             phone.os_version.starts_with("18."),
             "Only iOS 18 / 仅适用 iOS 18"
@@ -155,6 +164,12 @@ pub(crate) async fn run(
             "Developer image missing / 请先运行模式 13"
         );
     }
+    let backup = if parent {
+        Some(mirror_input::direct_mux::prepare(&phone.id).await?)
+    } else {
+        None
+    };
+    let (open_mux, requests) = std::sync::mpsc::sync_channel(1);
     let serial = phone.id.clone();
     let original = phone.id.clone();
     let stop = Arc::new(AtomicBool::new(false));
@@ -162,7 +177,14 @@ pub(crate) async fn run(
     let (started, ready) = oneshot::channel();
     let mut worker = tokio::task::spawn_blocking(move || {
         if filtered {
-            filter::capture(&serial, tx, started, &quitting, action)
+            filter::capture(
+                &serial,
+                tx,
+                started,
+                &quitting,
+                action,
+                parent.then_some(requests),
+            )
         } else {
             capture(&serial, tx, started, &quitting)
         }
@@ -187,6 +209,29 @@ pub(crate) async fn run(
             }
             println!("Video ready / 首帧已就绪，开始连接触控");
         }
+        let direct = if let Some((control, runner)) = backup {
+            match control.needs_direct().await {
+                Ok(false) => {
+                    println!("Apple USBMux ready / 使用苹果原生触控连接");
+                    None
+                }
+                Ok(true) => {
+                    println!("Rust USBMux starting / 苹果通信未响应，尝试备用通道");
+                    open_mux
+                        .try_send(runner)
+                        .map_err(|_| anyhow::anyhow!("USBMux worker stopped"))?;
+                    Some(control)
+                }
+                Err(e) => {
+                    eprintln!("Parent control blocked / 触控暂停 {e:#}");
+                    println!("@parent-blocked");
+                    return Ok(());
+                }
+            }
+        } else {
+            None
+        };
+        drop(open_mux);
         drop(guard);
         let id = phone.id.clone();
         let probe = async {
@@ -197,11 +242,11 @@ pub(crate) async fn run(
             );
         };
         in_window.store(true, Ordering::Release);
-        let preview = window(phone, false, view);
+        let preview = controlled_window(phone, false, view, direct, parent);
         tokio::pin!(preview);
         tokio::select! {
             result = &mut preview => result,
-            () = probe, if filtered => preview.await,
+            () = probe, if filtered && !parent => preview.await,
         }
     };
     let result = tokio::select! {

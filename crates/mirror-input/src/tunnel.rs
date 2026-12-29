@@ -20,6 +20,7 @@ use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection, UsbmuxdDevice
 use idevice::{IdeviceError, IdeviceService, ReadWrite, RsdService};
 use tokio::time::{Instant, sleep, timeout};
 
+use crate::direct_mux::Provider;
 use crate::finger::{Finger, FingerEvent};
 use crate::lease::{Lease, LeaseError};
 use crate::orientation::{self, Orientation, PanelPoint};
@@ -121,6 +122,16 @@ pub(crate) async fn connect(udid: &str) -> Result<Tunnel, Failure> {
     })
 }
 
+pub(crate) async fn direct(udid: &str, provider: Provider) -> Result<Tunnel, Failure> {
+    let lease = Lease::acquire(udid)?;
+    let link = Link::from_provider(provider).await?;
+    Ok(Tunnel {
+        link,
+        finger: Finger::default(),
+        _lease: lease,
+    })
+}
+
 async fn with_retries<T, F>(mut attempt: impl FnMut() -> F) -> Result<T, Failure>
 where
     F: Future<Output = Result<T, Failure>>,
@@ -141,14 +152,17 @@ struct Link {
     touch: UniversalHidServiceClient<Stream>,
     keys: IndigoHidClient<Stream>,
     clipboard: PasteboardServiceClient<Stream>,
-    provider: UsbmuxdProvider,
+    provider: Provider,
     adapter: AdapterHandle,
 }
 
 impl Link {
     async fn open(udid: &str) -> Result<Self, Failure> {
         let device = stage("usbmuxd", SHORT, find_usb_device(udid)).await?;
-        let provider = provider(&device);
+        Self::from_provider(Provider::Apple(provider(&device))).await
+    }
+
+    async fn from_provider(provider: Provider) -> Result<Self, Failure> {
         check_trust(&provider).await?;
         let (mut adapter, mut services) = open_tunnel(&provider).await?;
         if !has_touch_services(&services) {
@@ -234,7 +248,7 @@ pub(crate) fn is_missing_record(error: &IdeviceError) -> bool {
     matches!(error, IdeviceError::UnexpectedResponse(text) if text.contains("PairRecordData"))
 }
 
-async fn check_trust(provider: &UsbmuxdProvider) -> Result<(), Failure> {
+async fn check_trust(provider: &impl IdeviceProvider) -> Result<(), Failure> {
     let record = match timeout(SHORT, provider.get_pairing_file()).await {
         Ok(Ok(record)) => record,
         Ok(Err(error)) if is_missing_record(&error) => {
@@ -259,7 +273,7 @@ async fn check_trust(provider: &UsbmuxdProvider) -> Result<(), Failure> {
 }
 
 pub(crate) async fn open_tunnel(
-    provider: &UsbmuxdProvider,
+    provider: &impl IdeviceProvider,
 ) -> Result<(AdapterHandle, RsdHandshake), Failure> {
     let proxy = match stage("tunnel", LONG, CoreDeviceProxy::connect(provider)).await {
         Ok(proxy) => proxy,
@@ -283,7 +297,7 @@ pub(crate) fn has_touch_services(services: &RsdHandshake) -> bool {
         .all(|name| services.services.contains_key(*name))
 }
 
-async fn blame_developer_mode(provider: &UsbmuxdProvider, failure: Failure) -> Failure {
+async fn blame_developer_mode(provider: &impl IdeviceProvider, failure: Failure) -> Failure {
     if failure.reason != Unavailable::Error {
         return failure;
     }
@@ -296,7 +310,7 @@ async fn blame_developer_mode(provider: &UsbmuxdProvider, failure: Failure) -> F
     }
 }
 
-pub(crate) async fn explain_missing_services(provider: &UsbmuxdProvider) -> Failure {
+pub(crate) async fn explain_missing_services(provider: &impl IdeviceProvider) -> Failure {
     missing_services(&read_mounter(provider).await)
 }
 
@@ -335,7 +349,7 @@ fn missing_services(state: &MounterState) -> Failure {
 }
 
 pub(crate) async fn connect_mounter(
-    provider: &UsbmuxdProvider,
+    provider: &impl IdeviceProvider,
 ) -> Result<ImageMounter, IdeviceError> {
     let mounter = ImageMounter::connect(provider).await?;
     // The mounter stops answering unless lockdown is queried after it connects.
@@ -344,7 +358,7 @@ pub(crate) async fn connect_mounter(
     Ok(mounter)
 }
 
-pub(crate) async fn read_mounter(provider: &UsbmuxdProvider) -> MounterState {
+pub(crate) async fn read_mounter(provider: &impl IdeviceProvider) -> MounterState {
     let mut state = MounterState::default();
     let Ok(mut mounter) = stage("image mounter", LONG, connect_mounter(provider)).await else {
         return state;
@@ -448,7 +462,7 @@ fn text(error: IdeviceError) -> String {
     error.to_string()
 }
 
-async fn ask_springboard(provider: UsbmuxdProvider) -> Option<Orientation> {
+async fn ask_springboard(provider: Provider) -> Option<Orientation> {
     let answer = timeout(SHORT, async {
         SpringBoardServicesClient::connect(&provider)
             .await?

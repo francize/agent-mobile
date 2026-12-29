@@ -274,6 +274,43 @@ fn path(serial: &str, mi: u8, report: bool) -> Result<Vec<u16>> {
     bail!("WinUSB interface path unavailable / 未找到 MI_{mi:02X} 注册的 WinUSB 接口路径")
 }
 
+// Hold a deny-share handle on the Apple management child before attempting
+// direct traffic via the parent. Never stop a service or rebind this child.
+pub(super) struct Exclusive(HANDLE);
+impl Drop for Exclusive {
+    fn drop(&mut self) {
+        // SAFETY: acquired once by exclusive_mux and never handed to WinUSB.
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+pub(super) fn exclusive_mux(serial: &str) -> Result<Exclusive> {
+    let name = path(serial, 1, false)?;
+    // SAFETY: terminated path from the exact child. Refuse any sharing, including
+    // with a stale Apple process that still has the data interface open.
+    let file = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE,
+            0,
+            null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED,
+            null_mut(),
+        )
+    };
+    if file == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error()).context("MI_01 busy / 通信接口占用中");
+    }
+    let guard = Exclusive(file);
+    ensure!(
+        path(serial, 1, false)? == name && management_started(serial)?,
+        "MI_01 changed"
+    );
+    Ok(guard)
+}
+
 pub(super) struct Device {
     file: HANDLE,
     handle: WINUSB_INTERFACE_HANDLE,

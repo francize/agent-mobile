@@ -44,6 +44,7 @@ async fn main() {
 15 Bind inbox WinUSB · admin + confirmation / 仅 MI_02，管理员确认后绑定系统驱动
 16 Undo MI_02 binding · admin + confirmation / 管理员确认后撤销本工具的绑定
 17 Independent video + touch · reconnects USB / 独立视频和触控，切换 USB，退出离线时模拟拔插
+18 Parent video + Rust USBMux backup / 仅父驱动视频及备用触控（实验）
 Close the preview first to restore the camera / 请先关闭预览窗口，等待相机恢复"
     );
     let mut line = String::new();

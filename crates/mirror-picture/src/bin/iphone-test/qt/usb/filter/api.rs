@@ -1,5 +1,5 @@
 //! Dynamically resolve the pinned 64-bit libusb-win32 1.4.0.2 C ABI.
-//! No installer exports. All enumeration and transfers stay on one worker.
+//! No installer exports. Only the capture worker enumerates devices.
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{ffi::c_void, fs::File, io::Read, ptr::null_mut};
@@ -33,7 +33,7 @@ pub struct Node {
     children: *mut *mut Node,
 }
 type Number = unsafe extern "C" fn(Handle, i32) -> i32;
-type Bulk = unsafe extern "C" fn(Handle, i32, *mut u8, i32, i32) -> i32;
+pub(super) type Bulk = unsafe extern "C" fn(Handle, i32, *mut u8, i32, i32) -> i32;
 struct Module(HMODULE);
 impl Drop for Module {
     fn drop(&mut self) {
@@ -129,6 +129,9 @@ impl Api {
     }
 
     pub fn load() -> Result<Self> {
+        Self::open_module(true)
+    }
+    pub(super) fn open_module(initialize: bool) -> Result<Self> {
         let (_lock, path) = verified()?;
         // SAFETY: exact binary and signatures from its matching header. Dependencies
         // are resolved from System32. The DLL cannot be overwritten during loading.
@@ -162,7 +165,9 @@ impl Api {
                 read: symbol!("usb_bulk_read"),
                 write: symbol!("usb_bulk_write"),
             };
-            init();
+            if initialize {
+                init();
+            }
             Ok(api)
         }
     }
