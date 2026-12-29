@@ -15,6 +15,10 @@ use std::{
 use windows_sys::{Win32::UI::WindowsAndMessaging::*, core::w};
 
 static EXPECTED: OnceLock<String> = OnceLock::new();
+static GRACEFUL: AtomicBool = AtomicBool::new(false);
+pub fn graceful() -> bool {
+    GRACEFUL.load(Ordering::Acquire)
+}
 static STOP: AtomicBool = AtomicBool::new(false);
 static RETRY: AtomicBool = AtomicBool::new(false);
 
@@ -213,6 +217,10 @@ pub async fn run(args: &[OsString]) -> Result<()> {
     }
     let mode = match cmd {
         "quicktime" => "17",
+        "quicktime-graceful" => {
+            GRACEFUL.store(true, Ordering::Release);
+            "17"
+        }
         "display" => "2",
         "gpu" => "1",
         "pad" => "3",

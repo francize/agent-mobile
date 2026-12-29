@@ -171,6 +171,8 @@ pub(crate) async fn run(
     let during = &permission;
     let decoded = AtomicBool::new(false);
     let first_frame = &decoded;
+    let preview_started = AtomicBool::new(false);
+    let in_window = &preview_started;
     let session = async move {
         ready.await.context("QuickTime startup failed / 启动失败")?;
         if !filtered {
@@ -194,6 +196,7 @@ pub(crate) async fn run(
                 mirror_input::usb_phone_responsive(&id).await
             );
         };
+        in_window.store(true, Ordering::Release);
         let preview = window(phone, false, view);
         tokio::pin!(preview);
         tokio::select! {
@@ -206,7 +209,13 @@ pub(crate) async fn run(
         preview=async {
             tokio::select! {
                 result=session=>result,
-                _=crate::desktop::interrupted()=>Ok(()),
+                _=async {
+                    crate::desktop::interrupted().await;
+                    // Let the window close its control session before draining video.
+                    if crate::desktop::enabled() && preview_started.load(Ordering::Acquire) {
+                        std::future::pending::<()>().await;
+                    }
+                }=>Ok(()),
                 _=tokio::time::sleep(Duration::from_secs(1800))=>Ok(()),
             }
         }=>{
@@ -238,6 +247,22 @@ pub(crate) async fn run(
 }
 
 async fn restore_apple(original: &str) {
+    if crate::desktop::graceful() {
+        // An error talking to usbmuxd or Lockdown is not evidence of absence.
+        for _ in 0..2 {
+            let list = mirror_input::connected_iphones().await;
+            let count = list.as_ref().ok().map(Vec::len);
+            if !super::config::confirmed_empty(count) {
+                if list.is_ok_and(|v| v == [original]) && apple_ready(original, 3).await {
+                    println!("Apple USB responsive / 原手机已响应");
+                    return;
+                }
+                eprintln!("Apple USB unavailable / 无法确认手机已离线，跳过模拟拔插");
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(350)).await;
+        }
+    }
     let connected = {
         let id = original.to_owned();
         match tokio::task::spawn_blocking(move || filter::cycle_original(&id))
@@ -346,9 +371,11 @@ fn play(
         if let Err(error) = session.stop(|p| dev.send(p)) {
             eprintln!("Stop request / 停止采集请求失败 {error:#}");
         }
-        let end = Instant::now() + Duration::from_secs(2);
+        let graceful = crate::desktop::graceful();
+        let expected = session.expected_releases(graceful);
+        let end = Instant::now() + Duration::from_secs(if graceful { 6 } else { 2 });
         let mut buf = vec![0; 1 << 20];
-        while !session.released && Instant::now() < end {
+        while session.releases < expected && Instant::now() < end {
             let Ok(n) = dev.read(&mut buf) else { break };
             if session
                 .push(&buf[..n], |p| dev.send(p), |_| Ok(()))
@@ -357,7 +384,20 @@ fn play(
                 break;
             }
         }
-        println!("QuickTime release / 收到释放确认 {}", session.released);
+        if graceful {
+            println!(
+                "Release count / 收到释放确认 {}/{expected}",
+                session.releases
+            );
+            if expected == 2
+                && session.releases >= expected
+                && let Err(e) = dev.send(&super::message(1, b"hpd0", &[]))
+            {
+                eprintln!("Final HPD0 / 最终停止请求 {e:#}");
+            }
+        } else {
+            println!("QuickTime release / 收到释放确认 {}", session.releases > 0);
+        }
     }
     result
 }

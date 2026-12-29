@@ -129,12 +129,23 @@ pub(super) fn open_step(active: u8, original: u8, video: u8, settled: bool) -> O
 }
 
 // Opt-in port cycling is limited to the tested normal Apple configuration.
+pub(super) fn confirmed_empty(mux_count: Option<usize>) -> bool {
+    mux_count == Some(0)
+}
+
 pub(super) fn can_cycle(active: u8, advertised: bool) -> bool {
     active == 3 && !advertised
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_cycle_when_mux_is_unavailable_or_lists_any_phone() {
+        assert!(!super::confirmed_empty(None));
+        assert!(!super::confirmed_empty(Some(1)));
+        assert!(!super::confirmed_empty(Some(2)));
+        assert!(super::confirmed_empty(Some(0)));
+    }
     #[test]
     fn no_cycle_during_video_or_on_unknown_config() {
         for active in 0..=u8::MAX {

@@ -140,6 +140,7 @@
               <Button Name="UndoFilter" Margin="0,0,8,6"/>
             </WrapPanel>
             <Separator Margin="0,9,0,12"/>
+            <CheckBox Name="Graceful" Margin="0,0,0,12" VerticalContentAlignment="Center"/>
             <TextBlock Name="ActivityTitle" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,7"/>
             <TextBox Name="History" IsReadOnly="True" Height="96" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Padding="8" Background="#F3F6FA" BorderThickness="0" FontSize="13"/>
             <Button Name="Notices" Margin="0,10,0,0" HorizontalAlignment="Left"/>

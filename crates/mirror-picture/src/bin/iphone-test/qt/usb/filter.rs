@@ -398,6 +398,12 @@ pub(super) fn cycle_original(serial: &str) -> Result<()> {
         "Not in normal configuration / 非正常配置，跳过拔插"
     );
     identify(&dev, serial, false)?;
+    if crate::desktop::graceful() {
+        ensure!(
+            device::management_started(serial)?,
+            "PnP is still starting / 通信接口未就绪"
+        );
+    }
     println!("Cycle original phone once / 正在模拟拔插原手机一次");
     // SAFETY: verified parent and serial, no active claims. CYCLE_PORT only.
     let n = unsafe { api.cycle(dev.handle)? };
@@ -566,6 +572,19 @@ pub(super) fn capture(
     println!("Restoring USB / 正在恢复 USB 配置 {old}");
     // Always reopen by serial, never reuse a stale node after a USB reset.
     let restored = (|| -> Result<()> {
+        if crate::desktop::graceful() && result.is_ok() {
+            let until = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < until {
+                sleep(Duration::from_millis(300));
+                if let Ok(current) = locate(&api, serial, false)
+                    && current.active().ok() == Some(old)
+                    && matches!(current.video(), Ok(None))
+                {
+                    println!("Natural USB restore / 手机已自行恢复 USB 配置 {old}");
+                    return Ok(());
+                }
+            }
+        }
         let deadline = Instant::now() + Duration::from_secs(5);
         let dev = loop {
             match locate(&api, serial, false) {

@@ -69,10 +69,18 @@ internal sealed partial class Desktop {
             string locale=zh?"zh":"en";
             shell.Snapshot(locale+"-ready");
             shell.Tools(true);shell.Snapshot(locale+"-tools");shell.Tools(false);
+            shell.SetPhone(row.Replace("18.7.8","27.3").Replace("true|false|true","true|true|true"));shell.Render();
+            shell.Snapshot(locale+"-display");
+            shell.SetPhone(row);
+            shell.restart=true;shell.Render();
+            Assert(!shell.B("Start").IsEnabled && !shell.B("Manage").IsEnabled,"restart pending");
+            shell.restart=false;
+            shell.Find<System.Windows.Controls.CheckBox>("Graceful").IsChecked=true;
             shell.needsVideo=true;
             Assert(shell.Next=="bind","binding needed");
             shell.SetPhone(row.Replace(new string('a',64),new string('b',64)));
             Assert(shell.Next=="quicktime","do not reuse binding state");
+            Assert(shell.Find<System.Windows.Controls.CheckBox>("Graceful").IsChecked==false,"reset USB experiment");
             shell.streaming=true;shell.busy=true;shell.Render();
             Assert(!shell.B("Manage").IsEnabled && shell.B("Start").IsEnabled,"stop visible");
             shell.Event("1296x2784 · 1649 frames / 帧 · decode / 解码 8.60 ms");

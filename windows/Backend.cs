@@ -76,6 +76,7 @@ internal sealed class Backend {
     internal void Send(string word) {
         lock(gate) {
             if(word=="stop")stop=true;
+            else if(stop)return;
             try { if(running!=null)running.StandardInput.WriteLine(word); }
             catch(IOException){} catch(InvalidOperationException){}
         }
@@ -92,6 +93,7 @@ internal sealed class Backend {
              line.StartsWith("Restoring USB") || line.StartsWith("Video path WinUSB") ||
              line.StartsWith("Apple USB responsive") || line.StartsWith("Download /") ||
              line.StartsWith("Mounting /") || line.StartsWith("Video ready") ||
+             line.StartsWith("Release count") || line.StartsWith("Natural USB restore") ||
              line.StartsWith("USB mode request") || line.StartsWith("Cycle original") ||
              line.Contains("decode /") || line.Contains("capture /")))update(line);
     }
@@ -147,6 +149,16 @@ internal sealed class Backend {
 // standalone filter manager. The desktop never runs its console menu.
 internal static partial class Setup {
     internal static void VerifyDesktop(){Verify();}
+    // Configuration 3 hides the video interface. A missing service is only
+    // an onboarding hint. Always inspect the live, matched child before UAC.
+    internal static bool VideoSetupNeeded(){
+        const string path=Devices+@"USB\VID_05AC&PID_12A8&MI_02";
+        try {
+            return !Exists(path) || !Keys(path).Any(n=>Same(Value(path+"\\"+n,"Service") as string,"WinUSB"));
+        }catch(UnauthorizedAccessException){return false;}
+         catch(System.Security.SecurityException){return false;}
+         catch(IOException){return false;}
+    }
     static string Token(string id) {
         return Digest(Encoding.ASCII.GetBytes(id.Substring(Parent.Length).Replace("-","").ToUpperInvariant()));
     }

@@ -119,7 +119,7 @@ struct Session {
     clock: Option<Instant>,
     format: Option<video::Avc>,
     stopping: bool,
-    released: bool,
+    releases: u8,
 }
 
 impl Session {
@@ -147,7 +147,7 @@ impl Session {
                                 picture(data)?;
                             }
                         }
-                        b"rels" if self.stopping => self.released = true,
+                        b"rels" if self.stopping => self.releases = self.releases.saturating_add(1),
                         _ => {}
                     }
                 }
@@ -204,6 +204,15 @@ impl Session {
             b"skew" => send(&reply(&48000f64.to_le_bytes())),
             b"go! " | b"stop" => send(&reply(&[0; 4])),
             _ => Ok(()),
+        }
+    }
+
+    // Count wire acknowledgments only. They do not prove that USBMux is back.
+    fn expected_releases(&self, graceful: bool) -> u8 {
+        if graceful && self.audio.is_some() && self.video.is_some() {
+            2
+        } else {
+            1
         }
     }
 
@@ -314,7 +323,15 @@ mod tests {
             session
                 .push(&message(1, b"rels", &[]), |_| Ok(()), |_| Ok(()))
                 .unwrap();
-            assert!(session.released);
+            assert_eq!(session.releases, session.expected_releases(false));
+            assert_eq!(session.expected_releases(true), 2);
+            let second = message(2, b"rels", &[]);
+            for bytes in second.chunks(3) {
+                session.push(bytes, |_| Ok(()), |_| Ok(())).unwrap();
+            }
+            assert_eq!(session.releases, session.expected_releases(true));
+            session.audio = None;
+            assert_eq!(session.expected_releases(true), 1);
         }
     }
 

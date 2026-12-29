@@ -21,7 +21,7 @@ internal sealed partial class Desktop {
     readonly Queue<string> history=new Queue<string>();
     Phone phone;
     Backend active;
-    bool busy,polling,closing,streaming,stopping,needsVideo;
+    bool busy,polling,closing,streaming,stopping,needsVideo,restart;
     string lastKey="", empty="", metrics="", fps="", route="";
     int generation;
     T Find<T>(string name) where T:class {return (T)w.FindName(name);}
@@ -48,6 +48,7 @@ internal sealed partial class Desktop {
         Text("ImageTitle",L("Developer image","开发者镜像"));
         Text("DriverTitle",L("iOS 18  ·  QuickTime USB","iOS 18  ·  QuickTime USB"));
         Text("DriverDetail",L("Prepare the USB filter first, then the video interface. To undo, remove the video binding first. Windows may ask to restart.","首次使用先安装过滤驱动，再配置独立视频。回退时先撤销视频绑定。Windows 可能要求重启。"));
+        Find<CheckBox>("Graceful").Content=L("Wait for natural USB recovery first (experimental, iOS 18)","优先等待 USB 自行恢复（实验，仅 iOS 18）");
         Text("ActivityTitle",L("Recent activity","本次运行记录"));
         Text("TrustLabel",L("Trust","电脑信任"));Text("ImageLabel",L("Developer image","开发者镜像"));
         Text("RouteLabel",L("Video","投屏通道"));
@@ -106,7 +107,7 @@ internal sealed partial class Desktop {
         Text("ImageValue",!connected?dash:phone.Developer=="no"?L("Developer Mode off","开发者模式未开"):
              phone.Touch?L("Ready","已就绪"):phone.Image=="no"?L("Not mounted","未挂载"):
              phone.Image=="yes"?L("Mounted","已挂载"):L("Unknown","待检查"));
-        Text("RouteValue",streaming?route:!has?dash:ios18?driver?"QuickTime USB":L("Compatibility","兼容投屏"):
+        Text("RouteValue",streaming?route:Next=="bind"?L("Setup required","待配置"):!has?dash:ios18?driver?"QuickTime USB":L("Compatibility","兼容投屏"):
              phone.Is27 && phone.Display?"Display · CPU":dash);
         Text("ImageDetail",has && phone.Is27?
             L("iOS 27 uses the five Cryptex files and requires Apple signing. Existing images are preserved.","iOS 27 使用五个 Cryptex 文件，需要苹果在线签名。保留已有镜像。"):
@@ -118,6 +119,7 @@ internal sealed partial class Desktop {
         B("Bind").IsEnabled=B("UndoVideo").IsEnabled=driver && connected;
         B("UndoFilter").IsEnabled=ios18 && connected;
         B("Verify").IsEnabled=ios18;
+        Find<CheckBox>("Graceful").IsEnabled=driver && connected;
         B("Alt").IsEnabled=streaming?!stopping:!busy && prepared && (ios18?phone.Screenshots:phone.Display);
         B("Pad").IsEnabled=!busy && prepared;
         Label("Pad","Touch pad","仅触控板");
@@ -127,6 +129,12 @@ internal sealed partial class Desktop {
         Find<ProgressBar>("Progress").IsIndeterminate=busy && (!streaming || stopping || metrics=="");
         B("Start").IsEnabled=!busy || (streaming && !stopping);
         Text("Metrics",streaming?metrics+fps:"");
+        if(restart){
+            B("Start").IsEnabled=B("Manage").IsEnabled=B("Refresh").IsEnabled=false;
+            B("Alt").IsEnabled=B("Pad").IsEnabled=false;
+            Header(L("Restart Windows","请重启 Windows"),L("Save your work. After restarting, reconnect the same phone and open AgentMobile to continue.","保存电脑上的工作。重启后接回原手机，打开 AgentMobile 继续。"),L("Restart required","等待重启"));
+            return;
+        }
         string refresh=L("Check again","重新检查");
         if(streaming){
             Header(stopping?L("Disconnecting","正在断开"):L("Mirroring session","投屏会话"),

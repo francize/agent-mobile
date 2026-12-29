@@ -249,11 +249,18 @@ SOFTWARE.
 
 The optional Windows parent-filter experiment uses the published C ABI of
 [libusb-win32 1.4.0.2](https://github.com/mcuee/libusb-win32/releases/tag/release_1.4.0.2).
-The user-mode DLL and kernel driver are separate upstream components. Neither
-is bundled with the test executable. See the upstream distribution for its
-LGPL and GPL terms. The test does not install software.
+The portable Windows desktop package includes the upstream x64 libusb0.dll
+and libusb0.sys, with corresponding source and license texts under source/.
+The desktop requests confirmation and elevation before installing drivers.
+The standalone test executable contains neither binary.
 
 The one-shot QuickTime startup recovery uses USB protocol observations from
 [Mirract transport](https://github.com/RayrenSX/iPhoneMirror/blob/main/src/Core/src/Transport/LibUsb0Transport.cpp)
 and [session handling](https://github.com/RayrenSX/iPhoneMirror/blob/main/src/Core/src/Capture/CaptureSession.cpp).
 The Rust implementation reuses this project's QuickTime packet encoder.
+
+
+The optional Windows QuickTime shutdown experiment uses protocol observations from
+[Mirract capture shutdown](https://github.com/RayrenSX/iPhoneMirror/blob/30e07cad0c9a90e701f3778ce368cef363d3eb34/src/Core/src/Capture/CaptureSession.cpp)
+and [USB recovery](https://github.com/RayrenSX/iPhoneMirror/blob/30e07cad0c9a90e701f3778ce368cef363d3eb34/src/Core/src/Capture/UsbConfigurationRestorePolicy.h).
+The desktop does not include a third-party USBMux proxy.

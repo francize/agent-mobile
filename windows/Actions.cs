@@ -12,7 +12,10 @@ internal sealed partial class Desktop {
     void SetPhone(string record) {
         Phone next=record.StartsWith("@phone|")?Phone.Parse(record):null;
         string key=next!=null?next.Key:record.StartsWith("@count|")?record.Substring(7):"";
-        if(key!=lastKey)needsVideo=false;
+        if(key!=lastKey){
+            needsVideo=false;
+            Find<CheckBox>("Graceful").IsChecked=false;
+        }
         lastKey=key;phone=next;
         empty=next!=null || key=="0"?"":key.Length>0?
             L("Disconnect other iPhones. Only one USB phone can be used at a time.","检测到多部手机，请只保留一部 iPhone。"):
@@ -33,6 +36,8 @@ internal sealed partial class Desktop {
         var r=await Task.Run(()=>new Backend().Run("scan",65));
         SetPhone(r.Record);
         if(r.Code!=0 || lastKey.Length==0)throw new InvalidOperationException(empty);
+        if(phone!=null && phone.Next=="quicktime" && !needsVideo)
+            needsVideo=await Task.Run(()=>Setup.VideoSetupNeeded());
     }
     void Stop() {
         if(stopping)return;
@@ -47,6 +52,7 @@ internal sealed partial class Desktop {
         else if(line.StartsWith("USB mode request"))Status(L("Switching USB. Keep the phone unlocked.","正在切换 USB，请保持手机解锁。"));
         else if(line.StartsWith("Video path WinUSB"))Status(L("Independent USB video connected.","独立视频接口已连接。"));
         else if(line.StartsWith("Video ready"))Status(L("First frame received. Connecting touch…","首帧已收到，正在连接触控…"));
+        else if(line.StartsWith("Release count") || line.StartsWith("Natural USB restore"))Status(line);
         else if(line.StartsWith("Cycle original"))Status(L("Reconnecting the original phone…","正在重新连接原手机…"));
         else if(line.StartsWith("Apple USB responsive"))Status(L("Apple USB restored.","苹果 USB 通信已恢复。"));
         else if(line.StartsWith("Download /") || line.StartsWith("Mounting /"))Status(line);
@@ -72,7 +78,8 @@ internal sealed partial class Desktop {
         if(r.Offline)throw new InvalidOperationException(L("Apple USB did not respond. Reconnect this iPhone and refresh.","苹果服务未响应，请重新插拔原手机后刷新。"));
         if(r.Code!=0)throw new InvalidOperationException(r.Error==""?L("USB job failed. Reconnect and refresh.","设备操作未完成，请重新连接后刷新。"):r.Error);
     }
-    static string DriverResult(int code) {
+    string DriverResult(int code) {
+        if(code==3010)restart=true;
         if(code==3010)return L("Save your work and restart Windows. Open the app and verify the driver.","请保存工作后重启 Windows，重新打开应用验证驱动。");
         if(code!=0)throw new InvalidOperationException(L("Setup did not complete. Verify before retrying.","配置未完成，请先检查驱动状态。"));
         return L("Request completed. Refresh to verify after reconnection.","操作完成，重新连接后请刷新核验。");
@@ -93,6 +100,7 @@ internal sealed partial class Desktop {
             finally{active.Send("stop");}
         });
         if(failure!=null)throw failure;
+        if(result==3010)return DriverResult(result);
         Check(job);
         if(result==0)needsVideo=remove;
         return DriverResult(result);
@@ -102,7 +110,8 @@ internal sealed partial class Desktop {
         string source="download";
         if(!download) {
             var candidates=new[]{Backend.Dir,Path.Combine(Backend.Dir,phone.Is18?"AgentMobile-DDI-27C47":"Xcode_iOS_DDI_Cryptex"),
-                Path.Combine(Backend.Dir,phone.Is18?"Xcode_iOS_DDI_Personalized":"DDI-27")};
+                Path.Combine(Backend.Dir,phone.Is18?"Xcode_iOS_DDI_Personalized":"DDI-27"),
+                Path.GetFullPath(Path.Combine(Backend.Dir,"..",phone.Is18?"AgentMobile-DDI-27C47":"Xcode_iOS_DDI_Cryptex"))};
             string dir=null;
             if(action=="mount")dir=await Task.Run(()=>Array.Find(candidates,x=>File.Exists(Path.Combine(x,"BuildManifest.plist"))));
             if(dir==null){
@@ -156,7 +165,10 @@ internal sealed partial class Desktop {
         route=action=="quicktime"?"QuickTime USB":action=="pad"?L("Touch pad","触控板"):action=="compat"?L("Screenshots","连续截图"):
                 action=="gpu"?"Display · GPU":"Display · CPU";
         Status(L("Starting ","正在启动 ")+route+"…");Render();
+        if(action=="quicktime" && Find<CheckBox>("Graceful").IsChecked==true)
+            action="quicktime-graceful";
         var result=await Job(action+" "+phone.Key,1950);
+        if(result.Offline)Check(result);
         if(result.NeedVideo) {
             needsVideo=true;
             return L("Video interface unavailable. Check video setup or use Compatibility.","独立视频接口不可用，请配置视频接口或使用兼容投屏。");
@@ -177,14 +189,14 @@ internal sealed partial class Desktop {
             if(!closing && !Find<Border>("ToolsPanel").IsVisible){
                 if(outcome.Length>0)Status(outcome);
                 try {
-                    await Scan();
+                    if(!restart)await Scan();
                     if(outcome=="")Status(phone==null?empty.Length>0?empty:L("Waiting for an iPhone…","正在等待 iPhone…"):L("Device check complete.","设备检查完成。"));
                 }catch(Exception e){SetPhone("");Status(outcome.Length>0?outcome+"  "+e.Message:e.Message);}
             }
         } finally {
             busy=false;
             if(closing)w.Close();
-            else {Render();timer.Start();}
+            else {Render();if(!restart)timer.Start();}
         }
     }
 }

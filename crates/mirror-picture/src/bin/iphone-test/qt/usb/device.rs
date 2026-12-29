@@ -170,6 +170,38 @@ fn values(key: &str, name: &str) -> Vec<String> {
     strings(&buf).collect()
 }
 
+pub(super) fn management_started(serial: &str) -> Result<bool> {
+    let id = node(serial, 1)?;
+    let (mut child, mut parent) = (0, 0);
+    // SAFETY: the present child was matched by parent serial. Recheck its parent
+    // and require both devnodes to be started with no problem code.
+    unsafe {
+        if CM_Locate_DevNodeW(&mut child, wide(&id).as_ptr(), 0) != CR_SUCCESS
+            || CM_Get_Parent(&mut parent, child, 0) != CR_SUCCESS
+        {
+            return Ok(false);
+        }
+        let mut name = [0; 512];
+        if CM_Get_Device_IDW(parent, name.as_mut_ptr(), name.len() as u32, 0) != CR_SUCCESS
+            || !strings(&name)
+                .next()
+                .is_some_and(|p| matches_parent(&p, serial))
+        {
+            return Ok(false);
+        }
+        for dev in [parent, child] {
+            let (mut status, mut problem) = (0, 0);
+            if CM_Get_DevNode_Status(&mut status, &mut problem, dev, 0) != CR_SUCCESS
+                || problem != 0
+                || status & DN_STARTED == 0
+            {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
 pub(super) fn report_children(serial: &str) {
     for mi in [1, 2] {
         let Ok(id) = node(serial, mi) else {
