@@ -22,7 +22,7 @@ internal sealed partial class Desktop {
             L("Check Apple Devices, unlock your iPhone and reconnect USB.","请检查 Apple Devices，解锁手机后重新连接数据线。");
     }
     async void Poll() {
-        if(busy || polling || closing || Find<Border>("ComparePanel").IsVisible || Find<Border>("ToolsPanel").IsVisible)return;
+        if(observing!=null || busy || polling || closing || Find<Border>("ComparePanel").IsVisible || Find<Border>("ToolsPanel").IsVisible)return;
         polling=true;
         int token=generation;
         try {
@@ -171,8 +171,8 @@ internal sealed partial class Desktop {
                 return DriverResult(rc);
             case "bind":case "unbind":return await VideoSetup(action=="unbind");
         }
-        if(action=="parent" && !Confirm("Pause sync. USB will reconnect. Try parent video without using or changing the MI_02 driver? If Apple communication fails, try Rust USBMux for this trusted phone.",
-            "请先暂停同步。B 通过父驱动传输视频，不更改 MI_02 驱动。USB 将重连，苹果通信失效时会尝试 Rust USBMux，退出优先等待自然恢复。继续吗？"))return "";
+        if(action=="parent" && !Confirm("Pause sync. USB will reconnect. Try parent video without using or changing the MI_02 driver? If Apple communication fails, try Rust USBMux for this trusted phone. Refresh manually after closing.",
+            "请先暂停同步。B 通过父驱动传输视频，不更改 MI_02 驱动。USB 将重连，苹果通信失效时会尝试 Rust USBMux，退出后暂停自动检查，请手动刷新。继续吗？"))return "";
         streaming=true;stopping=false;metrics=fps="";
         route=action=="parent"?L("Parent filter","父驱动视频"):action=="quicktime"?"QuickTime USB":action=="pad"?L("Touch pad","触控板"):action=="compat"?L("Screenshots","连续截图"):
                 action=="gpu"?"Display · GPU":"Display · CPU";
@@ -180,6 +180,7 @@ internal sealed partial class Desktop {
         if(action=="quicktime" && Find<CheckBox>("Graceful").IsChecked==true)
             action="quicktime-graceful";
         if(Comparison.Plan(phone,action)!=null)trial=new Comparison(phone,action);
+        Render();
         var result=await Job(action+" "+phone.Key,1950);
         if(result.Offline)Check(result);
         if(result.ParentBlocked)return L("Check trust and unlock the original phone first.","请核对信任状态并解锁原手机。");
@@ -193,7 +194,10 @@ internal sealed partial class Desktop {
     }
     async void Execute(string action) {
         if(busy || closing)return;
+        var manual=observing;
+        observing=null;
         busy=true;trial=null;generation++;timer.Stop();Tools(false);Render();
+        if(manual!=null)await Task.Run(()=>manual.RefreshStarted());
         string outcome="";
         try {
             Status(L("Checking device…","正在检查设备…"));
@@ -201,24 +205,36 @@ internal sealed partial class Desktop {
         } catch(Exception e){outcome=e.Message;}
         bool scanned=false;
         try {
-            streaming=false;stopping=false;Render();
+            streaming=false;stopping=false;
+            if(trial!=null && trial.Parent){
+                // Neither the immediate scan nor a timer tick may reopen
+                // Lockdown while Windows is bringing back the Apple stack.
+                observing=trial;
+                SetPhone("");
+            }
+            Render();
             if(!closing && !Find<Border>("ToolsPanel").IsVisible){
                 if(outcome.Length>0)Status(outcome);
                 try {
-                    if(!restart){await Scan();scanned=true;}
+                    if(!restart && observing==null){await Scan();scanned=true;}
                     if(outcome=="")Status(phone==null?empty.Length>0?empty:L("Waiting for an iPhone…","正在等待 iPhone…"):L("Device check complete.","设备检查完成。"));
                 }catch(Exception e){SetPhone("");Status(outcome.Length>0?outcome+"  "+e.Message:e.Message);}
+            }
+            if(manual!=null){
+                var checkedPhone=scanned?phone:null;
+                await Task.Run(()=>manual.RefreshFinished(checkedPhone));
             }
             if(trial!=null){
                 var t=trial;trial=null;
                 var current=scanned?phone:null;
-                await Task.Run(()=>t.After(current,closing));
+                bool skipped=closing || t.Parent;
+                await Task.Run(()=>t.After(current,skipped));
                 if(t.Failed)Status(L("Recording failed. Check local disk space.","对比日志写入失败，请检查本地磁盘空间。"));
             }
         } finally {
             busy=false;
             if(closing)w.Close();
-            else {Render();if(!restart)timer.Start();}
+            else {Render();if(!restart && observing==null)timer.Start();}
         }
     }
 }

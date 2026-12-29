@@ -125,6 +125,7 @@ pub async fn prepare(id: &str) -> Result<(Control, Runner)> {
 /// after packets ending on a bulk packet boundary. Read timeouts return zero.
 pub trait Bulk {
     fn negotiated(&mut self, _version: u32) {}
+    fn closing(&mut self, _sent: usize, _total: usize) {}
     fn read(&mut self, buf: &mut [u8]) -> Result<usize>;
     fn write(&mut self, buf: &[u8]) -> Result<()>;
 }

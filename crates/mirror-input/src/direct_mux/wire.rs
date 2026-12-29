@@ -259,7 +259,7 @@ pub(super) fn run(
     let mut version = [0; 12];
     version[3] = 2;
     transfer(io, packet, framing.encode(VERSION, &version))?;
-    while !stop() && !requests.is_closed() {
+    'session: while !stop() && !requests.is_closed() {
         ensure!(
             framing.version != 0 || start.elapsed() < Duration::from_secs(4),
             "USBMux VERSION timeout"
@@ -309,12 +309,44 @@ pub(super) fn run(
             }
             ports.retain(|_, c| c.pump(&mut out));
         }
-        for segment in out.drain(..) {
-            if stop() {
-                return Ok(());
+        // Once shutdown starts, issue no new service traffic. Retain RSTs
+        // from pump() because those ports have already left the map.
+        for (sent, segment) in out.iter().enumerate() {
+            if stop() || requests.is_closed() {
+                out.drain(..sent);
+                break 'session;
             }
-            transfer(io, packet, framing.encode(TCP, &segment))?;
+            transfer(io, packet, framing.encode(TCP, segment))?;
         }
+        out.clear();
+    }
+    if framing.version != 0 {
+        // Do not reset a socket whose SYN never left the host.
+        for segment in &out {
+            if segment[13] == SYN {
+                ports.remove(&short(segment, 0));
+            }
+        }
+        out.retain(|segment| segment[13] == RST);
+        for channel in ports.values_mut() {
+            if !channel.finished {
+                out.push(channel.packet(RST, &[]));
+            }
+        }
+        // Best effort on this still-claimed handle. Never repeat VERSION,
+        // restart the reader or let one failed write delay all other cleanup.
+        let total = out.len();
+        let mut sent = 0;
+        let deadline = Instant::now() + Duration::from_millis(500);
+        for segment in out {
+            if Instant::now() >= deadline
+                || transfer(io, packet, framing.encode(TCP, &segment)).is_err()
+            {
+                break;
+            }
+            sent += 1;
+        }
+        io.closing(sent, total);
     }
     Ok(())
 }

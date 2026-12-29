@@ -20,6 +20,9 @@ internal sealed class Comparison {
     readonly Stopwatch clock=new Stopwatch();
     readonly string prefix,name;
     readonly Phone original;
+    readonly object writeLock=new object();
+    internal readonly bool Parent;
+    internal bool PromptRecorded;
     internal bool Failed;
     internal bool Completed;
     internal static string Plan(Phone p,string action) {
@@ -35,12 +38,13 @@ internal sealed class Comparison {
     }
     internal Comparison(Phone phone,string action) {
         original=phone;
+        Parent=action=="parent";
         var date=DateTime.UtcNow;
         var plan=Plan(phone,action);
         if(plan==null)throw new ArgumentException("Unexpected comparison route");
         name=date.ToString("yyyyMMdd-HHmmss-fff",Inv)+"_iOS"+(phone.Is18?"18":"27")+"_"+plan.Replace(',','_')+"_"+Guid.NewGuid().ToString("N").Substring(0,8);
         var model=Safe(phone.Model,@"iPhone(?:[0-9]{1,2},[0-9]{1,2}| [A-Za-z0-9 ()-]{1,32})").Replace(',','_');
-        prefix=String.Join(",",name,date.ToString("yyyy-MM-ddTHH:mm:ss.fffZ",Inv),"0.11.1",Environment.OSVersion.Version.ToString(),
+        prefix=String.Join(",",name,date.ToString("yyyy-MM-ddTHH:mm:ss.fffZ",Inv),"0.11.2",Environment.OSVersion.Version.ToString(),
             Environment.ProcessorCount.ToString(Inv),model,Safe(phone.Version,@"[0-9]{1,2}(?:\.[0-9]{1,3}){1,3}"),plan,
             Safe(phone.Filter,"ready|absent|invalid|unknown|na"),Safe(phone.Trust,"Trusted|Untrusted|Denied|Locked|Pending"),
             Safe(phone.Developer,"yes|no"),Safe(phone.Image,"yes|no"),phone.Touch?"1":"0",phone.Display?"1":"0")+",";
@@ -69,8 +73,16 @@ internal sealed class Comparison {
             cpu=((long)process.TotalProcessorTime.TotalMilliseconds).ToString(Inv);
             rss=process.WorkingSet64.ToString(Inv);
         }catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}catch(NotSupportedException){}
-        try{File.AppendAllText(PathName,prefix+ms.ToString(Inv)+","+kind+","+value+","+cpu+","+rss+","+(sample??Blank)+"\r\n",Encoding.ASCII);}
-        catch(Exception){Failed=true;}
+        var bytes=Encoding.ASCII.GetBytes(prefix+ms.ToString(Inv)+","+kind+","+value+","+cpu+","+rss+","+(sample??Blank)+"\r\n");
+        lock(writeLock){
+            try{
+                // Never recreate a run if it was cleared during observation.
+                using(var stream=new FileStream(PathName,FileMode.Open,FileAccess.Write,FileShare.Read)){
+                    stream.Seek(0,SeekOrigin.End);
+                    stream.Write(bytes,0,bytes.Length);
+                }
+            }catch(Exception){Failed=true;}
+        }
     }
 
     static readonly string[,] Signals={
@@ -79,6 +91,7 @@ internal sealed class Comparison {
         {"@apple_probe_absent","apple_probe_absent"},{"@apple_probe_timeout","apple_probe_timeout"},
         {"@apple_probe_socket","apple_probe_socket"},{"@apple_probe_bad_device","apple_probe_bad_device"},
         {"@mux_parent","mux_parent"},{"@mux_identified","mux_identified"},{"@mux_stopped","mux_stopped"},
+        {"@restore_grace","restore_grace"},{"@parent_idle","parent_idle"},
         {"@restore_wait","restore_wait"},{"@restore_timeout","restore_timeout"},{"@apple_retry","apple_retry"},
         {"@touch_retry","touch_retry"},{"@touch_release|true","touch_released"},{"@touch_release|false","touch_release_timeout"},
         {"@preview_end","preview_end"},{"@parent-failed","parent_failed"},{"@parent-blocked","parent_blocked"},
@@ -108,7 +121,7 @@ internal sealed class Comparison {
         if(line.StartsWith("@usb_config|") || line.StartsWith("@release|") || line.StartsWith("@mux_claim|") ||
            line.StartsWith("@mux_pipes|") || line.StartsWith("@mux_clear|") || line.StartsWith("@mux_first_in|") ||
            line.StartsWith("@mux_read_error|") || line.StartsWith("@mux_write_error|") ||
-           line.StartsWith("@mux_version|") || line.StartsWith("@mux_release|") || line.StartsWith("@restore_observe|")){
+           line.StartsWith("@mux_version|") || line.StartsWith("@mux_release|") || line.StartsWith("@mux_drain|") || line.StartsWith("@restore_observe|")){
             var parts=line.Split('|');
             if(parts.Skip(1).All(v=>Regex.IsMatch(v,@"\A-?[0-9]{1,6}\z")))
                 Mark(parts[0].Substring(1),String.Join("/",parts.Skip(1)));
@@ -146,6 +159,16 @@ internal sealed class Comparison {
         Mark("exit",r.Code.ToString(Inv));Completed=true;
     }
     internal void Abort(bool timedOut){Mark(timedOut?"timeout":"worker_exception");}
+    internal void ObservePrompt(){
+        if(!Parent || PromptRecorded)return;
+        PromptRecorded=true;
+        Mark("trust_prompt_mark");
+    }
+    internal void RefreshStarted(){Mark("manual_check");}
+    internal void RefreshFinished(Phone p){
+        Mark(p==null?"manual_not_found":p.Key!=original.Key?"manual_changed":
+            p.Ready?"manual_ready":p.Trusted?"manual_not_ready":"manual_check_trust");
+    }
     internal void After(Phone p,bool skipped){
         Mark(skipped?"scan_skipped":p==null?"not_found":p.Key!=original.Key?"phone_changed":
             p.Ready?"same_ready":p.Trusted?"same_not_ready":"same_check_trust");

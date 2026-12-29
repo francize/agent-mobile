@@ -297,6 +297,12 @@ pub(crate) async fn run(
             worker.await?.and(preview)
         }
     };
+    if parent {
+        // Configuration recovery is complete or has reported an error.
+        // B leaves Lockdown and port cycling alone until explicit user action.
+        println!("@parent_idle");
+        return result;
+    }
     if filtered {
         println!("Checking Apple USB / 检查苹果服务能否访问原手机");
         let connected = apple_ready(&original, 10).await

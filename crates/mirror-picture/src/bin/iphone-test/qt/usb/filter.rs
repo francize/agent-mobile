@@ -424,6 +424,10 @@ pub(super) enum Action {
 
 fn restore_parent(api: &Api, serial: &str) -> Result<()> {
     let mut policy = config::ParentRestore::default();
+    // Allow iOS to finish QuickTime teardown on its own before opening
+    // another USB handle. Preserve the full observation window afterwards.
+    println!("@restore_grace");
+    sleep(Duration::from_secs(3));
     let mut requested = false;
     let deadline = Instant::now() + Duration::from_secs(12);
     while Instant::now() < deadline {

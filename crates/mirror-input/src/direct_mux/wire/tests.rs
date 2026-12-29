@@ -22,6 +22,7 @@ struct Peer {
     data: VecDeque<Vec<u8>>,
     writes: Vec<usize>,
     setup: bool,
+    resets: Vec<u16>,
     next: u16,
 }
 
@@ -32,6 +33,7 @@ impl Peer {
             data: VecDeque::new(),
             writes: vec![],
             setup: false,
+            resets: Vec::new(),
             next: 0,
         }
     }
@@ -90,7 +92,11 @@ impl Bulk for Peer {
                 assert!((101..=100 + seq).contains(&word(t, 8)));
                 (ACK, seq + data.len() as u32)
             }
-            RST | ACK => return Ok(()),
+            RST => {
+                self.resets.push(short(t, 0));
+                return Ok(());
+            }
+            ACK => return Ok(()),
             _ => panic!("Unexpected TCP flags"),
         };
         let tcp = segment(short(t, 2), short(t, 0), 100 + seq, ack, flags, data);
@@ -137,6 +143,9 @@ async fn two_ports_round_trip_over_fragmented_usb() {
         .unwrap();
         let peer = task.await.unwrap();
         assert_eq!(peer.setup, version == 2);
+        let mut resets = peer.resets;
+        resets.sort_unstable();
+        assert_eq!(resets, [1, 2]);
     }
 }
 

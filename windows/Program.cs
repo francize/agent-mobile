@@ -8,7 +8,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 [assembly:System.Reflection.AssemblyTitle("AgentMobile")]
-[assembly:System.Reflection.AssemblyVersion("0.11.1.0")]
+[assembly:System.Reflection.AssemblyVersion("0.11.2.0")]
 
 internal sealed partial class Desktop {
     [STAThread]
@@ -74,9 +74,13 @@ internal sealed partial class Desktop {
                     foreach(string signal in new[]{"@apple_probe_absent","@mux_parent","@mux_identified","@mux_pipes|1|132|3|512",
                         "@mux_claim|-22","@mux_clear|132|0","Rust USBMux FF/FE","@mux_first_in|20","@mux_version|2",
                         "@mux_write_error|20|-116","@mux_clear|private","Touch / 触控: DeviceGone lockdown: private",
-                        "@apple_retry","@mux_release|0","@mux_stopped","@restore_observe|3|0"})test.Line(signal,null);
+                        "@restore_grace","@parent_idle","@mux_drain|2|2","@apple_retry","@mux_release|0","@mux_stopped","@restore_observe|3|0"})test.Line(signal,null);
                 }
-                test.End(new Result{Code=b?1:0});test.After(fixture,false);
+                test.End(new Result{Code=b?1:0});test.After(fixture,b);
+                if(b){
+                    test.ObservePrompt();test.ObservePrompt();
+                    test.RefreshStarted();test.RefreshFinished(fixture);
+                }
                 Assert(!test.Failed && test.Completed,"trace persistence");
             }
         }
@@ -89,6 +93,9 @@ internal sealed partial class Desktop {
             csv.Contains("touch_failed,Locked") && csv.Contains("session_failed") && csv.Contains("rust_handshake") &&
             csv.Contains("mux_claim,-22") && csv.Contains("mux_pipes,1/132/3/512") && csv.Contains("mux_clear,132/0") &&
             csv.Contains("mux_version,2") && csv.Contains("mux_write_error,20/-116") && csv.Contains("mux_release,0") &&
+            csv.Contains("mux_drain,2/2") && csv.Contains("parent_idle") && csv.Contains("scan_skipped") &&
+            csv.Contains("manual_check,") && csv.Contains("manual_ready") &&
+            csv.Split(new[]{"trust_prompt_mark"},StringSplitOptions.None).Length==3 &&
             csv.Contains("touch_stage,lockdown") && csv.Contains("restore_observe,3/0") && csv.Contains("apple_retry") &&
             csv.Contains("independent_17") && csv.Contains("display_cpu") && csv.Contains("parent_graceful") &&
             !csv.Contains("private") && !csv.Contains("hidden") && !csv.Contains(new string('a',64)),"export privacy and events");
@@ -112,6 +119,12 @@ internal sealed partial class Desktop {
             Assert(shell.B("ParentTrial").IsEnabled && !shell.B("Bind").IsEnabled && shell.Next=="display","B setup does not change A");
             shell.phone.Filter="ready";shell.Render();
             shell.Snapshot(locale+"-display");
+            shell.observing=new Comparison(shell.phone,"parent");
+            shell.SetPhone("");shell.Render();
+            Assert(shell.Next=="refresh" && shell.B("RecordTrust").IsVisible &&
+                   shell.B("Start").IsEnabled && !shell.B("ParentTrial").IsEnabled,"B waits for manual refresh");
+            shell.Snapshot(locale+"-after-b");
+            shell.observing=null;
             shell.SetPhone(row);
             shell.restart=true;shell.Render();
             Assert(!shell.B("Start").IsEnabled && !shell.B("Manage").IsEnabled,"restart pending");

@@ -21,6 +21,8 @@ internal sealed partial class Desktop {
     readonly Queue<string> history=new Queue<string>();
     Phone phone;
     Backend active;
+    Comparison observing;
+    Comparison TrustRun {get{return observing??(trial!=null && trial.Parent?trial:null);}}
     bool busy,polling,closing,streaming,stopping,needsVideo,restart;
     string lastKey="", empty="", metrics="", fps="", route="";
     int generation;
@@ -64,6 +66,16 @@ internal sealed partial class Desktop {
             catch(Exception e){MessageBox.Show(w,e.Message,"AgentMobile");}
         };
         SetupComparison();
+        B("RecordTrust").Click+=async delegate {
+            var t=TrustRun;
+            if(t==null || t.PromptRecorded)return;
+            B("RecordTrust").IsEnabled=false;
+            await Task.Run(()=>t.ObservePrompt());
+            if(TrustRun==t && !closing){
+                Status(t.Failed?L("Could not save the marker.","未能保存标记。"):L("Prompt time recorded. Respond on your phone.","已记录弹窗时间，请在手机上处理。"));
+                Render();
+            }
+        };
         B("ParentTrial").Click+=delegate {if(phone!=null)Execute(phone.Filter=="absent"?"filter":"parent");};
         ButtonAction("Refresh","refresh");ButtonAction("Pad","pad");ButtonAction("Filter","filter");
         ButtonAction("Local","local");ButtonAction("Download","download");ButtonAction("Reveal","reveal");
@@ -123,6 +135,11 @@ internal sealed partial class Desktop {
         B("Verify").IsEnabled=has && phone.Allowed;
         Find<CheckBox>("Graceful").IsEnabled=ios18 && driver && connected;
         B("Alt").IsEnabled=streaming?!stopping:!busy && prepared && (ios18?phone.Screenshots:phone.Display);
+        var mark=TrustRun;
+        B("RecordTrust").Visibility=mark==null?Visibility.Collapsed:Visibility.Visible;
+        B("RecordTrust").IsEnabled=mark!=null && !mark.PromptRecorded;
+        if(mark!=null && mark.PromptRecorded)Label("RecordTrust","Prompt recorded","已记录信任弹窗");
+        else Label("RecordTrust","Mark trust prompt now","出现信任弹窗，点此记录");
         bool setupB=prepared && phone.Is27 && phone.Filter=="absent";
         B("ParentTrial").Visibility=prepared && !streaming && (driver || phone.Is27)?Visibility.Visible:Visibility.Collapsed;
         B("ParentTrial").IsEnabled=(driver || setupB) && prepared && !busy && !restart;
@@ -156,6 +173,14 @@ internal sealed partial class Desktop {
                    stopping?L("Keep the cable connected until USB recovers.","正在释放设备，请等待 USB 恢复后再拔线。"):
                    L("Click or drag inside the preview. Close it to end the session.","在预览窗口中点击或按住拖动。关闭预览即可结束会话。"),
                    stopping?L("Finishing…","正在结束…"):L("End session","结束会话"));
+            return;
+        }
+        if(observing!=null){
+            Text("Signal",L("Checks paused","自动检查已暂停"));
+            Header(L("B ended","B 方案已结束"),
+                   L("If a trust prompt appears, mark it below. Refresh when ready to check the connection.",
+                     "如果手机弹出信任提示，请点下方按钮记录。准备继续时再刷新设备。"),
+                   L("Refresh device","刷新设备"));
             return;
         }
         switch(Next) {

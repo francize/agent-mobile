@@ -114,6 +114,9 @@ impl Bulk for Output {
             Err(_) => bail!("USBMux reader closed"),
         }
     }
+    fn closing(&mut self, sent: usize, total: usize) {
+        println!("@mux_drain|{sent}|{total}");
+    }
     fn negotiated(&mut self, version: u32) {
         println!("@mux_version|{version}");
     }

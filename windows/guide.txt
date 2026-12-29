@@ -1,4 +1,4 @@
-AgentMobile 0.11.1 · Windows 11 x64 · iPhone 预览版
+AgentMobile 0.11.2 · Windows 11 x64 · iPhone 预览版
 
 解压整个文件夹到本机，保留 runtime。退出旧测试工具、其他预览和同步。
 电脑需已安装 Apple Devices，并可正常识别这部手机。仅用 USB 连接一部
@@ -44,7 +44,11 @@ B · Mirract 参考方案（实验）
 1. 暂停同步，每次只接一部已解锁的手机。不要运行其他投屏应用。
 2. 同一部手机分别点 A、B。建议先 A 后 B，再反过来。每次手机都停在设置
    列表，窗口大小不变。分别点击、连续上下拖动 20 秒，静置 60 秒后再次拖动。
-3. 关闭预览，等 USB 恢复，再进同一方案检查反控。若弹信任提示，请核对电脑。
+3. 关闭预览。B 先等待手机自行恢复，必要时才发送一次退出视频模式请求。
+   B 退出后不主动模拟拔插，不启动苹果服务检查。若手机弹出信任提示，
+   请在主窗口点“出现信任弹窗，点此记录”，核对电脑后在手机上处理。
+   等待至少 15 秒，再点“刷新设备”检查原手机。若仍找不到，重新插拔并刷新。
+   重新进入同一方案检查反控。
    失败也会保留记录。打开“对比日志”，按列表选择对应轮次并保存实测标注。
 4. 换另一部手机重复。两部都测完后点击“对比日志 → 导出全部 CSV”。
    只需发送这一份 CSV。保留原文件，避免用表格软件另存时更改字段。
@@ -76,7 +80,8 @@ for third-party notices, libusb-win32 license terms and corresponding source.
 
 Use A and B on the same phone. B is an experimental implementation inspired by
 Mirract. It requires the parent filter and uses a separate Rust USBMux channel
-only when needed and available. Allow USB recovery before changing phones.
+only when needed and available. B pauses checks after exit. Mark a trust prompt
+if it appears. Wait 15 seconds, then refresh manually before switching phones.
 A/B logs stores up to 60 local attempts. Select a run to annotate, then export
 all attempts to one CSV. No device IDs, coordinates or images are exported.
 Remove the second binding before removing the original filter.
