@@ -80,7 +80,14 @@ internal static class Setup {
         return id;
     }
     static bool Same(string a,string b){return String.Equals(a,b,StringComparison.OrdinalIgnoreCase);}
-    static string Run(string exe,string args,string input,int seconds){
+    const int RebootRequired=3010;
+    sealed class PendingRestart : Exception {
+        public PendingRestart(string action):base(action){}
+    }
+    static bool NeedsRestart(int code,bool deviceRestart){
+        return deviceRestart && code==RebootRequired;
+    }
+    static string Run(string exe,string args,string input,int seconds,string resume=null){
         var start=new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=true,WorkingDirectory=SystemDir};
         using(var p=Process.Start(start)){
             var output=p.StandardOutput.ReadToEndAsync();
@@ -88,6 +95,7 @@ internal static class Setup {
             if(input!=null)p.StandardInput.Write(input);
             p.StandardInput.Close();
             if(!p.WaitForExit(seconds*1000)){p.Kill();throw new Exception(Path.GetFileName(exe)+" timeout / 超时");}
+            if(NeedsRestart(p.ExitCode,resume!=null))throw new PendingRestart(resume);
             Require(p.ExitCode==0,Path.GetFileName(exe)+" failed / 返回错误 "+p.ExitCode);
             return output.Result;
         }
@@ -150,9 +158,9 @@ internal static class Setup {
             Require(add?Ours(now):now.Length==0,"Filter write failed / 未确认过滤器修改");
         }finally{SetupDiDestroyDeviceInfoList(list);}
     }
-    static void Restart(string id){
+    static void Restart(string id,string resume){
         Require(ValidId(id),"Invalid target");
-        Run(Path.Combine(SystemDir,"pnputil.exe"),"/restart-device \""+id+"\"",null,40);
+        Run(Path.Combine(SystemDir,"pnputil.exe"),"/restart-device \""+id+"\"",null,40,resume);
     }
     static void Sc(string args){Run(Path.Combine(SystemDir,"sc.exe"),args,null,25);}
     static bool Running(){
@@ -210,7 +218,7 @@ internal static class Setup {
             Require(Same(id,Target()),"Phone changed");
             Change(id,true);
             Log("Restarting this phone / 正在重新连接这一部手机");
-            Restart(id);
+            Restart(id,"2-Verify.cmd");
             for(int i=0;i<15;i++){
                 Thread.Sleep(1000);
                 try{
@@ -220,11 +228,21 @@ internal static class Setup {
                 }catch(InvalidOperationException){}
             }
             throw new Exception("Driver not ready / 未确认驱动加载");
-        }catch{
+        }catch(PendingRestart){throw;}catch{
             Log("Setup failed. Rolling back / 安装未通过，尝试回退");
-            try{Restore();}catch(Exception e){Log("Rollback incomplete / 回退未完成 "+e.Message);}
+            try{Restore();}catch(PendingRestart){throw;}catch(Exception e){Log("Rollback incomplete / 回退未完成 "+e.Message);}
             throw;
         }
+    }
+    static void Verify(){
+        var id=Value(Journal,"Parent") as string;
+        Require(ValidId(id) && Same(Value(Journal,"Version") as string,SysHash) &&
+                Created("FileCreated") && Created("ServiceCreated"),"No installation snapshot / 无安装快照");
+        CheckFiles();
+        Require(Same(Target(),id) && Ours(Filters(Devices+id,"UpperFilters")) &&
+                Digest(File.ReadAllBytes(Sys))==SysHash && Running(),
+                "Driver not ready / 未确认原手机驱动已加载，请勿运行模式 10");
+        Log("Verified / 已确认驱动运行，请先运行模式 9");
     }
     static void Restore(){
         string id=Value(Journal,"Parent") as string;
@@ -235,7 +253,7 @@ internal static class Setup {
         if(Ours(upper)){
             Change(id,false);
             Log("Filter detached / 已撤销绑定");
-            try{Restart(id);}catch{Log("Reconnect the cable / 请重新插拔原手机");}
+            Restart(id,"3-Rollback.cmd");
         }else Require(upper.Length==0,"Other filters detected / 过滤器已变化，保留现场");
         CheckShared();
         var service=Services+"libusb0";
@@ -264,6 +282,8 @@ internal static class Setup {
         Require(!Ours(new[]{"other","libusb0"}) && Ours(new[]{"libusb0"}) && !Ours(new string[0]),"Filter protection");
         Require(Marshal.SizeOf(typeof(Info))==32,"x64 ABI");
         Require(!ValidId(Parent+"bad") && !Trusted18(id,"No phone") && !Ours(new string[0]),"Negative cases");
+        Require(NeedsRestart(3010,true) && !NeedsRestart(3010,false) &&
+                !NeedsRestart(0,true) && !NeedsRestart(5,true),"PnP restart status");
         Require(Upper==17 && Encoding.Unicode.GetBytes("libusb0\0\0").Length==18,"Property encoding");
         Require(Trust(typeof(Setup).Assembly.Location)!=0,"Unsigned file incorrectly trusted");
         Log("Synthetic tests passed. Unsigned manager rejected by WinVerifyTrust.");
@@ -273,6 +293,7 @@ internal static class Setup {
             if(args.Length==1 && args[0]=="verify-files"){CheckFiles();return 0;}
             if(args.Length==1 && args[0]=="test"){Test();return 0;}
             Require(Environment.Is64BitProcess && args.Length>=1,"Use Install.cmd or Rollback.cmd / 请使用安装或回退入口");
+            if(args.Length==1 && args[0]=="verify"){Verify();return 0;}
             bool install=args[0]=="install";
             Require(install || args[0]=="rollback","Unknown action");
             if(args.Length==1){
@@ -300,6 +321,9 @@ internal static class Setup {
                 }finally{gate.ReleaseMutex();}
             }
             return 0;
+        }catch(PendingRestart pending){
+            Log("3010 - Restart Windows / 已保留快照，请保存工作，重启电脑后连接原手机，运行 "+pending.Message);
+            return RebootRequired;
         }catch(Exception e){Log("STOP / 已停止 "+e.Message);return 1;}
         finally{if(args.Length==2 && !Console.IsInputRedirected){Log("Enter to exit / 回车退出");Console.ReadLine();}}
     }
