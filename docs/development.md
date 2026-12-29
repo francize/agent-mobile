@@ -264,6 +264,19 @@ gh workflow run ci.yml --ref 分支名 -f system=Windows   # 没有 Windows 电�
 
 先用 4 检查连接。iOS 27 用 1 请求 D3D11 解码，在任务管理器观察 Video Decode，再用 2 对比 CPU。控制台时间仅含解码和画面读回。iOS 18 用 3，在空白窗口按手机屏幕相对位置点击或拖动，观察手机。模式 3 没有画面。先在竖屏的设置列表测试，看到触控已连接后再操作。没有自动滑动，也不保存画面。预览最多半小时。用 Esc 或关闭预览窗口结束，等控制台提示退出再拔线。强退可能导致手机相机黑屏，若未恢复请重启手机。
 
+#### v8.1 本地挂载 iOS 18 开发者镜像
+
+Windows 访问不了 GitHub 时，可在其他电脑上准备与模式 13 相同的个性化镜像。将同一版本的 `BuildManifest.plist`、`Image.dmg.trustcache`、`Image.dmg` 放入同一个目录。版本为 `ddi-27C47.1/PersonalizedImages/Xcode_iOS_DDI_Personalized`，程序按固定长度和 SHA-256 校验三个文件，校验失败即停止。镜像不随程序分发。
+
+在 PowerShell 中使用解压后的程序文件名。第一条仅校验，不需要手机。第二条也会校验，确认输入 `MOUNT` 后仅用手机已有的签名挂载。
+
+```powershell
+.\iphone-test-v8.1.exe --check-ddi .\AgentMobile-DDI-27C47
+.\iphone-test-v8.1.exe --mount-ddi .\AgentMobile-DDI-27C47
+```
+
+未取得缓存签名且允许电脑向苹果请求设备签名时，给第二条命令追加 `--allow-apple`。本地挂载不访问 GitHub，也不更改 Windows 驱动。完成后运行模式 4 检查三个服务，再用模式 3 测试触控。手机重启后可能需要重新挂载。
+
 #### USB v3 的 iOS 18 实验模式
 
 只接一部已信任且解锁的 iPhone。模式 4 增加 Instruments 服务检查，找到服务只说明可以尝试连接。模式 5 经 USB 开发者隧道持续请求截图，Windows Imaging Component 在内存中解码，复用原有鼠标反控。不保存图片，不安装额外 USB 驱动，不切换 USB 配置。每次只请求一张，最短间隔 50 毫秒。控制台从首帧之后统计采集和解码的平均帧率，实际刷新受手机截图、传输和解码影响。这里没有 QuickTime 视频流或音频。

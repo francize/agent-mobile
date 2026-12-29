@@ -230,3 +230,13 @@ fn versions_have_a_major_part() {
         assert_eq!(major_version(text), major, "{text}");
     }
 }
+
+#[test]
+fn cache_miss_permits_a_signing_request_only_with_consent() {
+    for allow in [true, false] {
+        assert_eq!(cached_ticket(Ok(vec![1]), allow).unwrap(), Some(vec![1]));
+        for result in [Ok(vec![]), Err(IdeviceError::NotFound)] {
+            assert_eq!(matches!(cached_ticket(result, allow), Ok(None)), allow);
+        }
+    }
+}

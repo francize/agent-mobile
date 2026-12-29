@@ -37,7 +37,7 @@ pub use android::{AndroidFailure, AndroidLink};
 pub use android_apps::AndroidApps;
 pub use android_eyes::AndroidEyes;
 pub use apps::*;
-pub use developer_image::{install_image, reveal_developer_mode};
+pub use developer_image::{install_cached_image, install_image, reveal_developer_mode};
 pub use iphone_apps::IphoneApps;
 pub use iphone_eyes::IphoneEyes;
 pub use iphone_picture::{

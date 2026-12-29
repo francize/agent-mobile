@@ -43,9 +43,24 @@ type Signature = Vec<u8>;
 /// Installs the image in `dir`, which has the layout of Xcode's `Restore` folder. `replace` first
 /// takes away the one that is there, which interrupts whoever uses it.
 pub async fn install_image(udid: &str, dir: &Path, replace: bool) -> Result<(), SetupError> {
+    setup_image(udid, dir, replace, true).await
+}
+
+/// Mount a personalized image using only a signature already held by the phone.
+/// Never request a new signature or remove an existing image.
+pub async fn install_cached_image(udid: &str, dir: &Path) -> Result<(), SetupError> {
+    setup_image(udid, dir, false, false).await
+}
+
+async fn setup_image(
+    udid: &str,
+    dir: &Path,
+    replace: bool,
+    allow_apple: bool,
+) -> Result<(), SetupError> {
     let work = async {
         let _lease = Lease::acquire(udid).map_err(Failure::from)?;
-        let mut iphone = Iphone::find(udid, dir).await?;
+        let mut iphone = Iphone::find(udid, dir, allow_apple).await?;
         install(&mut iphone, replace).await
     };
     work.await.map_err(|refusal: Refusal| refusal.report())
@@ -146,6 +161,7 @@ async fn install(target: &mut impl Target, replace: bool) -> Result<(), Refusal>
 }
 
 struct Iphone {
+    allow_apple: bool,
     provider: UsbmuxdProvider,
     tunnel: Option<(AdapterHandle, RsdHandshake)>,
     image: Image,
@@ -163,8 +179,20 @@ struct Personalized {
     build_manifest: plist::Dictionary,
 }
 
+fn cached_ticket(
+    result: Result<Signature, IdeviceError>,
+    allow_apple: bool,
+) -> Result<Option<Signature>, IdeviceError> {
+    match result {
+        Ok(signature) if !signature.is_empty() => Ok(Some(signature)),
+        _ if allow_apple => Ok(None),
+        Ok(_) => Err(IdeviceError::NotFound),
+        Err(e) => Err(e),
+    }
+}
+
 impl Iphone {
-    async fn find(udid: &str, dir: &Path) -> Result<Self, Refusal> {
+    async fn find(udid: &str, dir: &Path, allow_apple: bool) -> Result<Self, Refusal> {
         let device = stage("usbmuxd", SHORT, find_usb_device(udid)).await?;
         let provider = provider(&device);
         let version = stage(
@@ -183,6 +211,7 @@ impl Iphone {
         });
         Ok(Self {
             image: image.await?,
+            allow_apple,
             provider,
             tunnel: None,
         })
@@ -219,7 +248,7 @@ impl Iphone {
         let hash = Sha384::digest(&image.dmg).to_vec();
         let mut mounter = connect_mounter(&self.provider).await?;
         let kept = mounter.query_personalization_manifest(PERSONALIZED.0, hash);
-        if let Ok(signature) = kept.await {
+        if let Some(signature) = cached_ticket(kept.await, self.allow_apple)? {
             return Ok(signature);
         }
         let chip = lockdown_value(&self.provider, "UniqueChipID").await?;
@@ -264,6 +293,12 @@ impl Target for Iphone {
 
     async fn sign(&mut self) -> Result<Signature, Refusal> {
         let signature = match &self.image {
+            Image::Cryptex(_) if !self.allow_apple => {
+                return Err(Refusal {
+                    error: SetupError::Signing,
+                    detail: "offline mode only supports personalized images".into(),
+                });
+            }
             Image::Cryptex(assets) => {
                 let identity = assets.build_identity.clone();
                 let domain = stage("image files", SHORT, async { assets.nonce_domain() }).await?;

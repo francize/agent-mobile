@@ -10,8 +10,16 @@ mod window;
 #[cfg(windows)]
 #[tokio::main]
 async fn main() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if !args.is_empty() {
+        if let Err(error) = ddi::command(&args).await {
+            eprintln!("Error / 出错 {error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     println!(
-        "AgentMobile · USB v8.0 · Connect ONE unlocked iPhone / 只接一部已解锁的手机
+        "AgentMobile · USB v8.1 · Connect ONE unlocked iPhone / 只接一部已解锁的手机
 1  iOS 27 · GPU request / 尝试硬解
 2  iOS 27 · CPU
 3  Touch pad only / 仅触控板 (iOS 18 / 27)
