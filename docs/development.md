@@ -337,3 +337,20 @@ Windows 访问不了 GitHub 时，可在其他电脑上准备与模式 13 相同
 仅对目标实例使用 SetupAPI 添加上层过滤器，保留下层 AppleLowerFilter，按需注册内核服务，重启目标设备。安装记录含设备实例 ID，仅存于本机 HKLM 下的 SOFTWARE\\AgentMobile\\QuickTimeFilterV1，不要分享或提交。回退入口为 FilterManager.exe rollback。只清理本次记录且未被替换的服务和文件。如果其他设备已有依赖或驱动仍在运行则保留它们。若明确提示驱动仍在用，重启后再运行回退。不要手动删除在用的驱动文件。验证模式 4 和 5。
 
 Windows CI 仅运行合成输入和文件哈希、签名校验，不执行安装、回退或真机操作。签名校验通过不能保证目标电脑驱动加载成功。管理器和测试程序自身未做代码签名。
+
+## 构建 Windows iPhone 桌面应用
+
+参阅 [Windows 窗口、选路和恢复](windows-iphone.md)。在带 .NET Framework 4.8、Windows SDK 和 Media Foundation 的 Windows x64 构建环境执行以下命令。完整环境变量见 [Windows 工作流](../.github/workflows/iphone-test.yml)。
+
+```powershell
+cargo build --locked --release -p mirror-picture --bin iphone-test
+./windows/build.ps1 -Worker target/release/iphone-test.exe -Smoke
+```
+
+产出为 `dist/AgentMobile`。打包时先核对 CI 工件的摘要和提交。准备 `usb` 目录，放入已通过 `scripts/check-iphone-filter.ps1` 检查的 [libusb-win32 1.4.0.2](https://github.com/mcuee/libusb-win32/releases/tag/release_1.4.0.2) 的 `bin/amd64/libusb0.sys` 和 `libusb0.dll`，以及 [对应源码压缩包](https://github.com/mcuee/libusb-win32/archive/refs/tags/release_1.4.0.2.zip)，后者保存为 `usb/source/libusb-win32-1.4.0.2-source.zip`。
+
+```sh
+python3 windows/package.py dist/AgentMobile usb dist/AgentMobile-Win11-x64.zip
+```
+
+打包器核对 PE 类型、应用内嵌的工作进程哈希、两个驱动组件和源码压缩包的固定哈希。只收录指定文件，从源码包提取许可，生成 SHA256.txt。目标文件已存在时停止。苹果镜像和旧版命令行安装程序不打包。

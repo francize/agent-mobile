@@ -1,0 +1,45 @@
+AgentMobile 0.9.0 · Windows 11 x64 · iPhone 预览版
+
+解压整个文件夹到本机，保留 runtime。退出旧测试工具、其他预览和同步。
+电脑需已安装 Apple Devices，并可正常识别这部手机。仅用 USB 连接一部
+已解锁的 iPhone。以普通权限打开 AgentMobile.exe，跟随主按钮操作。
+应用和后台程序尚未代码签名。请核对来源和校验值，保留系统安全设置。
+已有可用的 v8.1 环境可以直接开始投屏。不要重复安装驱动。
+
+初次使用
+• 需要时在手机上确认对本机的信任。在设置 > 隐私与安全性开启开发者模式，
+  按照手机提示重启并确认。回到电脑刷新设备。
+• 只有缺少镜像时才需要挂载。可以在设备管理中选本地目录内的
+  BuildManifest.plist，或确认下载。应用会校验文件，保留现有镜像。
+• iOS 18 可将 AgentMobile-DDI-27C47 文件夹放在 AgentMobile.exe 旁，
+  也可放在 AgentMobile 文件夹旁。完整保留 BuildManifest.plist、
+  Image.dmg 和 Image.dmg.trustcache。优先用手机缓存签名离线挂载。
+  没有可用签名时，按需确认向 Apple 申请签名。
+• iOS 27 使用 Xcode_iOS_DDI_Cryptex 的五个文件，包含额外的
+  Image.dmg.cryptex_info 和 Image.dmg.root_hash。需向 Apple 申请签名。
+  两种镜像均为 27C47，文件不可混用，压缩包内不附带镜像。
+• iOS 18 默认走独立 QuickTime 视频和 Apple 触控。需要时确认安装父设备
+  过滤驱动。Windows 如提示重启，保存工作并重启电脑，再接回同一部手机。
+  根据提示配置独立视频。应用协调 USB 切换与恢复，仅在需要时请求管理员
+  权限和视频接口绑定确认。不要在切换中拔线。也可选择免改驱动的兼容投屏。
+• iOS 27 使用原生视频流，默认 CPU 解码，可选尝试硬解。无须配置 iOS 18 驱动。
+
+日常使用
+在预览中点击或按住鼠标左键拖动。若仅能预览，解锁手机，点“重试触控”。
+关闭预览或点击“结束会话”，待手机恢复再拔线。预览版请按约 30 分钟一轮使用。
+iOS 18 退出时如苹果通信未恢复，程序可能对原手机模拟一次拔插。
+“设备管理”中的“优先等待 USB 自行恢复”为本次运行的可选实验，默认关闭。
+开启后会额外等待释放和自然恢复。只能确认手机离线且通信接口已启动时才尝试
+模拟拔插。若仍未恢复，结束操作后重新连接手机并刷新。在本次运行记录中可
+查看释放、自然恢复和模拟拔插情况。切换手机或退出程序后需重新勾选。
+若需回退，接回原手机，先撤销视频绑定，再撤销过滤驱动。请勿手动删除驱动。
+
+AgentMobile for Windows · Preview
+Extract the entire folder. Install Apple Devices separately. Connect one unlocked
+iPhone and open AgentMobile.exe as a normal user. The app and worker are unsigned.
+Pause sync and close other previews before USB changes. Follow the prompts in
+Manage. The app never bundles Apple images. Local DDI 27C47 on iOS 18 can use a
+cached ticket. iOS 27 needs the Cryptex files and Apple signing. Close the preview
+and wait for USB recovery before unplugging. Plan for sessions of about 30 minutes.
+Remove the video binding before removing the filter. See NOTICE.txt and source/
+for third-party notices, libusb-win32 license terms and corresponding source.
