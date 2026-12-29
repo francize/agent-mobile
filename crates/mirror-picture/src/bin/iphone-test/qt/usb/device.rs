@@ -487,42 +487,6 @@ impl Device {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn mux_cannot_be_used_as_video() {
-        let mut d = USB_INTERFACE_DESCRIPTOR {
-            bInterfaceNumber: 1,
-            bInterfaceClass: 255,
-            bInterfaceSubClass: 254,
-            bInterfaceProtocol: 2,
-            ..Default::default()
-        };
-        assert!(valid_control(1, &d));
-        assert!(!is_video(&d));
-        d.bInterfaceSubClass = 42;
-        assert!(!valid_control(1, &d));
-        assert!(!is_video(&d));
-        d.bInterfaceNumber = 2;
-        assert!(is_video(&d));
-        assert!(valid_control(2, &d));
-        d.bInterfaceSubClass = 253;
-        assert!(!is_video(&d));
-        d.bInterfaceClass = 2;
-        assert!(!valid_control(2, &d));
-    }
-    #[test]
-    fn select_only_the_intended_parent() {
-        assert!(matches_parent(r"USB\VID_05AC&PID_12A8\ABC123", "abc-123"));
-        assert!(!matches_parent(r"USB\VID_05AC&PID_12A8\ABC123", "ABC999"));
-        assert!(!matches_parent(
-            r"USB\VID_05AC&PID_12A8&MI_01\ABC123",
-            "ABC123"
-        ));
-    }
-}
-
 // libusb-win32 publishes its numbered direct-access link on the parent interface.
 pub(super) fn filter_slot(serial: &str) -> Result<u8> {
     use windows_sys::Win32::System::Registry::{KEY_QUERY_VALUE, RRF_RT_REG_DWORD, RegCloseKey};
@@ -572,5 +536,41 @@ pub(super) fn filter_slot(serial: &str) -> Result<u8> {
             "Filter link / 接口编号 rc={rc} value={slot}"
         );
         Ok(slot as u8)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mux_cannot_be_used_as_video() {
+        let mut d = USB_INTERFACE_DESCRIPTOR {
+            bInterfaceNumber: 1,
+            bInterfaceClass: 255,
+            bInterfaceSubClass: 254,
+            bInterfaceProtocol: 2,
+            ..Default::default()
+        };
+        assert!(valid_control(1, &d));
+        assert!(!is_video(&d));
+        d.bInterfaceSubClass = 42;
+        assert!(!valid_control(1, &d));
+        assert!(!is_video(&d));
+        d.bInterfaceNumber = 2;
+        assert!(is_video(&d));
+        assert!(valid_control(2, &d));
+        d.bInterfaceSubClass = 253;
+        assert!(!is_video(&d));
+        d.bInterfaceClass = 2;
+        assert!(!valid_control(2, &d));
+    }
+    #[test]
+    fn select_only_the_intended_parent() {
+        assert!(matches_parent(r"USB\VID_05AC&PID_12A8\ABC123", "abc-123"));
+        assert!(!matches_parent(r"USB\VID_05AC&PID_12A8\ABC123", "ABC999"));
+        assert!(!matches_parent(
+            r"USB\VID_05AC&PID_12A8&MI_01\ABC123",
+            "ABC123"
+        ));
     }
 }

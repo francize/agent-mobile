@@ -75,7 +75,7 @@ fn raw_id(data: &[u8], expected: &str) -> bool {
         && data[0] as usize == data.len()
         && data[1] == 3
         && data.len().is_multiple_of(2)
-        && data[2..].chunks_exact(2).all(|p| p[1] == 0)
+        && data[3..].iter().step_by(2).all(|&b| b == 0)
         && same_id(
             &data[2..].iter().step_by(2).copied().collect::<Vec<_>>(),
             expected,
