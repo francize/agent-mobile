@@ -266,6 +266,34 @@ impl Phone<'_> {
         );
         Ok(())
     }
+    fn claim_video(&mut self, p: Pipes, select: bool, original: u8) -> Result<()> {
+        if select {
+            ensure!(
+                self.active()? == original,
+                "USB changed before selection / 选择前配置已变化"
+            );
+            self.set(p.config)?;
+        }
+        ensure!(
+            self.active()? == p.config,
+            "Video config changed / 视频配置已变化"
+        );
+        // SAFETY: only the interface from the matching active FF/2A descriptor.
+        let claim = || unsafe { (self.api.claim)(self.handle, p.interface.into()) };
+        let mut n = claim();
+        println!("Video claim / 申请视频接口 result={n}");
+        // libusb-win32 can open a device with no cached configuration.
+        // Only initialize that handle once; never retry a busy interface.
+        if n == -22 && !select && self.activated && self.active()? == p.config {
+            println!("Initialize pipes / 初始化视频端点");
+            self.set(p.config)?;
+            n = claim();
+        }
+        ensure!(n == 0, "Video claim failed ({n})");
+        self.claimed = Some(p);
+        Ok(())
+    }
+
     fn release(&mut self) {
         if let Some(p) = self.claimed.take() {
             // SAFETY: release only the video interface claimed by this handle.
@@ -329,12 +357,36 @@ impl Transport for Phone<'_> {
                 p.output.into(),
                 data.as_ptr().cast_mut(),
                 data.len().try_into()?,
-                500,
+                1000,
             )
         };
         ensure!(n == data.len() as i32, "Video write failed ({n})");
         Ok(())
     }
+}
+
+// Do not scan with libusb while the original composite stack is being
+// torn down. Slot presence is only a timing hint; locate rechecks identity.
+fn settle_interface(serial: &str) {
+    let start = Instant::now();
+    let mut previous = None;
+    let mut since = start;
+    while start.elapsed() < Duration::from_secs(4) {
+        let slot = device::filter_slot(serial).ok();
+        if slot != previous {
+            previous = slot;
+            since = Instant::now();
+        }
+        if slot.is_some() && since.elapsed() >= Duration::from_millis(900) {
+            println!(
+                "Filter stable / 过滤接口稳定 {} ms",
+                start.elapsed().as_millis()
+            );
+            return;
+        }
+        sleep(Duration::from_millis(100));
+    }
+    println!("Filter status unknown / 未确认接口稳定，重新校验手机身份");
 }
 
 pub(super) fn capture(
@@ -358,8 +410,10 @@ pub(super) fn capture(
         "Keep unlocked and connected / 保持解锁和连接，若出现信任提示，请核对电脑后在手机上操作"
     );
     let activation = dev.switch(true);
+    settle_interface(serial);
     drop(dev);
-    let end = Instant::now() + Duration::from_secs(12);
+    let reopened = Instant::now();
+    let end = reopened + Duration::from_secs(12);
     let result = (|| {
         let mut last = String::from("waiting");
         while Instant::now() < end && !stop.load(Ordering::Acquire) {
@@ -378,13 +432,24 @@ pub(super) fn capture(
                 "FF/2A · config / 配置 {} · MI_{:02X} · IN {:02X} OUT {:02X}",
                 p.config, p.interface, p.input, p.output
             );
-            dev.set(p.config)?;
-            // SAFETY: this is the validated FF/2A interface in the selected configuration.
-            let n = unsafe { (api.claim)(dev.handle, p.interface.into()) };
-            ensure!(n == 0, "Video claim failed ({n})");
-            println!("Video claimed / 视频接口已打开，开始读取");
-            dev.claimed = Some(p);
             dev.activated = activation == 0;
+            let active = dev.active()?;
+            let step = config::open_step(
+                active,
+                old,
+                p.config,
+                reopened.elapsed() >= Duration::from_secs(3),
+            );
+            println!("Before claim / 打开前 active={active} action={step:?}");
+            if step == config::OpenStep::Wait {
+                last = format!("Active config / 当前配置 {active}");
+                continue;
+            }
+            if stop.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            dev.claim_video(p, step == config::OpenStep::Select, old)?;
+            println!("Video claimed / 视频接口已打开，开始读取");
             let result = play(&dev, tx, started, stop);
             if result.is_err() {
                 println!("Config after failure / 失败时配置 {:?}", dev.active());
@@ -408,6 +473,7 @@ pub(super) fn capture(
             }
         };
         dev.switch(false);
+        settle_interface(serial);
         drop(dev);
         // Give the Apple composite driver a chance to select its own
         // configuration before considering a manual selection.

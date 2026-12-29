@@ -109,9 +109,39 @@ pub(super) fn pipes(data: &[u8]) -> Result<Option<Pipes>> {
     Ok(Some(result))
 }
 
+// Never select an unrelated configuration or claim a video interface
+// while the device still reports the original configuration.
+#[derive(Debug, PartialEq)]
+pub(super) enum OpenStep {
+    Wait,
+    Claim,
+    Select,
+}
+
+pub(super) fn open_step(active: u8, original: u8, video: u8, settled: bool) -> OpenStep {
+    if active == video && video != 0 && video != original {
+        OpenStep::Claim
+    } else if active == original && original != 0 && video != 0 && original != video && settled {
+        OpenStep::Select
+    } else {
+        OpenStep::Wait
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wait_for_automatic_selection_and_preserve_unknown_configurations() {
+        use OpenStep::*;
+        assert_eq!(open_step(3, 3, 5, false), Wait);
+        assert_eq!(open_step(5, 3, 5, false), Claim);
+        assert_eq!(open_step(5, 3, 5, true), Claim);
+        assert_eq!(open_step(3, 3, 5, true), Select);
+        assert_eq!(open_step(4, 3, 5, true), Wait);
+        assert_eq!(open_step(0, 3, 5, true), Wait);
+        assert_eq!(open_step(3, 3, 3, true), Wait);
+    }
     #[test]
     fn interface_number_alone_does_not_prove_video() {
         let mut bytes = [
