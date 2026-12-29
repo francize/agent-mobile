@@ -63,8 +63,8 @@ internal sealed partial class Desktop {
             try {System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(Backend.Dir,"NOTICE.txt")){UseShellExecute=true});}
             catch(Exception e){MessageBox.Show(w,e.Message,"AgentMobile");}
         };
-        Label("ParentTrial","Try parent filter only · Experimental","仅用父驱动试投屏（实验）");
-        ButtonAction("ParentTrial","parent");
+        SetupComparison();
+        B("ParentTrial").Click+=delegate {if(phone!=null)Execute(phone.Filter=="absent"?"filter":"parent");};
         ButtonAction("Refresh","refresh");ButtonAction("Pad","pad");ButtonAction("Filter","filter");
         ButtonAction("Local","local");ButtonAction("Download","download");ButtonAction("Reveal","reveal");
         ButtonAction("Verify","verify");ButtonAction("Bind","bind");ButtonAction("UndoVideo","unbind");
@@ -99,7 +99,7 @@ internal sealed partial class Desktop {
     }
     void Render() {
         bool has=phone!=null, connected=has && phone.Trusted, ios18=has && phone.Is18;
-        bool prepared=has && phone.Ready, driver=ios18 && phone.Filter=="ready";
+        bool prepared=has && phone.Ready, driver=has && phone.Allowed && phone.Filter=="ready";
         string dash="—";
         Text("Signal",streaming?L("USB session","USB 会话"):has?L("USB connected","USB 已连接"):L("Waiting for USB","等待 USB 连接"));
         Find<System.Windows.Shapes.Ellipse>("Light").Fill=connected?Brushes.Aquamarine:Brushes.LightSteelBlue;
@@ -114,19 +114,30 @@ internal sealed partial class Desktop {
         Text("ImageDetail",has && phone.Is27?
             L("iOS 27 uses the five Cryptex files and requires Apple signing. Existing images are preserved.","iOS 27 使用五个 Cryptex 文件，需要苹果在线签名。保留已有镜像。"):
             L("iOS 18 can reuse the iPhone’s signature. Choose the folder with the manifest, disk image and trust cache.","iOS 18 优先使用手机已有签名。请选择包含清单、磁盘镜像和信任缓存的目录。"));
-        B("Refresh").IsEnabled=B("Manage").IsEnabled=!busy;
+        B("Compare").IsEnabled=B("Refresh").IsEnabled=B("Manage").IsEnabled=!busy;
         B("Local").IsEnabled=B("Download").IsEnabled=has && phone.CanMount;
         B("Reveal").IsEnabled=has && phone.Allowed && phone.Developer=="no";
-        B("Filter").IsEnabled=ios18 && connected && phone.Filter=="absent";
-        B("Bind").IsEnabled=B("UndoVideo").IsEnabled=driver && connected;
-        B("UndoFilter").IsEnabled=ios18 && connected;
-        B("Verify").IsEnabled=ios18;
-        Find<CheckBox>("Graceful").IsEnabled=driver && connected;
+        B("Filter").IsEnabled=has && phone.Allowed && phone.Filter=="absent";
+        B("Bind").IsEnabled=B("UndoVideo").IsEnabled=ios18 && driver && connected;
+        B("UndoFilter").IsEnabled=has && phone.Allowed;
+        B("Verify").IsEnabled=has && phone.Allowed;
+        Find<CheckBox>("Graceful").IsEnabled=ios18 && driver && connected;
         B("Alt").IsEnabled=streaming?!stopping:!busy && prepared && (ios18?phone.Screenshots:phone.Display);
-        B("ParentTrial").Visibility=driver && prepared && !streaming?Visibility.Visible:Visibility.Collapsed;
-        B("ParentTrial").IsEnabled=driver && prepared && !busy && !restart;
+        bool setupB=prepared && phone.Is27 && phone.Filter=="absent";
+        B("ParentTrial").Visibility=prepared && !streaming && (driver || phone.Is27)?Visibility.Visible:Visibility.Collapsed;
+        B("ParentTrial").IsEnabled=(driver || setupB) && prepared && !busy && !restart;
+        if(setupB)Label("ParentTrial","B   ·   Set up filter for Mirract-style test","B   ·   准备 Mirract 参考方案的父驱动");
+        else if(!driver)Label("ParentTrial","B   ·   Check filter in Manage","B   ·   请在设备管理中检查父驱动");
+        else Label("ParentTrial","B   ·   Mirract-style USB (experimental)","B   ·   Mirract 参考方案（实验）");
         B("Pad").IsEnabled=!busy && prepared;
         Label("Pad","Touch pad","仅触控板");
+        if(has && phone.Is27){
+            Text("DriverTitle",L("iOS 27  ·  B only","iOS 27  ·  仅 B 方案需要"));
+            Text("DriverDetail",L("A uses native video without a filter. B needs only the parent filter. No MI_02 binding.","A 使用原生画面，无需过滤驱动。B 只需父设备过滤驱动，不绑定 MI_02。"));
+        }else{
+            Text("DriverTitle",L("iOS 18  ·  QuickTime USB","iOS 18  ·  QuickTime USB"));
+            Text("DriverDetail",L("Both use a filter. Only A needs independent video. Remove the video binding before the filter.","两种方案都需要父驱动，仅 A 需独立视频。撤销时先撤销视频绑定。"));
+        }
         if(streaming)Label("Alt","Retry touch","重试触控");
         else if(has && phone.Is27)Label("Alt","Try GPU","尝试硬解");
         else Label("Alt","Compatibility","兼容投屏");
@@ -154,13 +165,13 @@ internal sealed partial class Desktop {
             case "reveal":Header(L("Enable Developer Mode","开启开发者模式"),L("Open Settings → Privacy & Security on the iPhone. Enable Developer Mode, then restart and confirm.","在手机的「设置 → 隐私与安全性」中开启开发者模式，重启后确认。"),L("Show option on iPhone","在手机上显示开关"));break;
             case "mount":Header(L("Prepare touch control","准备触控服务"),L("Install the developer image from a local folder or confirm a download.","从本地目录挂载开发者镜像，或确认后下载。已有镜像会保留。"),L("Set up developer image","准备开发者镜像"));break;
             case "filter":Header(L("Set up fast mirroring","准备流畅投屏"),L("QuickTime needs a USB filter. Compatibility mode uses screenshots without changing drivers.","QuickTime 需要准备 USB 驱动。也可直接使用兼容投屏，无需改动驱动。"),L("Set up USB","配置 USB 驱动"));break;
-            case "bind":Header(L("Prepare video interface","准备独立视频接口"),L("Bind Windows WinUSB to the video interface. Keep sync and other previews closed.","可以先试下方的父驱动投屏。若反控不可用，再为独立视频配置 WinUSB。"),L("Set up video","配置独立视频"));break;
+            case "bind":Header(L("Prepare video interface","准备独立视频接口"),L("Bind Windows WinUSB to the video interface. Keep sync and other previews closed.","A 需要为独立视频配置 WinUSB，也可先试下方的 B 方案。"),L("Set up video","配置独立视频"));break;
             case "pad":Header(L("Touch control ready","触控已就绪"),L("No display service was detected. You can still use the touch pad.","未找到画面服务，可先用触控板操作手机。"),L("Open touch pad","打开触控板"));break;
             case "display":case "quicktime":case "compat":
                 Header(L("Ready to mirror","准备就绪"),Next=="quicktime"?L("QuickTime video and touch. Pause sync before starting. USB will reconnect briefly.","独立视频与触控已选定。请先暂停同步，开始和结束时 USB 会短暂重连。"):
                     Next=="display"?L("Using the native display stream with CPU decoding. The camera pauses during mirroring.","使用原生视频流和 CPU 解码。投屏期间手机相机会暂停。"):
                     L("Using screenshots. Refresh rate varies. Check USB in Manage.","使用连续截图，刷新率有限。可在设备管理中检查驱动。"),
-                    L("Start mirroring","开始投屏"));break;
+                    Next=="compat"?L("Start mirroring","开始投屏"):L("A   ·   AgentMobile","A   ·   AgentMobile 自有方案"));break;
             default:
                 if(has)Header(L("Check connection","检查连接"),L("Keep your iPhone unlocked. Check Developer Mode and the developer image.","请保持解锁，检查开发者模式和镜像状态。"),refresh);
                 else Header(L("Connect your iPhone","连接你的 iPhone"),empty.Length>0?empty:

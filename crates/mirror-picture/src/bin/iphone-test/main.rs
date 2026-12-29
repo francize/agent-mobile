@@ -1,6 +1,8 @@
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
+mod metrics;
+#[cfg(windows)]
 mod preview;
 #[cfg(any(test, windows))]
 mod qt;

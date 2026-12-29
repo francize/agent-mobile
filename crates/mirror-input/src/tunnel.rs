@@ -392,15 +392,51 @@ pub(crate) fn find_image(entries: &[plist::Value]) -> DeveloperImage {
     }
 }
 
+// The Windows preview uses one worker per run. No device or input data
+// crosses this hook, only the phase and the local write result.
+type Observer = fn(crate::TouchPhase, Duration, bool);
+static HID_OBSERVER: std::sync::OnceLock<Observer> = std::sync::OnceLock::new();
+pub fn observe_hid_writes(observer: Observer) {
+    let _ = HID_OBSERVER.set(observer);
+}
+
+impl Tunnel {
+    async fn measured_send(
+        &mut self,
+        event: FingerEvent,
+        stamp: u64,
+        phase: crate::TouchPhase,
+    ) -> Result<(), String> {
+        let Some(report) = HID_OBSERVER.get() else {
+            return self.link.send(event, stamp).await;
+        };
+        let start = Instant::now();
+        let result = self.link.send(event, stamp).await;
+        report(phase, start.elapsed(), result.is_ok());
+        result
+    }
+}
+
 impl Phone for Tunnel {
     async fn touch(&mut self, contact: bool, point: PanelPoint, stamp: u64) -> Result<(), String> {
         let event = self.finger.next(contact, point);
-        self.link.send(event, stamp).await
+        self.measured_send(
+            event,
+            stamp,
+            if contact {
+                crate::TouchPhase::Move
+            } else {
+                crate::TouchPhase::Up
+            },
+        )
+        .await
     }
 
     async fn down(&mut self, point: PanelPoint, stamp: u64, aim: Aim) -> Result<bool, String> {
         let event = self.finger.down(point, aim.home);
-        self.link.send(event, stamp).await.map(|()| true)
+        self.measured_send(event, stamp, crate::TouchPhase::Down)
+            .await
+            .map(|()| true)
     }
 
     async fn key(&mut self, usage: u16, down: bool) -> Result<(), String> {

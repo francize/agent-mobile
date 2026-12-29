@@ -100,6 +100,7 @@ impl Window {
     }
 
     pub fn poll(&mut self, input: &InputHandle, frame: Option<&Bitmap>, mut paint: bool) -> bool {
+        let new_picture = paint;
         // SAFETY: all window operations run on its creating thread. GDI copies pixels synchronously.
         unsafe {
             let mut msg = MSG::default();
@@ -136,13 +137,16 @@ impl Window {
                             input.set_frame(fw as u32, fh as u32);
                             SetCapture(self.hwnd);
                             self.held = Some(point);
+                            crate::metrics::input(Down);
                             input.touch(Down, x, y);
                         }
                         WM_MOUSEMOVE if self.held.is_some() => {
                             self.held = Some(point);
+                            crate::metrics::input(Move);
                             input.touch(Move, point.0, point.1);
                         }
                         WM_LBUTTONUP if self.held.take().is_some() => {
+                            crate::metrics::input(Up);
                             input.touch(Up, point.0, point.1);
                             ReleaseCapture();
                         }
@@ -159,6 +163,7 @@ impl Window {
             if GetCapture() != self.hwnd
                 && let Some((x, y)) = self.held.take()
             {
+                crate::metrics::input(Up);
                 input.touch(Up, x, y)
             }
             if paint && let Some(f) = frame {
@@ -180,7 +185,8 @@ impl Window {
                 } else {
                     SetStretchBltMode(dc, COLORONCOLOR);
                 }
-                StretchDIBits(
+                let start = std::time::Instant::now();
+                let lines = StretchDIBits(
                     dc,
                     left,
                     top,
@@ -196,6 +202,9 @@ impl Window {
                     SRCCOPY,
                 );
                 ReleaseDC(self.hwnd, dc);
+                if new_picture {
+                    crate::metrics::paint(fw, fh, dw, dh, start.elapsed(), lines > 0);
+                }
             }
             true
         }

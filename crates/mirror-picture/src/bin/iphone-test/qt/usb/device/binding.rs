@@ -41,7 +41,16 @@ fn one(path: &str, key: &str) -> Result<String> {
 }
 
 fn target() -> Result<(String, String)> {
-    let parent = one(JOURNAL, "Parent")?;
+    let extra = format!(r"{JOURNAL}\ComparisonPhone");
+    let parent = if values(JOURNAL, "Platform") == ["27"] {
+        ensure!(
+            values(&extra, "Platform") == ["18"],
+            "Missing iOS 18 snapshot"
+        );
+        one(&extra, "Parent")?
+    } else {
+        one(JOURNAL, "Parent")?
+    };
     let serial = parent.rsplit_once('\\').context("Invalid snapshot")?.1;
     ensure!(
         crate::qt::identity::canonical(serial.as_bytes()).is_some()

@@ -488,6 +488,10 @@ pub(super) fn capture(
             if stop.load(Ordering::Acquire) {
                 return Ok(());
             }
+            println!(
+                "@usb_config|{active}|{}|{}|{}|{}",
+                p.config, p.interface, p.input, p.output
+            );
             if matches!(action, Action::Hold | Action::Independent | Action::Parent) {
                 ensure!(
                     active == 5 && p.config == 5 && p.interface == 2,

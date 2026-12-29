@@ -64,7 +64,10 @@ fn listen() {
                 break;
             }
             match s.trim() {
-                "stop" => break,
+                "stop" => {
+                    println!("@stop");
+                    break;
+                }
                 "retry" => RETRY.store(true, Ordering::Release),
                 _ => {}
             }
@@ -117,7 +120,7 @@ async fn scan(ids: &[String]) -> Result<()> {
     };
     let s = mirror_input::inspect_iphone(id).await?;
     let phone = s.phone;
-    let filter = if phone.os_version.starts_with("18.") {
+    let filter = if phone.os_version.starts_with("18.") || phone.os_version.starts_with("27.") {
         qt::filter_status(id)
     } else {
         "na"
@@ -217,7 +220,10 @@ pub async fn run(args: &[OsString]) -> Result<()> {
     }
     let mode = match cmd {
         "quicktime" => "17",
-        "parent" => "18",
+        "parent" => {
+            GRACEFUL.store(true, Ordering::Release);
+            "18"
+        }
         "quicktime-graceful" => {
             GRACEFUL.store(true, Ordering::Release);
             "17"
@@ -228,6 +234,11 @@ pub async fn run(args: &[OsString]) -> Result<()> {
         "compat" => "5",
         _ => bail!("Unknown action"),
     };
+    let _samples = matches!(
+        cmd,
+        "quicktime" | "display" | "parent" | "quicktime-graceful"
+    )
+    .then(crate::metrics::start);
     preview::run(mode).await
 }
 

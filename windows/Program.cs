@@ -8,7 +8,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 [assembly:System.Reflection.AssemblyTitle("AgentMobile")]
-[assembly:System.Reflection.AssemblyVersion("0.10.0.0")]
+[assembly:System.Reflection.AssemblyVersion("0.11.0.0")]
 
 internal sealed partial class Desktop {
     [STAThread]
@@ -57,6 +57,33 @@ internal sealed partial class Desktop {
         Assert(p.Next=="display","iOS 27");
         p.Display=false;Assert(p.Next=="pad","no display");
         Assert(Backend.Quote(@"C:\USB test\镜像\")=="\"C:\\USB test\\镜像\\.\"","folder quoting");
+        Comparison.Folder=Path.Combine(Environment.CurrentDirectory,"comparison-fixture");
+        Assert(Comparison.Fields.Split(',').Length==38,"sample shape");
+        foreach(string ver in new[]{"18.7.8","27.3"}){
+            foreach(bool b in new[]{false,true}){
+                var fixture=Phone.Parse(row);fixture.Version=ver;
+                var test=new Comparison(fixture,b?"parent":fixture.Is18?"quicktime":"display");
+                test.Begin();
+                test.Line("@phone|"+fixture.Key,null);
+                test.Line("Error / private string C:\\hidden",null);
+                test.Line("@sample|1,private",null);
+                test.Line("@sample|"+String.Join(",",new string('1',38).ToCharArray()),null);
+                test.Line("Touch ready / 触控已连接",null);
+                test.Line("Touch / 触控: Locked private",null);
+                if(b){test.Line("Rust USBMux FF/FE",null);test.Line("@mux_claim|-22",null);}
+                test.End(new Result{Code=b?1:0});test.After(fixture,false);
+                Assert(!test.Failed && test.Completed,"trace persistence");
+            }
+        }
+        var logs=Comparison.Files();
+        Assert(logs.Length==4,"four comparison groups");
+        Comparison.Annotate(logs[0],1,2,1);
+        Comparison.Export("compare.csv");
+        string csv=File.ReadAllText("compare.csv");
+        Assert(csv.Contains("feedback,1/2/1") && csv.Contains("sample,") && csv.Contains("same_ready") &&
+            csv.Contains("touch_failed,Locked") && csv.Contains("session_failed") && csv.Contains("rust_handshake") &&
+            csv.Contains("independent_17") && csv.Contains("display_cpu") && csv.Contains("parent_graceful") &&
+            !csv.Contains("private") && !csv.Contains("hidden") && !csv.Contains(new string('a',64)),"export privacy and events");
         int ticks=0;
         app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
         foreach(bool zh in new[]{true,false}){
@@ -69,9 +96,13 @@ internal sealed partial class Desktop {
             string locale=zh?"zh":"en";
             Assert(shell.B("ParentTrial").IsEnabled && shell.Next=="quicktime","parent opt-in and independent default");
             shell.Snapshot(locale+"-ready");
+            shell.Reports(true);shell.ListRuns(logs);shell.Snapshot(locale+"-compare");shell.Reports(false);
             shell.Tools(true);shell.Snapshot(locale+"-tools");shell.Tools(false);
             shell.SetPhone(row.Replace("18.7.8","27.3").Replace("true|false|true","true|true|true"));shell.Render();
-            Assert(!shell.B("ParentTrial").IsEnabled,"no parent on iOS 27");
+            Assert(shell.B("ParentTrial").IsEnabled && shell.Next=="display","iOS 27 independent comparison choice");
+            shell.phone.Filter="absent";shell.Render();
+            Assert(shell.B("ParentTrial").IsEnabled && !shell.B("Bind").IsEnabled && shell.Next=="display","B setup does not change A");
+            shell.phone.Filter="ready";shell.Render();
             shell.Snapshot(locale+"-display");
             shell.SetPhone(row);
             shell.restart=true;shell.Render();
@@ -114,7 +145,7 @@ internal sealed partial class Desktop {
             shell.busy=false;shell.w.Close();
         }
         Assert(ticks>=4,"Dispatcher stalled");
-        File.WriteAllText("Smoke.txt","PASS · routes, setup guards, localization, metrics, WPF layout and dispatcher ticks "+ticks);
+        File.WriteAllText("Smoke.txt","PASS · A/B CSV, privacy, routes, setup guards, localization, metrics, WPF layout and dispatcher ticks "+ticks);
         return 0;
     }
 }

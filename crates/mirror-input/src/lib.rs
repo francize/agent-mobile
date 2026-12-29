@@ -51,6 +51,7 @@ pub use report::{UsbStatus, connected_iphones, inspect_iphone, probe_report};
 pub use session::{ControlEvent, ControlSession, InputHandle};
 pub use sim::{SimOptions, SimPhone};
 pub use tree::*;
+pub use tunnel::observe_hid_writes;
 pub use types::*;
 pub use unsupported::Unsupported;
 pub use watch::DeviceWatcher;

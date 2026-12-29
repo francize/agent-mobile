@@ -19,8 +19,10 @@ struct Video(SyncSender<Vec<u8>>);
 
 impl io::Write for Video {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        crate::metrics::packet(data.len());
         self.0.try_send(data.to_vec()).map_err(|err| match err {
             TrySendError::Full(_) => {
+                crate::metrics::queue_full();
                 eprintln!("Queue full, requesting key frame / 队列已满，正在请求关键帧");
                 io::Error::from(io::ErrorKind::WouldBlock)
             }
@@ -100,13 +102,16 @@ fn decode(
     } else {
         Decoder::new()?
     };
+    println!("@decoder|{}", if gpu { "gpu_request" } else { "cpu" });
     let mut last = Instant::now();
     let mut count = 0;
     let mut total = Duration::ZERO;
     while let Ok(packet) = packets.recv_timeout(Duration::from_secs(1800)) {
         let start = Instant::now();
         let pictures = decoder.decode(&packet)?;
-        total += start.elapsed();
+        let elapsed = start.elapsed();
+        total += elapsed;
+        crate::metrics::decode(elapsed, pictures.len());
         for frame in pictures {
             count += 1;
             if count == 1 || last.elapsed().as_secs() >= 2 {
@@ -167,6 +172,9 @@ pub async fn run(mode: &str) -> Result<()> {
         return super::qt::run(tx, view, mode).await;
     }
     preview_iphone((!pad).then_some(Video(tx)), async move |phone| {
+        if !pad {
+            println!("@video_display");
+        }
         window(phone, pad, view).await
     })
     .await
@@ -206,6 +214,7 @@ pub(super) async fn controlled_window(
     super::desktop::check(&phone.id)?;
     println!("{} · iOS {}", phone.model, phone.os_version);
     let connect = || {
+        println!("@touch_connect");
         let (events, status) = mpsc::unbounded_channel();
         let control = match &direct {
             Some(c) => c.open(events),
@@ -248,6 +257,7 @@ pub(super) async fn controlled_window(
             state = TouchState::Offline;
         }
         if state == TouchState::Offline && previous != state {
+            println!("@touch_offline");
             drop(control.take());
             status.close();
             window.touch_status(false, false);
@@ -260,6 +270,7 @@ pub(super) async fn controlled_window(
             }
         }
         if state.retry(std::mem::take(&mut window.retry)) {
+            println!("@touch_retry");
             (control, status, input) = connect();
             window.touch_status(false, true);
             state = TouchState::Starting(Instant::now());
@@ -283,8 +294,12 @@ pub(super) async fn controlled_window(
         }
         sleep(Duration::from_millis(4)).await;
     };
+    println!("@preview_end");
     if let Some(control) = control {
-        let _ = timeout(Duration::from_secs(3), control.close()).await;
+        let closed = timeout(Duration::from_secs(3), control.close())
+            .await
+            .is_ok();
+        println!("@touch_release|{closed}");
     }
     result
 }

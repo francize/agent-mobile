@@ -156,8 +156,8 @@ pub(crate) async fn run(
     crate::desktop::check(&phone.id)?;
     if action == filter::Action::Independent || parent {
         ensure!(
-            phone.os_version.starts_with("18."),
-            "Only iOS 18 / 仅适用 iOS 18"
+            phone.os_version.starts_with("18.") || (parent && phone.os_version.starts_with("27.")),
+            "Unsupported QuickTime route / 当前系统不支持此投屏方案"
         );
         ensure!(
             mirror_input::usb_touch_state(&phone.id).await?,
@@ -429,6 +429,7 @@ fn play(
                 break;
             }
         }
+        println!("@release|{}|{expected}", session.releases);
         if graceful {
             println!(
                 "Release count / 收到释放确认 {}/{expected}",
@@ -511,6 +512,8 @@ fn stream(
                 Ok(())
             },
             |mut picture| {
+                crate::metrics::packet(picture.len());
+                let mut blocked = false;
                 let deadline = Instant::now() + Duration::from_millis(500);
                 // The phone is pull-driven. Delay the next read instead of losing references.
                 while !stop.load(Ordering::Acquire) {
@@ -518,6 +521,10 @@ fn stream(
                         Ok(()) => break,
                         Err(TrySendError::Full(data)) => {
                             ensure!(Instant::now() < deadline, "Decoder stalled / 解码器阻塞");
+                            if !blocked {
+                                crate::metrics::queue_full();
+                                blocked = true;
+                            }
                             picture = data;
                             sleep(Duration::from_millis(1));
                         }

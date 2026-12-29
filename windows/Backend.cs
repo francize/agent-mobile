@@ -55,6 +55,7 @@ internal sealed class Backend {
     static readonly string Worker=Path.Combine(Dir,"runtime","AgentMobile.Usb.exe");
     static readonly string Self=Assembly.GetExecutingAssembly().Location;
     readonly object gate=new object();
+    internal Comparison Trial;
     Process running;
     bool stop;
 
@@ -102,6 +103,14 @@ internal sealed class Backend {
     }
 
     internal Result Run(string args,int seconds,Action<string> update=null,Action<bool> hold=null) {
+        if(Trial!=null)Trial.Begin();
+        try{
+            var result=ExecuteJob(args,seconds,update,hold);
+            if(Trial!=null)Trial.End(result);
+            return result;
+        } catch(Exception e){if(Trial!=null)Trial.Abort(e is TimeoutException);throw;}
+    }
+    Result ExecuteJob(string args,int seconds,Action<string> update,Action<bool> hold) {
         var r=new Result();
         var info=new ProcessStartInfo(Worker,"--desktop "+args) {
             UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(Worker),
@@ -113,7 +122,10 @@ internal sealed class Backend {
             // Read both pipes even when the diagnostics panel is closed.
             object events=new object();
             DataReceivedEventHandler receive=delegate(object sender,DataReceivedEventArgs e) {
-                lock(events)Read(p,r,e.Data,update,hold);
+                lock(events){
+                    if(Trial!=null)Trial.Line(e.Data,p);
+                    Read(p,r,e.Data,update,hold);
+                }
             };
             p.OutputDataReceived+=receive;
             p.ErrorDataReceived+=receive;
@@ -124,6 +136,7 @@ internal sealed class Backend {
                 if(!p.WaitForExit(seconds*1000)) {
                     Send("stop");
                     if(!p.WaitForExit(90000))p.Kill();
+                    if(p.WaitForExit(3000))p.WaitForExit();
                     throw new TimeoutException("USB timeout. Check the connection. / USB 操作超时，请检查连接。");
                 }
                 p.WaitForExit(); // Finish draining both redirected streams.
@@ -151,7 +164,61 @@ internal sealed class Backend {
 // Share the signed-file checks, scoped snapshot and rollback code with the
 // standalone filter manager. The desktop never runs its console menu.
 internal static partial class Setup {
-    internal static void VerifyDesktop(){Verify();}
+    // Keep the original setup journal intact. One additional iPhone may share
+    // the verified service. Removing that phone never removes the service.
+    const string Extra=Journal+@"\ComparisonPhone";
+    static bool Secondary(string id){return ValidId(id) && Same(Value(Extra,"Parent") as string,id);}
+    static void CheckOwner(){
+        string owner=Value(Journal,"Parent") as string;
+        string service=Services+"libusb0";
+        Require(ValidId(owner) && Same(Value(Journal,"Version") as string,SysHash) &&
+            Created("ServiceCreated") && Created("FileCreated") &&
+            Ours(Filters(Devices+owner,"UpperFilters")) &&
+            Same(Value(service,"DisplayName") as string,Title) && Same(Value(service,"ImagePath") as string,Driver) &&
+            Convert.ToInt32(Value(service,"Type"))==1 && Digest(File.ReadAllBytes(Sys))==SysHash,
+            "Original setup changed / 原驱动记录或服务已变化");
+        CheckFiles();
+    }
+    internal static void VerifyDesktop(){
+        string id=Target();
+        if(!Secondary(id)){Verify();return;}
+        CheckOwner();
+        Require(Same(id,Target()) && Ours(Filters(Devices+id,"UpperFilters")) && Running(),
+            "Filter not active / 过滤器未加载");
+    }
+    static void DetachExtra(string id){
+        Require(Secondary(id) && Same(Value(Extra,"Version") as string,SysHash) && Same(Target(),id),
+            "Check second phone / 请核对第二部手机");
+        var upper=Filters(Devices+id,"UpperFilters");
+        if(Ours(upper)){Change(id,false);Restart(id,"Verify");}
+        else Require(upper.Length==0,"Changed filter / 过滤器已变化");
+        LM.DeleteSubKey(Extra);
+    }
+    static void AttachExtra(string id,bool is27){
+        CheckOwner();
+        Require(!Exists(Extra) && !Same(Value(Journal,"Parent") as string,id) &&
+            (is27 || Same(Value(Journal,"Platform") as string,"27")),
+            "Check existing setup / 请先核对已有设备的绑定");
+        Require(Filters(Devices+id,"UpperFilters").Length==0 && Same(Target(),id),
+            "Phone changed or already filtered / 设备变化或已绑定");
+        using(var k=LM.CreateSubKey(Extra)){
+            k.SetValue("Parent",id);k.SetValue("Version",SysHash);k.SetValue("Platform",is27?"27":"18");
+            k.SetValue("OriginalUpper",new string[0],RegistryValueKind.MultiString);k.Flush();
+        }
+        try{
+            Require(Same(Target(),id),"Phone changed / 手机已变化");
+            Change(id,true);
+            Restart(id,"Verify");
+            for(int i=0;i<15;i++){
+                Thread.Sleep(1000);
+                try{if(Same(Target(),id) && Running() && Ours(Filters(Devices+id,"UpperFilters")))return;}
+                catch(InvalidOperationException){}
+            }
+            throw new InvalidOperationException("Verify after reconnect / 请重新连接后验证");
+        }catch(PendingRestart){throw;}catch{
+            DetachExtra(id);throw;
+        }
+    }
     // Configuration 3 hides the video interface. A missing service is only
     // an onboarding hint. Always inspect the live, matched child before UAC.
     internal static bool VideoSetupNeeded(){
@@ -173,9 +240,25 @@ internal static partial class Setup {
                 try {
                     string id=Target();
                     Require(Token(id)==expected,"Phone changed / 手机已变化");
-                    if(action=="filter")Install(id);
+                    if(action=="filter" || action=="filter27"){
+                        bool newer=action=="filter27";
+                        if(Exists(Journal))AttachExtra(id,newer);
+                        else {
+                            try{Install(id);}
+                            finally{
+                                if(Same(Value(Journal,"Parent") as string,id)){
+                                    using(var k=LM.OpenSubKey(Journal,true))k.SetValue("Platform",newer?"27":"18");
+                                }
+                            }
+                        }
+                    }
                     else {
-                        Require(action=="rollback" && Same(Value(Journal,"Parent") as string,id),"Snapshot mismatch / 设备与快照不符");
+                        bool second=Secondary(id);
+                        Require(action=="rollback" && (second || Same(Value(Journal,"Parent") as string,id)),"Snapshot mismatch / 设备与快照不符");
+                        Require(second || !Exists(Extra),"Remove second phone first / 请先接回第二部手机并撤销其父驱动绑定");
+                        if(second && Same(Value(Extra,"Platform") as string,"27")){
+                            DetachExtra(id);return 0;
+                        }
                         // A video child may be absent while the phone is in configuration 3.
                         string path=Devices+@"USB\VID_05AC&PID_12A8&MI_02";
                         if(Exists(path))foreach(string node in Keys(path)) {
@@ -183,7 +266,7 @@ internal static partial class Setup {
                             Require(!guids.Any(x=>Same(x,"{F87B3460-3E70-48B9-96EB-4C41906547CA}")),
                                 "Remove the video binding first / 请先撤销独立视频绑定");
                         }
-                        Restore();
+                        if(second)DetachExtra(id);else Restore();
                     }
                 } finally {gate.ReleaseMutex();}
             }

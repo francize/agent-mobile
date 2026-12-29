@@ -14,11 +14,13 @@ pub(super) async fn run() -> Result<()> {
     let mut count = 0u64;
     mirror_input::preview_screenshots(
         async move |image, capture| {
+            crate::metrics::packet(image.len());
             let decoding = Instant::now();
             let frame = tokio::task::spawn_blocking(move || decode(&image))
                 .await?
                 .context("Windows image decode / Windows 图片解码失败")?;
             let decoded = decoding.elapsed();
+            crate::metrics::decode(decoded,1);
             count += 1;
             if count == 1 {
                 println!("{}x{} · First picture / 首帧", frame.width, frame.height);

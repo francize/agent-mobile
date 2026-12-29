@@ -121,7 +121,9 @@ impl Bulk for Output {
 }
 
 fn serve(serial: &str, video: Pipes, runner: Runner, done: impl Fn() -> bool) -> Result<()> {
+    println!("@mux_exclusive");
     let _exclusive = device::exclusive_mux(serial)?;
+    println!("@mux_open");
     let api = Api::open_module(false)?;
     let mut node = api::Node::direct(device::filter_slot(serial)?);
     // SAFETY: use a private stable node, kept in Phone until usb_close.
@@ -155,6 +157,7 @@ fn serve(serial: &str, video: Pipes, runner: Runner, done: impl Fn() -> bool) ->
     }
     // SAFETY: exclusive management child, independently verified active parent.
     let claim = unsafe { (api.claim)(handle, pipes.interface.into()) };
+    println!("@mux_claim|{claim}");
     ensure!(claim == 0, "USBMux claim {claim}");
     dev.claimed = Some(pipes);
     ensure!(dev.active()? == 5, "USBMux configuration changed");

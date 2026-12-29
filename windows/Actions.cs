@@ -22,12 +22,12 @@ internal sealed partial class Desktop {
             L("Check Apple Devices, unlock your iPhone and reconnect USB.","请检查 Apple Devices，解锁手机后重新连接数据线。");
     }
     async void Poll() {
-        if(busy || polling || closing || Find<Border>("ToolsPanel").IsVisible)return;
+        if(busy || polling || closing || Find<Border>("ComparePanel").IsVisible || Find<Border>("ToolsPanel").IsVisible)return;
         polling=true;
         int token=generation;
         try {
             var r=await Task.Run(()=>new Backend().Run("list",9));
-            if(!closing && !busy && token==generation && r.Record!="@list|"+lastKey &&
+            if(!closing && !busy && !Find<Border>("ComparePanel").IsVisible && token==generation && r.Record!="@list|"+lastKey &&
                (r.Record!="" || lastKey!=""))Execute("refresh");
         } catch { /* Start-up and manual refresh report missing files. */ }
         finally{polling=false;}
@@ -72,7 +72,7 @@ internal sealed partial class Desktop {
         }
     }
     async Task<Result> Job(string args,int seconds,Action<bool> hold=null) {
-        var backend=new Backend();
+        var backend=new Backend{Trial=trial};
         active=backend;
         Action<string> events=delegate(string line){
             w.Dispatcher.BeginInvoke(new Action(delegate{if(active==backend && !closing)Event(line);}));
@@ -158,27 +158,28 @@ internal sealed partial class Desktop {
             case "filter":case "rollback":
                 bool install=action=="filter";
                 if(!Confirm(install?"Install the signed libusb0 system driver and attach the filter to this iPhone only? Pause sync. USB will reconnect and Windows may require a restart.":
-                    "Remove this app’s filter and its system service? Remove video binding first. Pause sync. USB may disconnect.",
+                    "Remove this phone’s filter? Detach the second phone first. Removing the last binding removes the app’s service. Pause sync. USB may disconnect.",
                     install?"安装签名的 libusb0 系统驱动并仅为当前手机绑定过滤器？请先暂停同步。USB 将重连，可能需要重启 Windows。":
                     "撤销此手机过滤驱动及本工具创建的系统服务？请先撤销独立视频绑定，暂停同步。USB 可能断开。"))return "";
                 Status(L("Check the Windows administrator prompt…","请核对 Windows 管理员权限提示…"));
-                int rc=await Task.Run(()=>Backend.Elevate(action,phone));
-                if(rc==0 && install)needsVideo=true;
+                int rc=await Task.Run(()=>Backend.Elevate(install && phone.Is27?"filter27":action,phone));
+                if(rc==0 && install && phone.Is18)needsVideo=true;
                 return DriverResult(rc);
             case "bind":case "unbind":return await VideoSetup(action=="unbind");
         }
         if(action=="parent" && !Confirm("Pause sync. USB will reconnect. Try parent video without using or changing the MI_02 driver? If Apple communication fails, try Rust USBMux for this trusted phone.",
-            "请先暂停同步。USB 将重连。仅用父驱动传输视频，不使用或更改 MI_02 驱动。若苹果通信失效，将尝试用 Rust USBMux 连接这部已信任的手机。继续吗？"))return "";
+            "请先暂停同步。B 通过父驱动传输视频，不更改 MI_02 驱动。USB 将重连，苹果通信失效时会尝试 Rust USBMux，退出优先等待自然恢复。继续吗？"))return "";
         streaming=true;stopping=false;metrics=fps="";
         route=action=="parent"?L("Parent filter","父驱动视频"):action=="quicktime"?"QuickTime USB":action=="pad"?L("Touch pad","触控板"):action=="compat"?L("Screenshots","连续截图"):
                 action=="gpu"?"Display · GPU":"Display · CPU";
         Status(L("Starting ","正在启动 ")+route+"…");Render();
         if(action=="quicktime" && Find<CheckBox>("Graceful").IsChecked==true)
             action="quicktime-graceful";
+        if(Comparison.Plan(phone,action)!=null)trial=new Comparison(phone,action);
         var result=await Job(action+" "+phone.Key,1950);
         if(result.Offline)Check(result);
         if(result.ParentBlocked)return L("Check trust and unlock the original phone first.","请核对信任状态并解锁原手机。");
-        if(result.ParentFailed)return L("Touch unavailable. Use the main button for independent video (mode 17).","备用反控未连接。请用主按钮配置或启动独立视频（模式 17）。");
+        if(result.ParentFailed)return L("Touch unavailable. Use route A.","备用反控未连接，请返回 A 方案。");
         if(result.NeedVideo) {
             needsVideo=true;
             return L("Video interface unavailable. Check video setup or use Compatibility.","独立视频接口不可用，请配置视频接口或使用兼容投屏。");
@@ -188,22 +189,29 @@ internal sealed partial class Desktop {
     }
     async void Execute(string action) {
         if(busy || closing)return;
-        busy=true;generation++;timer.Stop();Tools(false);Render();
+        busy=true;trial=null;generation++;timer.Stop();Tools(false);Render();
         string outcome="";
         try {
             Status(L("Checking device…","正在检查设备…"));
             outcome=await Perform(action);
         } catch(Exception e){outcome=e.Message;}
+        bool scanned=false;
         try {
             streaming=false;stopping=false;Render();
             if(!closing && !Find<Border>("ToolsPanel").IsVisible){
                 if(outcome.Length>0)Status(outcome);
                 try {
-                    if(!restart)await Scan();
+                    if(!restart){await Scan();scanned=true;}
                     if(outcome=="")Status(phone==null?empty.Length>0?empty:L("Waiting for an iPhone…","正在等待 iPhone…"):L("Device check complete.","设备检查完成。"));
                 }catch(Exception e){SetPhone("");Status(outcome.Length>0?outcome+"  "+e.Message:e.Message);}
             }
         } finally {
+            if(trial!=null){
+                var t=trial;trial=null;
+                var current=scanned?phone:null;
+                await Task.Run(()=>t.After(current,closing));
+                if(t.Failed)Status(L("Recording failed. Check local disk space.","对比日志写入失败，请检查本地磁盘空间。"));
+            }
             busy=false;
             if(closing)w.Close();
             else {Render();if(!restart)timer.Start();}
