@@ -22,6 +22,13 @@ jobs:
           name: iphone-test-win-x64
           path: target/release/iphone-test.exe
           if-no-files-found: error
+      - name: Build the Windows desktop and exercise its simulated UI
+        run: ./windows/build.ps1 -Worker target/release/iphone-test.exe -Smoke
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AgentMobile-win-x64
+          path: dist/AgentMobile/
+          if-no-files-found: error
       - run: Install-WindowsFeature Server-Media-Foundation
       - run: cargo clippy --locked -p mirror-picture --all-targets -- -D warnings
       # Keep independent MF scenarios isolated. The concurrency test itself
@@ -56,4 +63,11 @@ jobs:
         with:
           name: iphone-filter-manager-x64
           path: FilterManager.exe
+          if-no-files-found: error
+      - name: Test desktop before the Rust build finishes (fixture, never run as USB worker)
+        run: ./windows/build.ps1 -Worker ./FilterManager.exe -Smoke
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-layout
+          path: dist/ui-test/
           if-no-files-found: error

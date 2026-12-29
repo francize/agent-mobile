@@ -13,7 +13,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.Win32;
 
-internal static class Setup {
+internal static partial class Setup {
     const string Parent = @"USB\VID_05AC&PID_12A8\";
     const string Devices = @"SYSTEM\CurrentControlSet\Enum\";
     const string Services = @"SYSTEM\CurrentControlSet\Services\";
@@ -22,7 +22,11 @@ internal static class Setup {
     const string Title = "AgentMobile USB v7 - libusb0 1.4.0.2";
     const string SysHash = "cda0070fe4f7c5de5d3bb06fa6d7e29e6f6740c0f2fa319fb5c1af235d78d616";
     const string DllHash = "0cd18719d5701e9cc642fc93a83f13830931d6f29f664fedbdf212bcb7c349bd";
+#if DESKTOP
+    static readonly string Home = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runtime");
+#else
     static readonly string Home = AppDomain.CurrentDomain.BaseDirectory;
+#endif
     static readonly string SystemDir = Environment.SystemDirectory;
     static readonly string Sys = Path.Combine(SystemDir, @"drivers\libusb0.sys");
     static readonly RegistryKey LM = Registry.LocalMachine;
