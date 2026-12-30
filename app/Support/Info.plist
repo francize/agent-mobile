@@ -36,7 +36,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>MIT License. Copyright (c) 2026 agent-mobile contributors.</string>
+	<string>AGPL-3.0-only. Copyright (c) 2026 agent-mobile contributors.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>macOS treats the screen of a USB iPhone as a camera. AgentMobile uses this access only to show that screen. It never uses the camera of your Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>

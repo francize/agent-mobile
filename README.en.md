@@ -133,4 +133,7 @@ If it does not install, restart the iPhone and try again. If it still fails, [`p
 
 In Chinese: [architecture](docs/architecture.md) · [interaction design](docs/design.md) · [protocol](docs/protocol.md) · [outside agents (MCP)](docs/mcp.md) · [Runner for iPhone](docs/runner.md) · [development](docs/development.md) · [Android](docs/android.md) · [test record](docs/verification.md)
 
-The code is under the [MIT license](LICENSE). Third-party components are listed in [NOTICE.md](NOTICE.md). This project is not affiliated with OpenAI, Apple or Google.
+## Open source and commercial licensing
+
+AgentMobile is available under [AGPL-3.0-only](LICENSE), which permits commercial use. For alternative terms for proprietary integration or OEM distribution, contact [@Huaibro](https://x.com/Huaibro) about a [commercial license](LICENSING.md). Previous MIT releases, including v0.0.2, remain under MIT.
+ Third-party components are listed in [NOTICE.md](NOTICE.md). This project is not affiliated with OpenAI, Apple or Google.

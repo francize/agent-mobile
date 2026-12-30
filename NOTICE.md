@@ -1,6 +1,6 @@
 # Third-party notices
 
-AgentMobile itself is MIT licensed, see [LICENSE](LICENSE). This file covers the third-party code that it contains or links. The app bundle ships a copy in `Contents/Resources`, next to `THIRD-PARTY-LICENSES.txt` with the full licence texts of every linked crate.
+AgentMobile is licensed under [AGPL-3.0-only](LICENSE). See [LICENSING.md](LICENSING.md) for commercial licensing. This file covers the third-party code that it contains or links. The app bundle ships a copy in `Contents/Resources`, next to `THIRD-PARTY-LICENSES.txt` with the full licence texts of every linked crate.
 
 AgentMobile is an independent project. It is not affiliated with, endorsed by or supported by OpenAI or Apple. ChatGPT and Skydive are trademarks of OpenAI. iPhone, macOS and Xcode are trademarks of Apple Inc.
 

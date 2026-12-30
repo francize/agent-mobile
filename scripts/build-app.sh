@@ -67,7 +67,7 @@ assemble() {
   # Not next to Contents, where Bundle.module looks: codesign rejects files in the bundle root.
   cp -R "$products/AgentMobile_AgentMobile.bundle" "$contents/Resources/"
   cp -R app/Support/en.lproj app/Support/zh-Hans.lproj app/Support/AppIcon.icns "$contents/Resources/"
-  cp LICENSE NOTICE.md "$contents/Resources/"
+  cp LICENSE LICENSING.md NOTICE.md "$contents/Resources/"
   scripts/third-party-licenses.py mirror-helper agent-mobile-cli "$target" \
     >"$contents/Resources/THIRD-PARTY-LICENSES.txt"
   sed "s/__VERSION__/${version}/g" app/Support/Info.plist >"$contents/Info.plist"

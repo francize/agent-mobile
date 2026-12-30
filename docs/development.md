@@ -187,6 +187,13 @@ Homebrew 的 `opus` 只有本机架构，所以这时用 CMake 编译 `audiopus_
 
 SwiftPM 生成的 `Bundle.module` 只在 `.app` 的根目录和编译机器的绝对路径里找资源。前者不能通过签名校验，后者把本机路径写进程序，换一台机器就崩溃。界面文字请用 [Strings.swift](../app/Sources/AgentMobile/Support/Strings.swift) 里的 `L("key")`，它会先查 `Contents/Resources`。
 
+### 发布许可与源码
+
+- 应用和命令行压缩包随附 `LICENSE`、`LICENSING.md`、`NOTICE.md` 和第三方许可清单。MCPB 仅包含启动脚本、清单、许可和授权说明。
+- 发布二进制时，在同一下载页提供与该构建精确对应的完整源码入口，包括构建、安装脚本和所需的修改。核对标签与实际构建提交一致，避免只链接持续变化的 main 分支。
+- 沿用旧版本的许可和附件。新 MCPB 的版本、下载地址与摘要按 [MCP 发布步骤](mcp.md) 一起更新。
+- 如需将外部贡献纳入商业授权，先按[授权说明](../LICENSING.md)核实再授权权限并保留书面记录。
+
 ### 签名
 
 | 变量 | 作用 |

@@ -133,4 +133,8 @@ Apple が開発者向けに提供している iPhone のシステムコンポー
 
 中国語：[アーキテクチャ](docs/architecture.md) · [操作の設計](docs/design.md) · [プロトコル](docs/protocol.md) · [外部エージェント（MCP）](docs/mcp.md) · [iPhone の Runner](docs/runner.md) · [開発ガイド](docs/development.md) · [Android](docs/android.md) · [検証記録](docs/verification.md)
 
-コードは [MIT ライセンス](LICENSE)です。第三者のコンポーネントは [NOTICE.md](NOTICE.md) にあります。このプロジェクトは OpenAI、Apple、Google とは関係ありません。
+## オープンソースと商用ライセンス
+
+AgentMobile は [AGPL-3.0-only](LICENSE) の条件に従って商用利用できます。非公開製品への組み込みや OEM 配布などで別の条件が必要な場合は、[商用ライセンス](LICENSING.md) について [@Huaibro](https://x.com/Huaibro) にご相談ください。v0.0.2 など、MIT で公開済みのバージョンには引き続き MIT が適用されます。
+
+第三者のコンポーネントは [NOTICE.md](NOTICE.md) にあります。このプロジェクトは OpenAI、Apple、Google とは関係ありません。

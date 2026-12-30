@@ -133,4 +133,8 @@ Android 能投屏和触控就能用。iPhone 要先装上用你自己的证书�
 
 [架构](docs/architecture.md) · [交互设计](docs/design.md) · [协议](docs/protocol.md) · [外部 agent（MCP）](docs/mcp.md) · [iPhone 的 Runner](docs/runner.md) · [开发指南](docs/development.md) · [Android](docs/android.md) · [验收记录](docs/verification.md)
 
-代码使用 [MIT 许可](LICENSE)，第三方组件见 [NOTICE.md](NOTICE.md)。本项目与 OpenAI、Apple、Google 没有关联。
+## 开源与商业授权
+
+AgentMobile 采用 [AGPL-3.0-only](LICENSE)，遵守协议即可商用。闭源集成或 OEM 分发如需其他条款，可联系 [@Huaibro](https://x.com/Huaibro) 洽谈[商业授权](LICENSING.md)。v0.0.2 等已按 MIT 发布的版本继续适用 MIT。
+
+第三方组件见 [NOTICE.md](NOTICE.md)。本项目与 OpenAI、Apple、Google 没有关联。

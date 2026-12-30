@@ -375,4 +375,6 @@ interface Observation {
 
 如果客户端支持 MCPB，可从 [v0.0.2](https://github.com/francize/agent-mobile/releases/tag/v0.0.2) 下载 `agent-mobile.mcpb`。这是未签名的 macOS 启动包，仅包含清单、许可证和启动脚本。先将 AgentMobile 安装到“应用程序”并开始投屏，再把包导入可信的客户端。客户端会运行应用内的本地 MCP 服务，能够查看手机画面并直接操作。iPhone 仍需自行签名安装 [Runner](runner.md)。如果客户端不接受未签名的包，可使用[命令行配置](https://agentmobile.run/zh/mcp)。
 
+已发布的 v0.0.2 启动包保留 MIT 许可。当前源码采用 AGPL-3.0-only，附带[授权说明](../LICENSING.md)。发布下一版之前，`server.json` 仍指向原有的 MIT 包及其摘要。重建旧包请使用 v0.0.2 标签的源码。
+
 在仓库根目录运行 `scripts/pack-mcpb.sh` 可重建启动包。发布时应将输出的 SHA-256 与 `server.json` 中的 fileSha256 核对，上传对应版本的发布附件，再执行官方 mcp-publisher 的 validate 和 publish。更新版本时同步修改 manifest、server.json 和版本链接，保留已发布的旧包。

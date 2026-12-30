@@ -7,7 +7,7 @@
   "long_description": "Requires AgentMobile 0.0.2 in /Applications on macOS 15 or later. This launcher runs its bundled stdio server. iPhone MCP requires a signed Runner. Android requires ADB. Only connect trusted clients. They can see screen content and perform actions on the connected phone.",
   "author": {"name": "AgentMobile contributors", "url": "https://github.com/francize/agent-mobile"},
   "homepage": "https://agentmobile.run/mcp",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "compatibility": {"platforms": ["darwin"]},
   "server": {
     "type": "binary",
