@@ -42,7 +42,7 @@ iPhone 的画面由应用自己采集，Android 的画面由 helper 从手机取
 | `state` | 含义 |
 | --- | --- |
 | `connecting` | 正在启动手机端程序，断线后也会回到这里 |
-| `ready` | `socket` 是一个只有当前用户能访问的 Unix socket，应用连上后读取画面 |
+| `ready` | `socket` 是一个只有当前用户能访问的 Unix socket，应用连上后读取画面。Windows 上是命名管道 `\\.\pipe\agent-mobile-…` |
 | `unavailable` | 起不来，`reason` 与 `control` 的相同。不会自动重试 |
 | `closed` | 回答 `screen.stop` |
 

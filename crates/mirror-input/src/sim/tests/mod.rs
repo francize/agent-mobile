@@ -5,6 +5,8 @@ mod apps;
 mod faults;
 mod gestures;
 mod pages;
+#[cfg(unix)]
+mod slow_files;
 mod typing;
 
 use std::sync::Arc;

@@ -7,6 +7,8 @@
 mod catalog;
 mod crashes;
 mod errors;
+#[cfg_attr(windows, path = "ipa_windows.rs")]
+mod ipa;
 mod launch;
 mod package;
 mod recorder;

@@ -3,6 +3,12 @@ name: ci
 # Started by hand, because macOS runners use up the Actions quota. `make lint test app` does the same locally.
 on:
   workflow_dispatch:
+    inputs:
+      system:
+        description: Which system to test on
+        type: choice
+        options: [all, macOS, Windows]
+        default: all
 
 permissions:
   contents: read
@@ -10,6 +16,7 @@ permissions:
 jobs:
   ci:
     name: Tests and app
+    if: inputs.system != 'Windows'
     strategy:
       fail-fast: false
       matrix:
@@ -38,3 +45,24 @@ jobs:
           name: AgentMobile-adhoc-arm64
           path: dist/AgentMobile.zip
           if-no-files-found: error
+
+  # Only the helper so far. The app is for macOS.
+  windows:
+    name: Helper on Windows
+    if: inputs.system != 'macOS'
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      CRATES: -p mirror-input -p skydive-session -p mirror-helper
+      # The CMake files inside audiopus_sys are older than CMake 4 accepts.
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Lints
+        run: cargo clippy --locked $CRATES --all-targets -- -D warnings
+      - name: Rust tests
+        if: ${{ !cancelled() }}
+        run: cargo test --locked $CRATES --all-targets --no-fail-fast

@@ -28,6 +28,7 @@ mod tests {
     use super::*;
 
     /// Through a real shell and back.
+    #[cfg(unix)]
     fn spoken(text: &str) -> Vec<u8> {
         let command = format!("printf %s {}", quote(text).unwrap());
         let output = std::process::Command::new("/bin/sh")
@@ -38,6 +39,7 @@ mod tests {
         output.stdout
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_shell_reads_every_text_as_one_word() {
         for text in [

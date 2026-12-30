@@ -155,6 +155,7 @@ impl Helper {
         self.stdin = None;
     }
 
+    #[cfg(unix)]
     pub fn signal(&self, name: &str) {
         let pid = self.child.id().to_string();
         assert!(

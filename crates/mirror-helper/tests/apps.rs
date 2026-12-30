@@ -674,6 +674,7 @@ fn a_file_that_is_not_there_is_not_copied() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_file_that_this_mac_keeps_to_itself_is_not_the_fault_of_the_phone() {
     use std::os::unix::fs::PermissionsExt;
@@ -807,6 +808,7 @@ fn a_secret_hides_no_name_from_the_person() {
 }
 
 /// The person has not been asked yet, so nothing can have happened.
+#[cfg(unix)]
 #[test]
 fn a_phone_that_goes_while_an_installer_is_read_was_not_touched() {
     let folder = Folder::new("slow");

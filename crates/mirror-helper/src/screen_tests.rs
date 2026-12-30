@@ -1,4 +1,4 @@
-use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -82,15 +82,25 @@ async fn say(phone: &mut DuplexStream, event: u8, body: &[u8]) {
 async fn the_picture_reaches_the_app_through_a_private_socket() {
     let mut phones = Phones::new();
     let socket = phones.socket().await;
+    #[cfg(unix)]
     let folder = Path::new(&socket).parent().unwrap().to_owned();
-    let mode = folder.metadata().unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o700);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = folder.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
     let (mut phone, stale) = phones.ends.recv().await.unwrap();
     assert!(!stale);
 
     // The app may hang up and come back.
     for _ in 0..2 {
-        let mut app = UnixStream::connect(&socket).await.unwrap();
+        #[cfg(unix)]
+        let mut app = tokio::net::UnixStream::connect(&socket).await.unwrap();
+        #[cfg(windows)]
+        let mut app = tokio::net::windows::named_pipe::ClientOptions::new()
+            .open(&socket)
+            .unwrap();
         while message(&mut phone).await.1 != 12 {}
         let mut format = [0; 32];
         (format[5], format[9], format[11]) = (2, 100, 200);
@@ -107,6 +117,7 @@ async fn the_picture_reaches_the_app_through_a_private_socket() {
     assert!(phones.screen.link("Y").is_none(), "another phone");
     phones.screen.shutdown().await;
     assert!(phones.screen.link("X").is_none());
+    #[cfg(unix)]
     assert!(!folder.exists());
 }
 
@@ -118,6 +129,7 @@ async fn a_program_that_ends_is_started_again_with_a_new_socket() {
     drop(phone);
     let second = phones.socket().await;
     assert_ne!(first, second);
+    #[cfg(unix)]
     assert!(!Path::new(&first).exists());
     phones.screen.stop();
     assert_eq!(phones.event().await, state(ScreenState::Closed));

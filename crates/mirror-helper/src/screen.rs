@@ -2,23 +2,19 @@
 //! slow reader would hold up every other event.
 
 use std::collections::HashSet;
-use std::fs::DirBuilder;
-use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use mirror_input::{AndroidFailure, AndroidLink, Shown, Unavailable};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 use tracing::warn;
 
 use crate::backend::Backend;
+use crate::door::Door;
 use crate::protocol::{Event, ScreenState};
 
 /// A phone that was just plugged in needs a moment.
@@ -189,16 +185,16 @@ where
 
 /// Until the phone is gone. The app may come back after it hung up.
 async fn serve(link: &AndroidLink, out: &Out) -> io::Result<()> {
-    let (door, listener) = Door::open()?;
+    let mut door = Door::open()?;
     let _ = out.send(Event::Screen {
         state: ScreenState::Ready,
-        socket: Some(door.socket().to_string_lossy().into_owned()),
+        socket: Some(door.address()),
         reason: None,
         detail: None,
     });
     let clients = async {
         loop {
-            let (app, _) = listener.accept().await?;
+            let app = door.accept().await?;
             show(link, app).await;
         }
     };
@@ -209,8 +205,8 @@ async fn serve(link: &AndroidLink, out: &Out) -> io::Result<()> {
 }
 
 /// Until either side hangs up. A slow app loses frames, and nothing else waits for it.
-async fn show(link: &AndroidLink, mut app: UnixStream) {
-    let (mut from_app, mut to_app) = app.split();
+async fn show(link: &AndroidLink, app: impl AsyncRead + AsyncWrite) {
+    let (mut from_app, mut to_app) = tokio::io::split(app);
     let mut pictures = link.window();
     let mut shown = Shown::default();
     let send = async {
@@ -226,29 +222,6 @@ async fn show(link: &AndroidLink, mut app: UnixStream) {
         // It never says anything. A still screen sends nothing either, so this tells first.
         _ = from_app.read_u8() => {}
         () = send => {}
-    }
-}
-
-/// A socket that only this user can reach. It goes away with the value.
-struct Door(PathBuf);
-
-impl Door {
-    fn open() -> io::Result<(Self, UnixListener)> {
-        let name = RandomState::new().build_hasher().finish();
-        let door = Self(std::env::temp_dir().join(format!("agent-mobile-{name:016x}")));
-        DirBuilder::new().mode(0o700).create(&door.0)?;
-        let listener = UnixListener::bind(door.socket())?;
-        Ok((door, listener))
-    }
-
-    fn socket(&self) -> PathBuf {
-        self.0.join("screen")
-    }
-}
-
-impl Drop for Door {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
