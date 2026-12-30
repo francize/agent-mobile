@@ -85,6 +85,32 @@ final class TreeReader {
     private String handle(BaseMessage question, Patience host) throws Exception {
         long limit = host.end;
         JSONObject with = TreeMessage.json(question);
+        if (with.has("virtualTurn")) {
+            int turn = with.getInt("virtualTurn");
+            Screen target = input.virtualScreen(turn);
+            if (target == null) throw new TreeError(TreeError.GONE);
+            if (question.event == TreeMessage.MARK)
+                return new JSONObject().put("now", SystemClock.uptimeMillis()).toString();
+            if (question.event == TreeMessage.SETTLED) {
+                SystemClock.sleep(120);
+                calm.await(with.getLong("since"), limit - READING_MS);
+            }
+            if (question.event == TreeMessage.READ || question.event == TreeMessage.SETTLED) {
+                nodes = Collections.emptyList();
+                String result = VirtualTree.read(target, automation, names, ++reading, limit);
+                if (result == null || input.virtualScreen(turn) == null) throw new TreeError(TreeError.GONE);
+                return result;
+            }
+            if (question.event == TreeMessage.SET_TEXT) {
+                if (!Desktop.mayAct(target) || target.home || Desktop.focus(target) != null)
+                    throw new TreeError(TreeError.REFUSED);
+                boolean ok = VirtualTree.fill(target, automation, with.getString("text"), host, input);
+                if (!ok) throw new TreeError(TreeError.REFUSED);
+                return "{}";
+            }
+            throw new TreeError(TreeError.REFUSED);
+        }
+        if (question.event != TreeMessage.REST && !input.physical()) throw new TreeError(TreeError.GONE);
         JSONObject answer = new JSONObject();
         switch (question.event) {
             case TreeMessage.READ:
@@ -141,11 +167,13 @@ final class TreeReader {
     private String read(long limit) throws Exception {
         while (true) {
             Screen screen = Screen.now();
+            if (screen.displayId != 0) throw new TreeError(TreeError.GONE);
             List<AccessibilityWindowInfo> windows = automation.windows(limit);
             Scene scene = Scene.look(windows, screen, limit);
             boolean turned = isTurning(windows, screen) || !screen.same(Screen.now());
             boolean late = SystemClock.uptimeMillis() > limit;
             if (scene != null && turned && late) scene.walk.miss();
+            if (!input.physical()) throw new TreeError(TreeError.GONE);
             if (scene != null && (!turned || late)) return write(scene);
             if (late) throw new TreeError(TreeError.STUCK);
             SystemClock.sleep(AGAIN_MS);

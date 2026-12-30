@@ -53,10 +53,22 @@ final class Input {
     }
 
     synchronized boolean touchDown(int seen, float x, float y, boolean agent) throws ReflectiveOperationException {
+        return touchDown(seen, x, y, agent, false);
+    }
+
+    synchronized Screen virtualScreen(int seen) throws ReflectiveOperationException {
+        if (screen == null || seen != screen.turn || screen.displayId <= 0 || !Screen.now().same(screen))
+            return null;
+        return screen;
+    }
+
+    synchronized boolean touchDown(int seen, float x, float y, boolean agent, boolean outside) throws ReflectiveOperationException {
         // The screen may have turned a moment ago, before the encoder noticed.
         if (screen == null || seen != screen.turn || !Screen.now().same(screen)) return false;
         if (!screen.home && screen.displayId != 0 && (screen.features & 0x040000) != 0) return false;
-        if (agent && screen.displayId != 0 && !Desktop.canTap(screen, x, y)) return false;
+        if (outside) {
+            if (screen.displayId <= 0 || !Desktop.mayAct(screen)) return false;
+        } else if (agent && screen.displayId != 0 && !Desktop.canTap(screen, x, y)) return false;
         agentTap = agent;
         cancel();
         downTime = SystemClock.uptimeMillis();
@@ -121,6 +133,14 @@ final class Input {
     synchronized Screen draft(int seen) {
         return screen != null && seen == screen.turn && downTime == 0 && Desktop.focus(screen) != null
                 ? screen : null;
+    }
+
+    synchronized boolean virtualAction(int seen, String action) throws ReflectiveOperationException {
+        Screen target = virtualScreen(seen);
+        if (target == null || downTime != 0 || !Desktop.mayAct(target)) return false;
+        if (action.equals("home")) return target.home || select(seen, action);
+        if (action.equals("back")) return !target.home && select(seen, action);
+        return Desktop.navigate(target, action);
     }
 
     synchronized boolean select(int seen, String action) throws ReflectiveOperationException {

@@ -79,6 +79,8 @@ pub enum Command {
     /// An outside agent may use the phone from now on, or again after a person took over.
     #[serde(rename = "agent.start")]
     AgentStart { grant: u64, level: Level },
+    #[serde(rename = "agent.virtual")]
+    AgentVirtual { grant: u64, level: Level, turn: u32 },
     /// It may not any more. What it holds is lifted, and what runs ends.
     #[serde(rename = "agent.stop")]
     AgentStop,

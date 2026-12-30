@@ -158,6 +158,10 @@ fn knows_what_it_did(tool: &str) -> bool {
 }
 
 async fn act(tool: &str, args: Value, kit: &mut Kit) -> Outcome {
+    if kit.panel.is_some() && matches!(tool, "press" | "open_app" | "type_text" | "virtual_desktop")
+    {
+        return super::virtual_screen::run(tool, &args, kit).await;
+    }
     match tool {
         "observe" => Ok(look::show(kit, &look::read(kit).await?)),
         "tap_text" => finger(Finger::Tap, Target::parse_text(&args)?, kit).await,

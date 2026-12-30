@@ -333,6 +333,8 @@
 "outside.unnamed" = "An agent";
 "outside.card.title" = "Let “%@” use this phone again?";
 "outside.card.launcher" = "Started by %@.";
+"desktop.agent" = "Virtual · MCP";
+"outside.card.virtual" = "Only this virtual display. Its contents and the app list may reach the model provider. Control allows opening apps, typing and tapping Send. Typing may briefly borrow phone focus. Control follows the displayed screen.";
 "outside.card.detail" = "You stopped it before. It sees the screen while it works, and can read the list of apps, logs and crash reports. All of this may be sent to the provider of its AI model.";
 "outside.card.stop" = "Click the picture on this Mac at any time to take over. Touching the phone itself does not stop an agent.";
 "outside.card.refuse" = "Refuse";
@@ -389,6 +391,8 @@
 "outside.now.set_orientation" = "Turning the screen…";
 "outside.now.batch" = "Doing several steps…";
 "outside.now.list_apps" = "Listing apps…";
+"outside.now.virtual_desktop" = "Using the virtual desktop…";
+"outside.done.virtual_desktop" = "Use the virtual desktop";
 "outside.now.open_app" = "Opening an app…";
 "outside.now.stop_app" = "Stopping an app…";
 "outside.now.open_url" = "Opening a link…";
@@ -472,12 +476,5 @@
 "desktop.write" = "Fill selected empty field";
 "desktop.written" = "Text verified on the virtual screen";
 "desktop.unverified" = "Could not verify the edit. Check the virtual screen. Only readable, empty fields are supported.";
-"desktop.mcp.request" = "%@ requests access to the virtual desktop";
-"desktop.mcp.view" = "Share one virtual desktop screenshot, including app names and icons?";
-"desktop.mcp.home" = "Return to the virtual desktop once? No app image will be shared.";
-"desktop.mcp.next" = "Go to the next virtual desktop page?";
-"desktop.mcp.previous" = "Go to the previous virtual desktop page?";
-"desktop.mcp.wallpaper" = "Change the virtual desktop wallpaper once?";
-"desktop.mcp.once" = "Allow Once";
 "desktop.borrow" = "WeChat drafts · Select an empty chat field. When the phone is idle, it shows a notice and briefly lends focus. Using the phone can interrupt the request. Check the draft after a timeout.";
 "desktop.borrow.share" = "WeChat conversations will be shared. Typing briefly takes focus. Skydive can tap Send. Check the recipient and instruction.";

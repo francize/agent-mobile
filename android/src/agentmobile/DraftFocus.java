@@ -215,7 +215,7 @@ final class DraftFocus {
         }
     }
 
-    boolean write(String text, boolean local, BooleanSupplier current) {
+    boolean write(String text, boolean waitForIdle, BooleanSupplier current) {
         long began = now(), generation = cancel, field = fieldAt;
         fieldAt = 0;
         if (tappedHeader == 0 || tappedHeader != header || field == 0 || began - field > 30000 || text.isEmpty() || text.length() > 256
@@ -230,7 +230,7 @@ final class DraftFocus {
                 } catch (Exception e) { return false; }
             };
             long idle = 0;
-            long wait = local ? 8000 : 2150;
+            long wait = waitForIdle ? 8000 : 2150;
             while (true) {
                 if (now() - began > wait || !valid.getAsBoolean()) return false;
                 if (!Desktop.keyboardIdle() || !quiet(0, idle == 0 ? now() - 120 : idle)) {

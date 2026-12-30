@@ -113,6 +113,16 @@ pub(crate) struct Aim {
     pub home: Option<PanelEdge>,
 }
 
+impl Aim {
+    // Android uses a 24-bit turn. This tag stays on the host so MCP and Skydive
+    // can address the same frame with different touch restrictions.
+    pub(crate) const MCP: u32 = 1 << 24;
+
+    pub(crate) fn virtual_mcp(self) -> bool {
+        self.wait && self.turn & (Self::MCP | 0x400000) == Self::MCP | 0x400000
+    }
+}
+
 pub(crate) fn iphone_press(button: Button) -> Option<(u16, Duration, u8)> {
     Some(match button {
         Button::Home => (0x40, HOLD, 1),
@@ -409,6 +419,11 @@ impl<'a, P: Phone> Desk<'a, P> {
             return Ok(());
         }
         self.contact = None;
+        if aim.virtual_mcp() {
+            return Err(InputError::Refused(
+                "the virtual screen changed or the phone is busy. Wait for phone input to finish",
+            ));
+        }
         Err(InputError::Refused("the screen has turned"))
     }
 

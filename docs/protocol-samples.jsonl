@@ -52,6 +52,7 @@
 {"dir":"event","json":{"t":"screen","state":"unavailable","reason":"device_gone","detail":"device offline"}}
 {"dir":"event","json":{"t":"paste.refused"}}
 {"dir":"command","json":{"t":"agent.start","grant":7,"level":"act"}}
+{"dir":"command","json":{"t":"agent.virtual","grant":8,"level":"act","turn":6291457}}
 {"dir":"command","json":{"t":"agent.stop"}}
 {"dir":"command","json":{"t":"agent.call","id":3,"grant":7,"tool":"tap_text","args":{"text":"蓝牙"}}}
 {"dir":"event","json":{"t":"agent.result","id":3,"grant":7,"ok":{"sent":true,"changed":true},"text":"Tapped “蓝牙” (switch). It is on."}}

@@ -333,6 +333,8 @@
 "outside.unnamed" = "未命名的 agent";
 "outside.card.title" = "允许“%@”再次使用这台手机？";
 "outside.card.launcher" = "由 %@ 启动。";
+"desktop.agent" = "虚拟屏 · MCP";
+"outside.card.virtual" = "当前操作虚拟屏。画面和应用列表可能发送给模型服务商。允许操作后可打开应用、输入文字、点击发送。输入时可能短暂借用手机焦点。切屏后操作目标随之改变。";
 "outside.card.detail" = "你停止过它，所以先问你。它工作时能看到屏幕，也能读取 App 列表、日志和崩溃记录。这些内容可能会发给它的模型服务商。";
 "outside.card.stop" = "随时可以在这台 Mac 上点一下画面来接管。直接摸手机不会让 agent 停下。";
 "outside.card.refuse" = "拒绝";
@@ -389,6 +391,8 @@
 "outside.now.set_orientation" = "正在转屏…";
 "outside.now.batch" = "正在执行多个步骤…";
 "outside.now.list_apps" = "正在列出 App…";
+"outside.now.virtual_desktop" = "正在操作虚拟桌面…";
+"outside.done.virtual_desktop" = "操作虚拟桌面";
 "outside.now.open_app" = "正在打开 App…";
 "outside.now.stop_app" = "正在停止 App…";
 "outside.now.open_url" = "正在打开链接…";
@@ -472,12 +476,5 @@
 "desktop.write" = "写入选中的空输入框";
 "desktop.written" = "已写入虚拟屏";
 "desktop.unverified" = "未能确认写入，请检查虚拟屏。仅支持可读取的空文本框。";
-"desktop.mcp.request" = "%@ 请求操作虚拟桌面";
-"desktop.mcp.view" = "允许这次获取一张虚拟桌面截图？截图包含应用名称和图标。";
-"desktop.mcp.home" = "允许这次返回虚拟桌面？不会共享应用画面。";
-"desktop.mcp.next" = "允许虚拟桌面向后翻一页？";
-"desktop.mcp.previous" = "允许虚拟桌面向前翻一页？";
-"desktop.mcp.wallpaper" = "允许这次更换虚拟桌面壁纸？";
-"desktop.mcp.once" = "仅允许这次";
 "desktop.borrow" = "微信草稿 · 点选空聊天框后写入。手机空闲时会显示提示并短暂切换焦点。操作手机可中止等待。超时请核对草稿。";
 "desktop.borrow.share" = "微信聊天内容也会共享。输入会短暂借用手机焦点。Skydive 可以点击发送，请确认聊天对象和指令。";

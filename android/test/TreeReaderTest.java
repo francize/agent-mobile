@@ -45,8 +45,22 @@ public final class TreeReaderTest {
         Services.height = 2400;
         Services.rotation = 0;
         SystemClock.now = BEGIN;
-        reader = new TreeReader(host, new Input());
+        reader = new TreeReader(host, input);
         HandlerThread.running = 0;
+    }
+
+    private final Input input = new Input();
+
+    private void virtualReadsNeverFallBackToThePhone() throws Exception {
+        Desktop.state = new int[]{7, 9, 1, 0};
+        String request = "{\"virtualTurn\":" + input.show().turn + "}";
+        check(TreeMessage.READ, "{\"virtual\":true}", ask(TreeMessage.READ, request));
+        failed(TreeError.GONE, ask(TreeMessage.READ, "{}"));
+        failed(TreeError.REFUSED, ask(TreeMessage.SUBMIT, request));
+        Desktop.state = new int[]{0, 10, 0, 0};
+        input.show();
+        failed(TreeError.GONE, ask(TreeMessage.READ, request));
+        Check.same(0, UiAutomationConnection.connects);
     }
 
     public static void main(String[] args) throws Exception {
@@ -70,7 +84,8 @@ public final class TreeReaderTest {
         new TreeReaderTest().theSettingsOfTheUserOutliveTheConnection();
         new TreeReaderTest().onlyChangesOfAppsCount();
         new TreeReaderTest().windowsThatStillMoveAreNoReading();
-        System.out.println("TreeReaderTest: 20 passed");
+        new TreeReaderTest().virtualReadsNeverFallBackToThePhone();
+        System.out.println("TreeReaderTest: 21 passed");
     }
 
     private String ask(int event, String with) {

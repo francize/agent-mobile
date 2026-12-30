@@ -94,7 +94,7 @@ final class RecordClient {
                 device(message);
                 break;
             case BaseMessage.TREE:
-                if (input.physical()) tree.ask(message);
+                tree.ask(message);
                 break;
             default:
                 Log.w(Agent.TAG, "unknown type " + message.type);
@@ -109,11 +109,21 @@ final class RecordClient {
 
     private void device(BaseMessage message) throws ReflectiveOperationException {
         switch (message.event) {
+            case DeviceMessage.VIRTUAL_REVOKE:
+                Desktop.interrupt();
+                break;
+            case DeviceMessage.VIRTUAL_ACTION:
             case DeviceMessage.DRAFT:
             case DeviceMessage.TARGET:
                 String[] parts = DeviceMessage.text(message).split(":", 2);
                 int seen = Integer.parseInt(parts[0]);
                 boolean local = message.event == DeviceMessage.TARGET;
+                boolean outside = message.event == DeviceMessage.VIRTUAL_ACTION;
+                if (outside && !parts[1].startsWith("write:")) {
+                    boolean ok = input.virtualAction(seen, parts[1]);
+                    write(DeviceMessage.answer(message, ok));
+                    break;
+                }
                 Screen screen = input.draft(seen);
                 if (screen != null && (!local || parts[1].startsWith("write:"))) {
                     DraftFocus focus = Desktop.focus(screen);
@@ -121,9 +131,9 @@ final class RecordClient {
                         write(DeviceMessage.answer(message, false));
                         break;
                     }
-                    String text = local ? parts[1].substring(6) : parts[1];
+                    String text = local || outside ? parts[1].substring(6) : parts[1];
                     new Thread(() -> {
-                        boolean ok = focus.write(text, local, () -> Desktop.current(screen)
+                        boolean ok = focus.write(text, local || outside, () -> Desktop.current(screen)
                                 && SystemClock.uptimeMillis() - heard < LEASE_MS);
                         if (local) Desktop.written(screen, ok);
                         editing.set(false);
@@ -153,6 +163,7 @@ final class RecordClient {
             case DeviceMessage.PASTE_TEXT:
                 write(DeviceMessage.answer(message, input.mainInput(-1) && clipboard.paste(DeviceMessage.text(message))));
                 break;
+            case DeviceMessage.VIRTUAL_DOWN:
             case DeviceMessage.TOUCH_DOWN:
             case DeviceMessage.TOUCH_MOVE:
             case DeviceMessage.TOUCH_UP:
@@ -172,7 +183,7 @@ final class RecordClient {
         } else if (message.event == DeviceMessage.TOUCH_UP) {
             input.touchUp(x, y);
         } else {
-            write(DeviceMessage.answer(message, input.touchDown(Integer.parseInt(parts[3]), x, y, message.seq != 0)));
+            write(DeviceMessage.answer(message, input.touchDown(Integer.parseInt(parts[3]), x, y, message.seq != 0, message.event == DeviceMessage.VIRTUAL_DOWN)));
         }
     }
 

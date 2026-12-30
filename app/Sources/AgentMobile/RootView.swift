@@ -32,13 +32,13 @@ struct RootView: View {
         .modifier(AdbAlert(model: model))
         .modifier(ImageAlert(model: model))
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
-            guard let window = note.object as? NSWindow, window === model.window, model.isVirtual,
-                  !window.occlusionState.contains(.visible) else { return }
-            model.cancelDesktopRequest()
+            guard let window = note.object as? NSWindow, window === model.window, model.isVirtual else { return }
+            model.phoneMayHaveChanged()
+            guard !window.occlusionState.contains(.visible) else { return }
             model.closeAgent()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            if model.isVirtual { model.cancelDesktopRequest(); model.closeAgent() }
+            if model.isVirtual { model.closeAgent() }
         }
     }
 

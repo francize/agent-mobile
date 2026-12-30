@@ -16,6 +16,9 @@ final class DeviceMessage extends BaseMessage {
     static final byte BOUND_KEY = 22;
     static final byte BOUND_PASTE = 23;
     static final byte DRAFT = 24;
+    static final byte VIRTUAL_ACTION = 25;
+    static final byte VIRTUAL_DOWN = 26;
+    static final byte VIRTUAL_REVOKE = 27;
 
     private DeviceMessage(byte event, int seq, byte[] body) {
         super(DEVICE, event, seq, body);

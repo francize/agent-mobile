@@ -199,6 +199,7 @@ impl Stage {
             readings: AtomicUsize::new(0),
         });
         let kit = Kit {
+            panel: None,
             hands,
             eyes: phone.clone(),
             bare: phone.clone(),

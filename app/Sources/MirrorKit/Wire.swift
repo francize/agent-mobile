@@ -88,6 +88,8 @@ private struct WireCommand: Encodable {
         case .agentResume: t = "skydive.resume"
         case .agentResize(let width, let height): t = "skydive.resize"; w = width; h = height
         case .video(let timestamp, let key, let length): t = "video"; ts = timestamp; self.key = key; len = length
+        case .outsideVirtual(let grant, let level, let turn):
+            t = "agent.virtual"; self.grant = grant; self.level = level; self.turn = turn
         case .outsideStart(let grant, let level): t = "agent.start"; self.grant = grant; self.level = level
         case .outsideStop: t = "agent.stop"
         case .outsideCall: t = "agent.call"

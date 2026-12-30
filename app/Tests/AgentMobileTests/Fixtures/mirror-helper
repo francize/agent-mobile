@@ -137,7 +137,7 @@ while True:
         continue
     if log: log.write(json.dumps(dict(c, at=round(time.time(), 3))) + "\n")
     if t in ("button", "text") and not c.get("text", "").startswith("mark-") or t in ("touch", "key") and (c.get("phase") == "down" or c.get("down") and c["usage"] < 0xE0): human()
-    if t == "agent.start": let_go(); grant = c["grant"]
+    if t in ("agent.start", "agent.virtual"): let_go(); grant = c["grant"]
     elif t == "agent.stop": let_go(); grant = None
     elif t == "agent.call": call(c)
     if t == "connect":

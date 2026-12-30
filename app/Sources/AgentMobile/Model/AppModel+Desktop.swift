@@ -61,13 +61,14 @@ extension AppModel {
 
     func changeDisplay(_ action: String) {
         guard let id = selectedID, offersDesktop, !switchingDisplay, !isRecording,
-              !outside.isAdmitted, gate == nil, connectQuestion == nil else { return }
+              gate == nil, connectQuestion == nil else { return }
         showsDesktopGuide = false
         if !wantsMirror {
             connect(id, virtual: action == "virtual")
             return
         }
         guard isLive, control == .ready, turn != 0 else { return }
+        if outside.isAdmitted { tellOutside(.humanInput) }
         cancelInput()
         closeAgent()
         virtualRequested = action != "main"
@@ -76,7 +77,6 @@ extension AppModel {
     }
 
     func awaitDisplay() {
-        cancelDesktopRequest()
         switchingDisplay = true
         phoneMayHaveChanged()
         displayDeadline = Deadline(after: 12) { [weak self] in self?.displayUnavailable() }
@@ -88,7 +88,6 @@ extension AppModel {
     }
 
     func resetDisplay() {
-        cancelDesktopRequest()
         displayDeadline = nil
         asksToCloseDesktop = false
         asksToShowPhone = false

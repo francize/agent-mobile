@@ -96,6 +96,11 @@ fn commands_parse() {
             grant: 7,
             level: Level::Act,
         },
+        Command::AgentVirtual {
+            grant: 8,
+            level: Level::Act,
+            turn: 6291457,
+        },
         Command::AgentStop,
         Command::AgentCall {
             id: 3,

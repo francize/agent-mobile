@@ -100,7 +100,7 @@ struct OutsideStep: Equatable {
         case .setOrientation: return "rotate.right"
         case .batch: return "list.number"
         case .openURL: return "link"
-        case .listApps, .openApp, .stopApp: return "square.grid.2x2"
+        case .listApps, .openApp, .stopApp, .virtualDesktop: return "square.grid.2x2"
         case .installApp: return "square.and.arrow.down"
         case .uninstallApp: return "trash"
         case .readLogs, .crashLogs: return "doc.text"

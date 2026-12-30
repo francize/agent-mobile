@@ -16,7 +16,7 @@ final class WireTests: XCTestCase {
             .screenTarget(id: "X", turn: 4194308, action: "write:Test"),
             .screenTarget(id: "X", turn: 13631495, action: "write:草稿"),
             .screenStop, .screenGeometry(width: 720, height: 1600, turn: 3), .button(.back),
-            .outsideStart(grant: 7, level: .act), .outsideStop,
+            .outsideStart(grant: 7, level: .act), .outsideVirtual(grant: 8, level: .act, turn: 6291457), .outsideStop,
             .outsideCall(id: 3, grant: 7, tool: "tap_text", args: ["text": "蓝牙"]),
             .installImage(udid: "X", folder: "/tmp/example/Restore", replace: true), .revealDeveloperMode(udid: "X"),
         ]

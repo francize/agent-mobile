@@ -91,7 +91,7 @@ const TOOLS: &[Tool] = &[
     ),
     acts(
         "virtual_desktop",
-        "Ask the person once to view the visible Android virtual launcher (one image including app icons), page through it, change its wallpaper, or return there from a virtual app. Never opens apps, switches displays, reads an app or types. Not available in batch. See phone_status first.",
+        "View the visible Android virtual launcher (one image including app icons), page through it, change its wallpaper, or return there from a virtual app. Use observe, open_app, gestures, press (home/back) and type_text on the displayed virtual screen. Not available in batch. See phone_status first.",
         &[must(
             "action",
             Kind::OneOf(&["view", "next", "previous", "wallpaper", "home"]),

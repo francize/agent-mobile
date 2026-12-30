@@ -158,6 +158,7 @@ public enum HelperCommand: Equatable, Sendable {
     /// Written with its raw payload by `HelperClient.sendVideo`.
     case video(timestamp: UInt64, key: Bool, length: Int)
     /// An outside agent may use the phone from now on, or again after a person took over.
+    case outsideVirtual(grant: UInt64, level: AgentLevel, turn: Int)
     case outsideStart(grant: UInt64, level: AgentLevel)
     case outsideStop
     /// One tool. Answered by exactly one `outsideResult` with the same id.

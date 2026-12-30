@@ -158,6 +158,33 @@ final class OutsideTests: AppTestCase {
         }
     }
 
+    func testAndroidFollowsVisibleDisplayWithoutAnotherPrompt() async throws {
+        set("FAKE_ANDROID", "alone")
+        try await start("app")
+        model.pictureTurned(1)
+        try await admit()
+        model.changeDisplay("virtual")
+        XCTAssertTrue(model.switchingDisplay)
+        XCTAssertFalse(model.outside.isAdmitted)
+        let blocked = try await answer("observe")
+        XCTAssertNotNil(blocked["error"])
+        model.pictureTurned(0x600002)
+        let status = try await answer("phone_status")
+        XCTAssertEqual(status["ok"]?["display"], "virtual")
+        try await admit()
+        XCTAssertTrue(commands().contains("agent.virtual"))
+        let page = try await answer("virtual_desktop", #"{"action":"next"}"#)
+        XCTAssertNotNil(page["ok"])
+        let global = try await answer("batch", #"{"steps":[{"tool":"shell","args":{"command":"pwd"}}]}"#)
+        XCTAssertEqual(global["error"]?["code"], "UNSUPPORTED")
+        XCTAssertFalse(commands().contains { $0.hasPrefix("agent.call.batch") })
+        model.changeDisplay("main")
+        XCTAssertFalse(model.outside.isAdmitted)
+        model.pictureTurned(0x040003)
+        try await admit()
+        XCTAssertEqual(commands().filter { $0.hasPrefix("agent.start.") }.count, 2)
+    }
+
     func testAnAndroidPhoneNeedsNoRunner() async throws {
         set("FAKE_ANDROID", "alone"); set("FAKE_RUNNER", "UNSUPPORTED")
         try await start()

@@ -31,7 +31,10 @@ extension AppModel {
             status["display"] = .string(switchingDisplay ? "switching" : isVirtual ? "virtual" : "main")
             status["virtual_desktop"] = .bool(isVirtual && !switchingDisplay && isLive && control == .ready)
         }
-        return AgentAnswer(.done(status, text: "\(line(device))\n\(access.sentence(outside.buttons))"))
+        let display = isVirtual && !switchingDisplay
+            ? "Android virtual display. Observe and act on the visible display. Use open_app with an exact name or package, press home/back, type_text for a short draft in an empty field on supported Android 16+. No clipboard or submit.\n"
+            : isAndroid && !switchingDisplay ? "Android main display.\n" : ""
+        return AgentAnswer(.done(status, text: "\(display)\(line(device))\n\(access.sentence(outside.buttons))"))
     }
 
     private func isShown(_ device: Device) -> Bool { hasVideo && device.id == selectedID }
@@ -62,10 +65,8 @@ extension AppModel {
     /// Nil when it can. Otherwise a sentence for the agent.
     var outsideProblem: String? {
         if switchingDisplay { return "Changing displays. Wait for the next picture." }
-        if isVirtual {
-            return isDesktopHome
-                ? "Only virtual_desktop is available, with approval for each call. No app access or typing."
-                : "Only virtual_desktop with action home is available, with approval. No app access or typing."
+        if isVirtual && window?.occlusionState.contains(.visible) == false {
+            return "Show the virtual display window first."
         }
         if case .failed = helperStatus {
             return "A part of AgentMobile stopped. The person has to click \(L("card.restart")) in AgentMobile, or reinstall it."
@@ -84,8 +85,8 @@ extension AppModel {
 
     /// Picture and touch change in many places, so this follows their properties.
     func phoneMayHaveChanged() {
-        let blocked = switchingDisplay || isVirtual
-        let (id, problem) = (hasVideo && !blocked ? selectedID : nil, outsideProblem)
+        let blocked = switchingDisplay || (isVirtual && window?.occlusionState.contains(.visible) == false)
+        let (id, problem) = (hasVideo && !blocked ? selectedID.map { isVirtual ? $0 + "#virtual" : $0 } : nil, outsideProblem)
         guard id != outside.phoneID || problem != outside.problem else { return }
         // A person may use it by hand until it is back. The helper forgets with its connection too.
         if problem != nil { words.forget() }

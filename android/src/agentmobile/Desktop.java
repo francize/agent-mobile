@@ -352,6 +352,66 @@ final class Desktop {
         }
     }
 
+    static synchronized boolean mayAct(Screen screen) {
+        if (!selected || revision != screen.revision || instance.id != screen.displayId
+                || !instance.unlocked() || !instance.touchable) return false;
+        if (instance.home) return true;
+        try {
+            return instance.active.equals(instance.foreground())
+                    && (instance.borrowing() ? instance.draft.focus.verified() : instance.isolated || keyboardIdle());
+        } catch (Exception unavailable) { return false; }
+    }
+
+    static synchronized boolean matches(Screen screen, String pkg) {
+        return mayAct(screen) && !instance.home && pkg.equals(instance.active);
+    }
+
+    static synchronized boolean navigate(Screen screen, String action) {
+        if (!mayAct(screen)) return false;
+        if (instance.home && (action.equals("previous") || action.equals("next") || action.equals("wallpaper")))
+            return command(action);
+        if (!action.startsWith("open:")) return false;
+        if (!instance.isolated) {
+            try { if (!keyboardIdle()) return false; }
+            catch (Exception unknown) { return false; }
+        }
+        String name = action.substring(5).trim();
+        if (name.isEmpty() || name.length() > 256) return false;
+        ResolveInfo match = null;
+        for (ResolveInfo item : instance.apps) {
+            if (!name.equals(item.activityInfo.packageName)
+                    && !name.equalsIgnoreCase(item.loadLabel(instance.context.getPackageManager()).toString())) continue;
+            if (match != null && !match.activityInfo.packageName.equals(item.activityInfo.packageName)) return false;
+            match = item;
+        }
+        if (match == null) return false;
+        try {
+            instance.conflict = null;
+            instance.wrote = false;
+            instance.launch(match, false);
+            return instance.conflict == null && !instance.home
+                    && match.activityInfo.packageName.equals(instance.foreground());
+        } catch (Exception unavailable) {
+            return false;
+        } finally { revision++; }
+    }
+
+    static synchronized String desktopTree(Screen screen, long reading) throws org.json.JSONException {
+        if (!selected || !instance.home || revision != screen.revision || instance.id != screen.displayId)
+            return null;
+        org.json.JSONArray nodes = new org.json.JSONArray();
+        for (int i = 0; i < PAGE && instance.page * PAGE + i < instance.visible.size(); i++) {
+            ResolveInfo item = instance.visible.get(instance.page * PAGE + i);
+            int x = 120 + 220 * (i % 4), y = 284 + 200 * (i / 4);
+            nodes.put(new org.json.JSONObject().put("role", "button").put("clickable", true)
+                    .put("label", item.loadLabel(instance.context.getPackageManager()).toString())
+                    .put("id", item.activityInfo.packageName).put("box", new org.json.JSONArray()
+                            .put(x - 92).put(y - 66).put(x + 92).put(y + 98)));
+        }
+        return new org.json.JSONObject().put("nodes", nodes).put("complete", false).put("reading", reading)
+                .put("width", WIDTH).put("height", HEIGHT).toString();
+    }
+
     static synchronized boolean canTap(Screen screen, float x, float y) {
         if (!selected || screen.revision != revision) return false;
         if (instance.home) return x >= 0 && x <= 1 && y >= 0.90f && y <= 1;

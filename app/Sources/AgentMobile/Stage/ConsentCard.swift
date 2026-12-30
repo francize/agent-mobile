@@ -45,7 +45,7 @@ struct ConsentCard: View {
             if !client.launcher.isEmpty {
                 Text(L("outside.card.launcher", client.launcher)).foregroundStyle(Theme.text)
             }
-            Text(L("outside.card.detail"))
+            Text(L(model.isVirtual ? "outside.card.virtual" : "outside.card.detail"))
             Text(L("outside.card.stop"))
         } buttons: {
             PillButton(title: L("outside.card.refuse"), color: Theme.barButton) { model.tellOutside(.refuse) }

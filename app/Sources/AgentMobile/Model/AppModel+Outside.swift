@@ -45,7 +45,6 @@ extension AppModel {
 
     /// At quit. What the agent holds is lifted while the helper still listens.
     func closeAgentSocket() {
-        cancelDesktopRequest()
         tellOutside(.quit)
         agentSocket?.stop()
         agentSocket = nil
@@ -61,12 +60,10 @@ extension AppModel {
         case .called(let connection, let request, let tool, let args, let at):
             called(tool, args, from: connection, request, at)
         case .cancelled(let connection, let request):
-            if desktopRequest?.client.id == connection, desktopRequest?.id == request { return cancelDesktopRequest() }
             guard let id = outsideCalls.first(where: { $1.connection == connection && $1.request == request })?.key else { return }
             tellOutside(.cancelled(id))
             forgetCall(id, .interrupted)
         case .closed(let connection):
-            if desktopRequest?.client.id == connection { cancelDesktopRequest() }
             tellOutside(.left(connection))
             agentClients[connection] = nil
             nameAgent()
@@ -82,11 +79,27 @@ extension AppModel {
 
     private func called(_ tool: String, _ args: JSON, from connection: Int, _ request: UInt64, _ at: TimeInterval) {
         guard let client = agentClients[connection] else { return }
-        if tool == "virtual_desktop" {
-            return askForDesktop(args, from: client, request: request)
+        // The socket may already have queued this behind a call for the old display.
+        if at < outsideDisplaySince && !["phone_status", "list_phones"].contains(tool) {
+            let error = ToolError(code: "SCREEN_CHANGED", message: "The display changed. Observe again.")
+            agentSocket?.answer(connection, id: request, AgentAnswer(.failed(error)))
+            return
+        }
+        if tool == AgentTool.virtualDesktop.rawValue {
+            guard let action = args["action"]?.string, allowsDesktopAction(action) else {
+                let error = ToolError(code: "PHONE_NOT_READY", message: "Show the virtual desktop first. Only home works from a virtual app.")
+                agentSocket?.answer(connection, id: request, AgentAnswer(.failed(error)))
+                return
+            }
+            if action == "view" { return called("observe", ["image": true], from: connection, request, at) }
         }
         if let answer = answerAboutPhones(tool, to: client) {
             agentSocket?.answer(connection, id: request, answer)
+            return
+        }
+        if isVirtual && (isRecording || bar.state != .closed || !virtualTool(tool, args)) {
+            let error = ToolError(code: "UNSUPPORTED", message: "This action is unavailable on the current virtual display. Check phone_status.")
+            agentSocket?.answer(connection, id: request, AgentAnswer(.failed(error)))
             return
         }
         let call = OutsideAgent.Call(id: nextOutsideID(), client: client, tool: tool, args: args)
@@ -103,6 +116,20 @@ extension AppModel {
             guard let answer else { return tellOutside(.call(call, at: at)) }
             if case .done = answer.result { agentRecording = nil }
             give(answer, to: call.id)
+        }
+    }
+
+    // Screen actions only. Exclude Mac-side operations before inspecting any files or requesting consent.
+    private func virtualTool(_ tool: String, _ args: JSON) -> Bool {
+        switch tool {
+        case "virtual_desktop", "observe", "tap", "tap_text", "double_tap", "long_press", "swipe", "scroll", "draw",
+             "wait_for", "list_apps", "open_app", "press", "type_text", "ask_human": return true
+        case "batch":
+            return args["steps"]?.array?.allSatisfy {
+                guard let name = $0["tool"]?.string, name != "batch" else { return false }
+                return virtualTool(name, $0["args"] ?? [:])
+            } == true
+        default: return false
         }
     }
 
@@ -136,7 +163,7 @@ extension AppModel {
             // The helper knows best whether the Runner of an iPhone is there. Reads nothing, so it needs no grant.
             send(.outsideCall(id: id, grant: 0, tool: "ready", args: [:]))
         case .start(let grant, let level):
-            send(.outsideStart(grant: grant, level: level))
+            send(isVirtual ? .outsideVirtual(grant: grant, level: level, turn: turn) : .outsideStart(grant: grant, level: level))
             warmUpWords()
         case .rest(let grant, let handedOver):
             send(.outsideCall(id: nextOutsideID(), grant: grant, tool: "rest", args: handedOver ? ["handed_over": true] : [:]))

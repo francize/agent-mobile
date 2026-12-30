@@ -12,7 +12,7 @@ extension AppModel {
     /// Whoever else was at it, Skydive or an outside agent, is out before the input leaves. The helper lifts its finger.
     /// Only for input that really leaves: without it the helper lets an outside agent go on, whatever the window says.
     private func takeOver() {
-        if isVirtual { cancelDesktopRequest(); closeAgent() } else { agent(.humanTouch) }
+        if isVirtual { closeAgent() } else { agent(.humanTouch) }
         tellOutside(.humanInput)
     }
 

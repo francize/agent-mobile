@@ -210,6 +210,25 @@ impl App {
             }
             Command::Geometry { w, h } => self.set_frame(w, h),
             Command::AgentStart { grant, level } => self.start_agent(grant, level),
+            Command::AgentVirtual { grant, level, turn } => {
+                let pair = self
+                    .control
+                    .ready_input()
+                    .zip(self.control.reach())
+                    .zip(self.control.android().cloned());
+                match pair {
+                    Some(((input, reach), link))
+                        if turn == self.visible_turn
+                            && turn & 0x400000 != 0
+                            && !self.switching
+                            && !self.skydive.is_running()
+                            && reach.android =>
+                    {
+                        self.desk.start_virtual(grant, level, input, reach, link);
+                    }
+                    _ => self.desk.refuse(grant),
+                }
+            }
             Command::AgentStop => {
                 self.desk.stop();
                 self.control.end_eyes();
@@ -232,6 +251,9 @@ impl App {
                 }
             }
             Command::ScreenStart { id } => {
+                if self.desk.virtual_grant() {
+                    self.desk.disconnected();
+                }
                 self.visible_turn = 0;
                 self.switching = false;
                 self.screen.start(id, self.backend.clone(), false);
@@ -268,6 +290,9 @@ impl App {
                 self.screen.select(&id, turn, &action);
             }
             Command::ScreenStop => {
+                if self.desk.virtual_grant() {
+                    self.desk.disconnected();
+                }
                 self.visible_turn = 0;
                 self.switching = false;
                 self.screen.stop();
@@ -279,6 +304,9 @@ impl App {
                         && (self.visible_turn ^ turn) & 0xf00000 != 0
                     {
                         self.stop_skydive();
+                    }
+                    if (self.visible_turn ^ turn) & 0x400000 != 0 {
+                        self.desk.disconnected();
                     }
                     self.visible_turn = turn;
                     self.switching = false;
@@ -315,7 +343,9 @@ impl App {
 
     fn start_agent(&mut self, grant: u64, level: Level) {
         match self.control.ready_input().zip(self.control.reach()) {
-            Some((input, reach)) if self.obstacle().is_none() => {
+            Some((input, reach))
+                if self.visible_turn & 0x400000 == 0 && self.obstacle().is_none() =>
+            {
                 self.desk.start(grant, level, input, reach);
             }
             _ => self.desk.refuse(grant),
@@ -325,7 +355,7 @@ impl App {
     /// Why no outside agent can use the phone now, whatever it may do.
     fn obstacle(&self) -> Option<CallError> {
         if self.switching
-            || self.visible_turn & 0x400000 != 0
+            || self.desk.virtual_grant() != (self.visible_turn & 0x400000 != 0)
             || self.control.ready_input().is_none()
         {
             return Some(agent::not_connected());

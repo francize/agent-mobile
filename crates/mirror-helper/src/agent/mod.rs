@@ -18,6 +18,7 @@ mod sample;
 pub mod sight;
 mod tools;
 mod typing;
+mod virtual_screen;
 mod words;
 
 use std::collections::VecDeque;
@@ -74,6 +75,7 @@ pub type Outcome = Result<Done, CallError>;
 /// What a call works with. All waits of `eyes` and `apps` have a limit, and all futures here may
 /// be dropped at any time.
 pub struct Kit {
+    panel: Option<virtual_screen::Panel>,
     pub hands: Hands,
     /// They do not see a secret that the agent has typed. For everything that it gets to read.
     pub eyes: Arc<dyn Eyes>,
@@ -143,6 +145,7 @@ pub struct Desk {
 }
 
 struct Grant {
+    panel: Option<mirror_input::AndroidLink>,
     number: u64,
     level: Level,
     input: InputHandle,
@@ -185,9 +188,15 @@ impl Desk {
 
     /// Which turn of an Android phone that picture shows: the agent sees the same one.
     pub fn set_turn(&mut self, turn: u32) {
+        let changed = self.view.borrow().turn() != turn;
         self.view.send_modify(|view| view.set_turn(turn));
         if let Some(grant) = &self.grant {
-            grant.input.set_agent_turn(turn);
+            if grant.panel.is_none() {
+                grant.input.set_agent_turn(turn);
+            } else if changed {
+                self.forget();
+                *grant.still.lock().unwrap() = None;
+            }
         }
     }
 
@@ -205,12 +214,30 @@ impl Desk {
         // From now on worthless for what is left of an earlier call.
         let input = input.grant_agent();
         self.grant = Some(Grant {
+            panel: None,
             number,
             level,
             input,
             reach,
             still: Still::default(),
         });
+    }
+
+    pub fn start_virtual(
+        &mut self,
+        number: u64,
+        level: Level,
+        input: InputHandle,
+        reach: Reach,
+        link: mirror_input::AndroidLink,
+    ) {
+        self.forget();
+        self.start(number, level, input, reach);
+        self.grant.as_mut().unwrap().panel = Some(link);
+    }
+
+    pub fn virtual_grant(&self) -> bool {
+        self.grant.as_ref().is_some_and(|g| g.panel.is_some())
     }
 
     /// The phone is not free, or not there.
@@ -344,7 +371,13 @@ impl Desk {
         let Some(grant) = current else {
             return Some(taken_over());
         };
-        permit(&call.tool, grant.level).err()
+        if grant.panel.is_some() {
+            virtual_screen::check(&call.tool, &call.args)
+                .err()
+                .or_else(|| permit(&call.tool, grant.level).err())
+        } else {
+            permit(&call.tool, grant.level).err()
+        }
     }
 
     fn start_next(&mut self) {
@@ -364,13 +397,21 @@ impl Desk {
         let mut hands = Hands::new(phone, tell.clone());
         hands.sent_in_landscape = landscape;
         hands.draws_in_landscape = landscape;
+        let panel = grant.panel.clone().map(|link| {
+            virtual_screen::Panel::new(link, grant.input.clone(), self.view.borrow().turn())
+        });
+        let eyes: Arc<dyn Eyes> = match &panel {
+            Some(p) => p.eyes.clone(),
+            None => grant.reach.eyes.clone(),
+        };
         let kit = Kit {
+            panel,
             hands,
             eyes: Arc::new(Discreet {
-                eyes: grant.reach.eyes.clone(),
+                eyes: eyes.clone(),
                 secrets: self.secrets.clone(),
             }),
-            bare: grant.reach.eyes.clone(),
+            bare: eyes,
             secrets: self.secrets.clone(),
             apps: grant.reach.apps.clone(),
             seen: self.seen.clone(),
@@ -429,6 +470,9 @@ impl Desk {
             return;
         };
         // After human input the finger is up already.
+        if let Some(link) = &grant.panel {
+            link.cancel_virtual_edit();
+        }
         grant.input.revoke_agent();
         self.lift_drawn_finger();
         if tell {
@@ -476,6 +520,9 @@ impl Desk {
             return false;
         }
         self.lift_drawn_finger();
+        if let Some(link) = self.grant.as_ref().and_then(|g| g.panel.as_ref()) {
+            link.cancel_virtual_edit();
+        }
         self.cut_short(cancelled());
         true
     }

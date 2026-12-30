@@ -10,6 +10,7 @@ public enum AgentTool: String, CaseIterable, Sendable {
     case setOrientation = "set_orientation"
     case askHuman = "ask_human"
     case listApps = "list_apps"
+    case virtualDesktop = "virtual_desktop"
     case openApp = "open_app"
     case stopApp = "stop_app"
     case openURL = "open_url"

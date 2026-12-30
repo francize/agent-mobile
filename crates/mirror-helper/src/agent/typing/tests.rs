@@ -150,6 +150,7 @@ impl Stage {
         phone.android = android;
         let view = phone.view.clone();
         let kit = Kit {
+            panel: None,
             hands: Hands::new(phone, unbounded_channel().0),
             eyes: Arc::new(Discreet {
                 eyes: script.clone(),

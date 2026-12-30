@@ -568,3 +568,33 @@ async fn draft_requires_the_same_visible_agent_turn_and_never_falls_back_to_past
         rig.silent().await;
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn virtual_mcp_has_a_bound_finger_and_never_uses_paste() {
+    let mut rig = Rig::new().await;
+    assert!(!rig.link.virtual_action(1, "home").await.unwrap());
+    assert!(
+        !rig.link
+            .virtual_action(0x600001, "write:draft")
+            .await
+            .unwrap()
+    );
+    rig.input.set_turn(0xd00001);
+    rig.input.set_virtual_agent_turn(0xd00001);
+    let input = rig.input.grant_agent();
+    let touch = tokio::spawn(async move { input.agent_touch(Down, 0.0, 0.0).await });
+    let packet = rig.heard().await;
+    assert_eq!(packet.event, device::VIRTUAL_DOWN);
+    assert_eq!(&packet.body[..], b"0.00000_0.00000_0_13631489");
+    rig.answer(&packet, false).await;
+    assert!(touch.await.unwrap().is_err());
+    let link = rig.link.clone();
+    let draft = tokio::spawn(async move { link.virtual_action(0xd00001, "write:draft").await });
+    let packet = rig.heard().await;
+    assert_eq!(packet.event, device::VIRTUAL_ACTION);
+    assert_eq!(&packet.body[..], b"13631489:write:draft");
+    rig.answer(&packet, true).await;
+    assert_eq!(draft.await.unwrap(), Ok(true));
+    rig.link.cancel_virtual_edit();
+    assert_eq!(rig.heard().await.event, device::VIRTUAL_REVOKE);
+}

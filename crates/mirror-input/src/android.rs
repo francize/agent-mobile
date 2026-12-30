@@ -236,6 +236,22 @@ impl AndroidLink {
         Ok(answer.body.first() == Some(&1))
     }
 
+    /// Stop a pending virtual edit even while a tool is waiting for the phone.
+    pub fn cancel_virtual_edit(&self) {
+        self.tell(DEVICE, device::VIRTUAL_REVOKE);
+    }
+
+    pub async fn virtual_action(&self, turn: u32, action: &str) -> Result<bool, String> {
+        if turn & 0x400000 == 0 {
+            return Ok(false);
+        }
+        if action.starts_with("write:") && turn & 0xf40000 != 0xd00000 {
+            return Ok(false);
+        }
+        self.ask_device(device::VIRTUAL_ACTION, format!("{turn}:{action}"))
+            .await
+    }
+
     /// Ordered with input on the same socket. Only a matching format and frame confirm a switch.
     pub fn select(&self, turn: u32, action: &str) {
         let wire = Packet::new(DEVICE, device::TARGET, 0, format!("{turn}:{action}")).encode();
@@ -529,11 +545,22 @@ impl Phone for AndroidPhone {
         } else {
             Finger::Virtual
         });
-        let place = format!("{}_{}", Self::place(point), aim.turn);
+        let outside = aim.virtual_mcp();
+        let turn = if outside {
+            aim.turn & !Aim::MCP
+        } else {
+            aim.turn
+        };
+        let place = format!("{}_{}", Self::place(point), turn);
         if !aim.wait {
             return self.0.write(device::TOUCH_DOWN, place).await.map(|()| true);
         }
-        let pressed = self.0.ask_device(device::TOUCH_DOWN, place).await?;
+        let event = if outside {
+            device::VIRTUAL_DOWN
+        } else {
+            device::TOUCH_DOWN
+        };
+        let pressed = self.0.ask_device(event, place).await?;
         if !pressed {
             self.0.finger(Finger::Up);
         }

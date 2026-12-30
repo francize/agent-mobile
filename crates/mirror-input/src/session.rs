@@ -134,6 +134,11 @@ impl InputHandle {
         self.queue.push(Item::AgentTurn(turn));
     }
 
+    /// Bind an MCP gesture to a virtual frame. Invalid turns cannot become main-screen input.
+    pub fn set_virtual_agent_turn(&self, turn: u32) {
+        self.set_agent_turn(turn | crate::owner::Aim::MCP | 0x400000);
+    }
+
     /// Human finger, in 0..=1 of the visible frame. Never blocks. Points outside are ignored,
     /// except that `Up` and `Cancel` always lift.
     pub fn touch(&self, phase: TouchPhase, x: f64, y: f64) {

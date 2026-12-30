@@ -41,6 +41,9 @@ pub(crate) mod device {
     pub const BOUND_KEY: u8 = 22;
     pub const BOUND_PASTE: u8 = 23;
     pub const DRAFT: u8 = 24;
+    pub const VIRTUAL_ACTION: u8 = 25;
+    pub const VIRTUAL_DOWN: u8 = 26;
+    pub const VIRTUAL_REVOKE: u8 = 27;
 }
 
 /// Each is answered with its own event, or with `ERROR`. Only `CANCEL` is no question: it has the

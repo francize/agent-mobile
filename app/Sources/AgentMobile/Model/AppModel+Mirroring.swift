@@ -166,7 +166,10 @@ extension AppModel {
         guard isCapturing, isAndroid, turn != self.turn else { return }
         cancelInput()
         if isVirtual && (self.turn ^ turn) & 0xf00000 != 0 { closeAgent() }
-        cancelDesktopRequest()
+        if isVirtual || turn & 0x400000 != 0 {
+            words.forget()
+            outsideDisplaySince = outsideClock()
+        }
         self.turn = turn
         desktopText = ""
         if writingVirtual {

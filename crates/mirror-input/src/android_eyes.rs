@@ -21,16 +21,49 @@ const TOO_LONG: EyesError = EyesError::FieldRefused(
 const NOT_TAKEN: EyesError = EyesError::FieldRefused("the app did not take it");
 
 /// Keeps the connection to the phone open, like every clone of the link.
-pub struct AndroidEyes(AndroidLink);
+pub struct AndroidEyes(
+    AndroidLink,
+    Option<std::sync::Arc<std::sync::atomic::AtomicU32>>,
+);
 
 impl AndroidEyes {
     pub fn new(link: AndroidLink) -> Self {
-        Self(link)
+        Self(link, None)
+    }
+
+    pub fn virtual_display(
+        link: AndroidLink,
+        turn: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    ) -> Self {
+        Self(link, Some(turn))
+    }
+
+    pub async fn fill_empty(&self, text: &str) -> Result<(), EyesError> {
+        if self.1.is_none() {
+            return Err(EyesError::Unsupported);
+        }
+        self.ask::<IgnoredAny>(tree::SET_TEXT, json!({"text":text}))
+            .await
+            .map(drop)
     }
 
     /// When this gives up, the connection goes on, and an answer that still comes is dropped.
     /// No error repeats anything of the question or of the answer.
     async fn ask<T: DeserializeOwned>(&self, event: u8, with: Value) -> Result<T, EyesError> {
+        let mut with = with;
+        if let Some(turn) = &self.1 {
+            if !matches!(
+                event,
+                tree::READ | tree::MARK | tree::SETTLED | tree::SET_TEXT
+            ) {
+                return Err(EyesError::Unsupported);
+            }
+            let visible = turn.load(std::sync::atomic::Ordering::Acquire);
+            if visible & 0x400000 == 0 {
+                return Err(EyesError::NotConnected);
+            }
+            with["virtualTurn"] = json!(visible);
+        }
         let body = with.to_string();
         if body.len() > LONGEST_REQUEST {
             return Err(TOO_LONG);

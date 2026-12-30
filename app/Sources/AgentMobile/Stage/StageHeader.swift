@@ -27,7 +27,7 @@ struct StageHeader: View {
                 PrivateText(device.name).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text)
                     .allowsHitTesting(false)
                 HStack(spacing: 6) {
-                    Text(model.isVirtual ? L(model.bar.isStreaming ? "desktop.sharing" : "desktop.local") : device.subtitle).font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                    Text(model.isVirtual ? L(model.outside.isAdmitted ? "desktop.agent" : model.bar.isStreaming ? "desktop.sharing" : "desktop.local") : device.subtitle).font(.system(size: 11)).foregroundStyle(Theme.secondary)
                         .allowsHitTesting(false)
                     if model.isVirtual {
                         Image(systemName: model.virtualFocusProtected && model.androidMajor >= 16 ? "keyboard" : "exclamationmark.triangle")
@@ -195,7 +195,7 @@ private struct DisplayPicker: View {
             Button(L("desktop.close"), role: .destructive) { model.disconnect() }
             Button(L("gate.cancel"), role: .cancel) {}
         }
-        .disabled(model.isRecording || model.switchingDisplay || model.outside.isAdmitted)
+        .disabled(model.isRecording || model.switchingDisplay)
         .task(id: eligible ? model.selectedID : nil) {
             guard eligible else { model.showsDesktopGuide = false; return }
             try? await Task.sleep(for: .milliseconds(350))

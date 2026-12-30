@@ -155,7 +155,6 @@ final class AppModel {
     var asksToCloseDesktop = false
     var asksToShowPhone = false
     var desktopFilter = ""
-    @ObservationIgnored var desktopRequest: DesktopRequest?
     var desktopText = ""
     var writingVirtual = false
     @ObservationIgnored var displayDeadline: Deadline?
@@ -218,6 +217,7 @@ final class AppModel {
     @ObservationIgnored var outsideTimer: Deadline?
     @ObservationIgnored var pausedPillTimer: Deadline?
     /// Also asked on the queue of the socket.
+    @ObservationIgnored var outsideDisplaySince: TimeInterval = 0
     @ObservationIgnored var outsideClock: @Sendable () -> TimeInterval = uptime
     @ObservationIgnored var appIsInFront = { NSApp.isActive }
     @ObservationIgnored var callPerson = PersonCall.send
