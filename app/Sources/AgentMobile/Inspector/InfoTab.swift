@@ -192,12 +192,10 @@ private struct MirrorPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle(isOn: startsWhenPluggedIn) {
-                Text(L("connect.auto")).font(.system(size: 13)).foregroundStyle(Theme.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            option(L("connect.auto"), isOn: startsWhenPluggedIn)
+            if model.offersDesktop(for: device) || (device.platform == .android && model.autoVirtual[device.id] == true) {
+                option(L("desktop.auto"), isOn: opensVirtualScreen)
             }
-            .toggleStyle(.switch)
-            .controlSize(.mini)
             HStack(spacing: 8) {
                 if model.isMirrored(device) {
                     CardButton(title: L("menu.reconnect")) { model.reconnect() }.disabled(model.capture == .idle)
@@ -211,6 +209,19 @@ private struct MirrorPanel: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .overlay(alignment: .top) { Theme.hairline.frame(height: 1) }
+    }
+
+    private func option(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Text(title).font(.system(size: 13)).foregroundStyle(Theme.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.mini)
+    }
+
+    private var opensVirtualScreen: Binding<Bool> {
+        Binding(get: { model.autoVirtual[device.id] == true }, set: { model.autoVirtual[device.id] = $0 })
     }
 
     /// Off is an answer too: the Connect button does not ask about this phone any more.

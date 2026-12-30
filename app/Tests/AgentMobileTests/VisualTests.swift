@@ -115,6 +115,18 @@ final class VisualTests: AppTestCase {
             try await still(openWindow(size), "mcp-row-\(name)")
         }
     }
+    func testDesktopPreference() async throws {
+        set("FAKE_ANDROID", "alone")
+        try await launch()
+        model.pictureTurned(1)
+        model.introduceDesktop(for: "DROID-0001")
+        try card(DesktopGuide(), "desktop-guide")
+        try card(DesktopExplanation(text: L("desktop.screenHelp")), "desktop-screen-help")
+        try card(DesktopExplanation(text: L("desktop.inputHelp")), "desktop-input-help")
+        model.openDesktopByDefault(for: "DROID-0001")
+        model.pictureTurned(0x600002)
+        try card(InfoTab().frame(width: Metrics.inspector, height: 460), "desktop-options")
+    }
     func testMcpWithAndroid() async throws {
         set("FAKE_ANDROID", "alone")
         try await launch("app")

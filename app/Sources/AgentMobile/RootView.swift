@@ -88,7 +88,7 @@ private struct ConnectAlert: ViewModifier {
                 Button(L("connect.ask.always")) { model.answerConnectQuestion(for: device.id, automatically: true) }
                     .keyboardShortcut(.defaultAction)
                 Button(L("connect.ask.once")) { model.answerConnectQuestion(for: device.id, automatically: false) }
-                Button(L("gate.cancel"), role: .cancel) { model.connectQuestion = nil; model.virtualRequested = false }
+                Button(L("gate.cancel"), role: .cancel) { model.connectQuestion = nil }
             } message: { device in
                 Text(model.connectQuestionDetail(device))
             }

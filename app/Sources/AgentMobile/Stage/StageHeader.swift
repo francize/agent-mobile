@@ -169,21 +169,8 @@ private struct DisplayPicker: View {
             .help(model.desktopInputNote)
             .focused($focused)
             .popover(isPresented: $model.showsDesktopGuide, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(L("desktop.title")).font(.system(size: 13, weight: .semibold))
-                    Text(L("desktop.detail") + "\n\n" + model.desktopInputNote).font(.system(size: 12)).foregroundStyle(Theme.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Spacer()
-                        Button(L("desktop.later")) { model.showsDesktopGuide = false }
-                            .keyboardShortcut(.cancelAction)
-                        Button(L("desktop.open")) { model.changeDisplay("virtual") }
-                            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    }
-                }
-                .padding(16).frame(width: 300)
-                .onAppear { model.defaults.set(true, forKey: AppModel.guideKey) }
-                .onDisappear { focused = true }
+                DesktopGuide()
+                    .onDisappear { focused = true }
             }
         }
         .frame(width: 156)
@@ -197,12 +184,98 @@ private struct DisplayPicker: View {
         }
         .disabled(model.isRecording || model.switchingDisplay)
         .task(id: eligible ? model.selectedID : nil) {
-            guard eligible else { model.showsDesktopGuide = false; return }
+            guard eligible, let id = model.selectedID else { model.showsDesktopGuide = false; return }
+            guard model.autoVirtual[id] == nil else { return }
             try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled, eligible, !model.defaults.bool(forKey: AppModel.guideKey),
-                  model.window?.attachedSheet == nil else { return }
-            model.showsDesktopGuide = true
+            guard !Task.isCancelled, eligible, model.window?.attachedSheet == nil else { return }
+            model.introduceDesktop(for: id)
         }
         .onDisappear { model.showsDesktopGuide = false }
+    }
+}
+
+struct DesktopGuide: View {
+    @Environment(AppModel.self) private var model
+    private enum Topic { case screen, input }
+    @State private var tip: Topic?
+    @State private var interacted = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            explanation(.screen, title: L("desktop.title"), text: L("desktop.screenHelp"))
+            Text(L("desktop.detail")).font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 4) {
+                explanation(.input, title: L("desktop.inputTitle"), text: L("desktop.inputHelp"))
+                Text(model.desktopInputNote).font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(L("connect.ask.detail")).font(.system(size: 12)).foregroundStyle(Theme.secondary)
+            HStack {
+                Spacer()
+                Button(L("desktop.later")) { model.showsDesktopGuide = false }
+                    .keyboardShortcut(.cancelAction)
+                if !model.isVirtual {
+                    Button(L("desktop.once")) { model.changeDisplay("virtual") }
+                }
+                if let id = model.selectedID {
+                    Button(L("desktop.always")) { model.openDesktopByDefault(for: id) }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .padding(16).frame(width: 300)
+        .task {
+            // Wait for the enclosing popover to acquire its window.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, !interacted else { return }
+            tip = .screen
+        }
+    }
+
+    private func explanation(_ topic: Topic, title: String, text: String) -> some View {
+        let visible = Binding(get: { tip == topic }, set: { if !$0 && tip == topic { tip = nil } })
+        return Button {
+            interacted = true
+            tip = topic
+        } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                    .foregroundStyle(topic == .input ? Theme.accentLight : Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: tip == topic ? "questionmark.circle.fill" : "questionmark.circle")
+                    .foregroundStyle(Theme.accentLight)
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityHint(text)
+        .onHover { inside in
+            if inside {
+                interacted = true
+                tip = topic
+            } else if tip == topic {
+                tip = nil
+            }
+        }
+        // Anchor at the edge of the guide, even for short labels.
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .popover(isPresented: visible, arrowEdge: .trailing) {
+            DesktopExplanation(text: text)
+        }
+    }
+}
+
+struct DesktopExplanation: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.text)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(12).frame(width: 236, alignment: .leading)
     }
 }

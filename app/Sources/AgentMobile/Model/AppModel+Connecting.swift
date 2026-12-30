@@ -86,13 +86,13 @@ extension AppModel {
     }
 
     /// The Connect button. Asks once for each phone what to do when it is plugged in again.
-    func connect(_ id: String) { connect(id, virtual: false) }
+    func connect(_ id: String) { connect(id, virtual: nil) }
 
-    func connect(_ id: String, virtual: Bool) {
+    func connect(_ id: String, virtual: Bool?) {
         guard let device = listedDevices.first(where: { $0.id == id }), Self.canMirror(device),
               !isMirrored(device) else { return }
-        virtualRequested = virtual && id == selectedID && offersDesktop
-        guard autoMirror[id] == nil, !options.demoAI else { return mirrorAfterClick(id) }
+        guard autoMirror[id] == nil, !options.demoAI else { return mirrorAfterClick(id, virtual: virtual) }
+        connectVirtual = virtual
         dontAskAgain = false
         connectQuestion = device
     }
@@ -101,21 +101,23 @@ extension AppModel {
     func answerConnectQuestion(for id: String, automatically: Bool) {
         connectQuestion = nil
         if automatically || dontAskAgain { autoMirror[id] = automatically }
-        mirrorAfterClick(id)
+        mirrorAfterClick(id, virtual: connectVirtual)
     }
 
     /// Only a click may bring up the Trust dialog on the phone. One that was forgotten may stay in the list a moment longer.
-    private func mirrorAfterClick(_ id: String) {
+    private func mirrorAfterClick(_ id: String, virtual: Bool?) {
         guard knownIDs.contains(id), listedDevices.contains(where: { $0.id == id }) else { return }
-        startMirroring(id)
+        startMirroring(id, virtual: virtual)
         if let device = selectedDevice, device.needsPairing { pair() }
     }
 
-    private func startMirroring(_ id: String) {
+    private func startMirroring(_ id: String, virtual: Bool? = nil) {
         starters = []
         freshIDs = []
         if id != selectedID { moveStage(to: id) }
         inspectedID = nil
+        // Moving the stage clears the old target. An explicit screen wins for this connection only.
+        virtualRequested = isAndroid && (virtual ?? (autoVirtual[id] == true))
         wantsMirror = true
         advance()
     }

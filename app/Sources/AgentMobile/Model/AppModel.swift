@@ -31,6 +31,7 @@ final class AppModel {
     /// Plugged in while nothing was mirrored, and nobody has clicked it yet.
     var freshIDs: Set<String> = []
     var connectQuestion: Device?
+    var connectVirtual: Bool?
     var dontAskAgain = false
     /// By device ID: starts when plugged in, or never asks. A phone that is missing here is asked about.
     var autoMirror: [String: Bool] = [:] { didSet { defaults.set(autoMirror, forKey: Self.autoMirrorKey) } }
@@ -147,6 +148,8 @@ final class AppModel {
     @ObservationIgnored var runningSource: FrameSource
     /// Which turn of an Android phone the picture shows. An iPhone is asked by the helper.
     var turn = 0
+    /// Per Android phone, independent of whether plugging it in starts a mirror.
+    var autoVirtual: [String: Bool] = [:] { didSet { defaults.set(autoVirtual, forKey: Self.autoVirtualKey) } }
     var virtualScreenAvailable = false
     var virtualRequested = false
     var switchingDisplay = false
@@ -239,6 +242,7 @@ final class AppModel {
         microphoneStatus = { options.demo ? .authorized : AVCaptureDevice.authorizationStatus(for: .audio) }
         video = AgentVideoLink(pipeline: pipeline)
         autoMirror = defaults.dictionary(forKey: Self.autoMirrorKey) as? [String: Bool] ?? [:]
+        autoVirtual = defaults.dictionary(forKey: Self.autoVirtualKey) as? [String: Bool] ?? [:]
         masksDetails = defaults.bool(forKey: Self.masksDetailsKey)
         connectPipeline()
     }

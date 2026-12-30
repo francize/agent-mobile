@@ -2,14 +2,17 @@ import AppKit
 import MirrorKit
 
 extension AppModel {
-    static let guideKey = "VirtualScreenGuide.v1"
+    static let autoVirtualKey = "AutoVirtual"
 
     var androidMajor: Int {
-        Int((selectedDevice?.osVersion ?? "").prefix(while: { $0.isNumber })) ?? 0
+        selectedDevice?.androidMajor ?? 0
     }
 
-    var offersDesktop: Bool {
-        isAndroid && selectedDevice?.trust == .trusted && androidMajor >= 8 && canMirror && virtualScreenAvailable
+    var offersDesktop: Bool { selectedDevice.map(offersDesktop(for:)) ?? false }
+
+    func offersDesktop(for device: Device) -> Bool {
+        device.platform == .android && device.trust == .trusted && device.androidMajor >= 8
+            && Self.canMirror(device) && virtualScreenAvailable
     }
 
     var virtualViewOnly: Bool { isVirtual ? turn & 0x040000 != 0 : androidMajor < 10 }
@@ -43,9 +46,24 @@ extension AppModel {
     var hasDisplayConflict: Bool { isDesktopHome && turn & 0x080000 != 0 }
 
     var canIntroduceDesktop: Bool {
-        offersDesktop && turn != 0 && !isVirtual && !switchingDisplay && control == .ready && isLive
+        offersDesktop && turn != 0 && !switchingDisplay && control == .ready && isLive
+            && !fingerIsDown && !asksToCloseDesktop && !asksToShowPhone && missingDevice == nil
             && gate == nil && connectQuestion == nil && !isRecording && !showsInspectorPopover
             && !showsLimits && !showsMcp && !showsAdbHelp && !outside.isAdmitted && bar.state == .closed
+    }
+
+    func introduceDesktop(for id: String) {
+        guard id == selectedID, canIntroduceDesktop, autoVirtual[id] == nil else { return }
+        // Dismissing the guide also counts as answering no.
+        autoVirtual[id] = false
+        showsDesktopGuide = true
+    }
+
+    func openDesktopByDefault(for id: String) {
+        guard id == selectedID, showsDesktopGuide, canIntroduceDesktop else { return }
+        showsDesktopGuide = false
+        autoVirtual[id] = true
+        if !isVirtual { changeDisplay("virtual") }
     }
 
     func sendDisplayCommand(_ command: HelperCommand) {
@@ -100,4 +118,8 @@ extension AppModel {
         virtualConsent = false
         turn = 0
     }
+}
+
+private extension Device {
+    var androidMajor: Int { Int(osVersion.prefix(while: { $0.isNumber })) ?? 0 }
 }

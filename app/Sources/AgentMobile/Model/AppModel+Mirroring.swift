@@ -97,6 +97,7 @@ extension AppModel {
         guard wantsMirror, !isCapturing, !isStoppingCapture, !isShuttingDown else { return }
         guard let device = selectedDevice, canMirror else { return }
         guard device.trust == .trusted || device.trust == .unknown && !isAndroid else { return }
+        if virtualRequested && !offersDesktop { return displayUnavailable() }
         startCapture(device)
     }
 
@@ -180,7 +181,6 @@ extension AppModel {
         if virtualRequested == isVirtual {
             switchingDisplay = false
             displayDeadline = nil
-            if isVirtual { defaults.set(true, forKey: Self.guideKey) }
             phoneMayHaveChanged()
         }
         if hasVideo { sendGeometry() }

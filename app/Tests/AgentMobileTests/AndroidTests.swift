@@ -266,7 +266,7 @@ extension AndroidTests {
         model.pictureTurned(0x600002)
         XCTAssertTrue(model.isDesktopHome)
         XCTAssertFalse(model.switchingDisplay)
-        XCTAssertTrue(defaults.bool(forKey: AppModel.guideKey))
+        XCTAssertNil(model.autoVirtual[device.id], "manual switching never sets a default")
         XCTAssertFalse(defaults.bool(forKey: AppModel.androidConsentKey))
         XCTAssertEqual(model.outside.phoneID, device.id + "#virtual")
         let before = try await flush()

@@ -448,10 +448,15 @@
 
 "desktop.main" = "手机主屏";
 "desktop.virtual" = "虚拟屏";
-"desktop.title" = "在电脑上多开一块屏幕";
-"desktop.detail" = "点上方的“虚拟屏”，在电脑上用微信，手机可以继续用其他应用。\n\n桌面和壁纸独立，应用和账号与手机共用。";
-"desktop.later" = "以后再说";
-"desktop.open" = "打开虚拟屏";
+"desktop.title" = "这台手机投屏时是否默认打开虚拟屏";
+"desktop.detail" = "点上方的“虚拟屏”，就能在电脑上用手机应用。两块屏幕各有桌面和壁纸，应用和账号共用。";
+"desktop.screenHelp" = "就像给手机接了一台扩展显示器。你可以在电脑上用手机里的微信，同时拿手机看视频，两边各看各的。";
+"desktop.inputTitle" = "双屏输入";
+"desktop.inputHelp" = "比如你在手机上写笔记，同时在电脑上搜地址，两边打的字不会串。微信聊天要等你在手机上打完再输入。";
+"desktop.later" = "不开启";
+"desktop.once" = "仅这次打开";
+"desktop.always" = "默认打开";
+"desktop.auto" = "投屏时默认打开虚拟屏";
 "desktop.live" = "虚拟屏使用中";
 "desktop.sharing" = "正在共享虚拟屏";
 "desktop.local" = "虚拟屏 · 仅本机";
@@ -469,7 +474,7 @@
 "desktop.input" = "虚拟屏不使用系统剪贴板。";
 "desktop.failed" = "无法创建或确认虚拟屏，已断开。请解锁重试，或使用手机主屏。";
 "desktop.viewOnly" = "受 Android 系统限制，应用画面仅供查看。建议升级至 Android 16 或更高版本以使用双屏输入。";
-"desktop.upgrade" = "受 Android 系统限制，操作虚拟屏可能中断手机打字。建议升级至 Android 16 或更高版本以使用双屏输入。";
+"desktop.upgrade" = "受 Android 系统限制，操作虚拟屏可能打断手机打字。建议升级到 Android 16 或更高版本，能否同时打字还取决于机型和应用。";
 "desktop.shared" = "此设备的 Android 系统未提供独立焦点。操作虚拟屏可能中断手机打字。";
 "desktop.dual" = "Android 16+ 支持在兼容设备上双屏输入。点选虚拟屏的空输入框，再从右侧「信息」写入。微信聊天另需安装专用输入法。";
 "desktop.placeholder" = "在此输入，最多 256 个字符";

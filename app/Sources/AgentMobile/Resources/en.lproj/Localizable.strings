@@ -448,10 +448,15 @@
 
 "desktop.main" = "Phone";
 "desktop.virtual" = "Virtual";
-"desktop.title" = "Open a second screen on your Mac";
-"desktop.detail" = "Select Virtual above to use WeChat on your Mac while using other apps on your phone.\n\nThe desktop and wallpaper are separate. Apps and accounts are shared.";
-"desktop.later" = "Later";
-"desktop.open" = "Open Virtual Screen";
+"desktop.title" = "Open Virtual Screen by default";
+"desktop.detail" = "Select Virtual above to use phone apps on your Mac. The screens have separate desktops and wallpapers but share apps and accounts.";
+"desktop.screenHelp" = "Think of it as a second monitor for your phone. You can use WeChat on your Mac while watching a video on your phone.";
+"desktop.inputTitle" = "Dual-screen input";
+"desktop.inputHelp" = "You can write a note on your phone while typing in a search box on your Mac. Each screen gets its own text. WeChat chats wait until you finish typing on the phone.";
+"desktop.later" = "No";
+"desktop.once" = "Open Once";
+"desktop.always" = "Always Open";
+"desktop.auto" = "Start on Virtual Screen";
 "desktop.live" = "Virtual";
 "desktop.sharing" = "Sharing virtual screen";
 "desktop.local" = "Virtual · Local only";
@@ -469,7 +474,7 @@
 "desktop.input" = "Virtual screens do not use the system clipboard.";
 "desktop.failed" = "Could not verify the virtual screen. Disconnected. Unlock and retry, or use the phone screen.";
 "desktop.viewOnly" = "Android limits apps here to viewing only. Upgrade to Android 16 or later for dual-screen input.";
-"desktop.upgrade" = "Android may interrupt typing on the phone when you use this screen. Upgrade to Android 16 or later for dual-screen input.";
+"desktop.upgrade" = "Android may interrupt typing on the phone when you use this screen. We recommend Android 16 or later. Support varies by device and app.";
 "desktop.shared" = "Android did not provide independent focus on this device. Using the virtual screen may interrupt typing on the phone.";
 "desktop.dual" = "On compatible Android 16+ devices, type on both screens. Select an empty field here, then enter text in Info. WeChat chats require the companion keyboard.";
 "desktop.placeholder" = "Enter up to 256 characters";
