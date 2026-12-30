@@ -12,7 +12,10 @@ final class WireTests: XCTestCase {
             .login, .loginCancel, .logout, .limits, .agentStart(width: 488, height: 1056), .agentStop,
             .agentText("open Settings"), .agentMic(true), .agentHalt, .agentPause, .agentResume,
             .agentResize(width: 1056, height: 488), .video(timestamp: 1_000_000_000, key: true, length: 5),
-            .screenStart(id: "X"), .screenStop, .screenGeometry(width: 720, height: 1600, turn: 3), .button(.back),
+            .screenStart(id: "X"), .screenVirtual(id: "X"), .screenTarget(id: "X", turn: 3, action: "virtual"),
+            .screenTarget(id: "X", turn: 4194308, action: "write:Test"),
+            .screenTarget(id: "X", turn: 13631495, action: "write:草稿"),
+            .screenStop, .screenGeometry(width: 720, height: 1600, turn: 3), .button(.back),
             .outsideStart(grant: 7, level: .act), .outsideStop,
             .outsideCall(id: 3, grant: 7, tool: "tap_text", args: ["text": "蓝牙"]),
             .installImage(udid: "X", folder: "/tmp/example/Restore", replace: true), .revealDeveloperMode(udid: "X"),
@@ -52,7 +55,7 @@ final class WireTests: XCTestCase {
         let phone = Device(id: "X", platform: .ios, name: "Demo iPhone", model: "iPhone 14 Plus",
                            productType: "iPhone14,8", osVersion: "27.3", support: .supported, trust: .trusted)
         let events: [HelperEvent] = [
-            .hello(protocolVersion: 1, version: "0.1.0"), .devices([phone]), .control(.connecting), .control(.ready),
+            .hello(protocolVersion: 1, version: "0.1.0", virtualScreen: true), .devices([phone]), .control(.connecting), .control(.ready),
             .control(.unavailable(.ddiMissing, detail: "no HID service")),
             .account(signedIn: true, email: "a@example.com", plan: "pro"),
             .account(signedIn: false, email: nil, plan: nil),

@@ -45,6 +45,7 @@ extension AppModel {
 
     /// At quit. What the agent holds is lifted while the helper still listens.
     func closeAgentSocket() {
+        cancelDesktopRequest()
         tellOutside(.quit)
         agentSocket?.stop()
         agentSocket = nil
@@ -60,10 +61,12 @@ extension AppModel {
         case .called(let connection, let request, let tool, let args, let at):
             called(tool, args, from: connection, request, at)
         case .cancelled(let connection, let request):
+            if desktopRequest?.client.id == connection, desktopRequest?.id == request { return cancelDesktopRequest() }
             guard let id = outsideCalls.first(where: { $1.connection == connection && $1.request == request })?.key else { return }
             tellOutside(.cancelled(id))
             forgetCall(id, .interrupted)
         case .closed(let connection):
+            if desktopRequest?.client.id == connection { cancelDesktopRequest() }
             tellOutside(.left(connection))
             agentClients[connection] = nil
             nameAgent()
@@ -79,6 +82,9 @@ extension AppModel {
 
     private func called(_ tool: String, _ args: JSON, from connection: Int, _ request: UInt64, _ at: TimeInterval) {
         guard let client = agentClients[connection] else { return }
+        if tool == "virtual_desktop" {
+            return askForDesktop(args, from: client, request: request)
+        }
         if let answer = answerAboutPhones(tool, to: client) {
             agentSocket?.answer(connection, id: request, answer)
             return

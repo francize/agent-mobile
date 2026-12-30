@@ -65,6 +65,8 @@ pub(crate) trait Phone: Send + 'static {
 
     // Every default below is what an iPhone does.
 
+    /// The displayed generation for keyboard and clipboard operations.
+    fn shown(&mut self, _turn: u32) {}
     /// Points are those of the visible frame, whichever way the phone is turned.
     const FRAME_POINTS: bool = false;
     /// Whether `cancel` is more than a lift.
@@ -267,6 +269,30 @@ impl<'a, P: Phone> Desk<'a, P> {
             }
             Item::LetGo { grant } if self.may_act(grant) => self.release_agent().await,
             Item::LetGo { .. } => Ok(()),
+            Item::Agent {
+                action: Action::Text(text),
+                reply,
+                grant,
+                ..
+            } if self.turns.0 & 0xf40000 == 0xd00000
+                && self.turns.0 == self.turns.1
+                && self.may_act(grant) =>
+            {
+                let result = self.paste(Owner::Agent, &text).await;
+                let _ = reply.send(result.clone());
+                device_failure(result)
+            }
+            Item::Agent {
+                action:
+                    Action::Button(_) | Action::Key { .. } | Action::Stroke { .. } | Action::Text(_),
+                reply,
+                ..
+            } if self.turns.0 & 0x400000 != 0 => {
+                let _ = reply.send(Err(InputError::Refused(
+                    "only approved touches are available on this display",
+                )));
+                Ok(())
+            }
             Item::Agent { grant, reply, .. } if !self.may_act(grant) => {
                 let _ = reply.send(Err(InputError::Revoked));
                 Ok(())
@@ -537,6 +563,7 @@ impl<'a, P: Phone> Desk<'a, P> {
 
     /// A picture of the same size may still show the phone turned over.
     async fn set_turn(&mut self, turn: u32) -> Result<(), InputError> {
+        self.phone.shown(turn);
         if std::mem::replace(&mut self.turns.0, turn) == turn {
             return Ok(());
         }
@@ -601,7 +628,25 @@ impl<'a, P: Phone> Desk<'a, P> {
             return Err(InputError::Refused("the text is too long"));
         }
         let own = async { self.phone.paste(text).await.transpose() };
-        if let Some(pasted) = bounded(own).await? {
+        let draft = self.turns.0 & 0xf40000 == 0xd00000;
+        if draft
+            && (owner != Owner::Agent
+                || text.encode_utf16().count() > 256
+                || text.chars().any(char::is_control))
+        {
+            return Err(InputError::Refused(
+                "only a single virtual draft is allowed",
+            ));
+        }
+        let result = if draft {
+            timeout(Duration::from_millis(3750), own)
+                .await
+                .map_err(|_| InputError::Timeout)?
+                .map_err(InputError::Device)?
+        } else {
+            bounded(own).await?
+        };
+        if let Some(pasted) = result {
             self.last_write = Some(Instant::now());
             if pasted {
                 return Ok(());
@@ -611,6 +656,9 @@ impl<'a, P: Phone> Desk<'a, P> {
                 let _ = self.events.send(ControlEvent::PasteRefused);
             }
             return Err(InputError::Refused("the phone refused the text"));
+        }
+        if draft {
+            return Err(InputError::Refused("no virtual input method"));
         }
         bounded(self.phone.set_clipboard(text)).await?;
         self.chord(&[KEY_COMMAND, KEY_V]).await

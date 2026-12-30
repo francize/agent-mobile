@@ -22,7 +22,7 @@ extension AppModel {
     // MARK: Screenshot
 
     func takeScreenshot() {
-        guard isLive else { return }
+        guard isLive, !switchingDisplay else { return }
         Task {
             do {
                 let png = try await pipeline.snapshotPNG()
@@ -49,7 +49,7 @@ extension AppModel {
 
     /// `agent`: the connection of the one that asked for it, if it was not the person.
     func beginRecording(for agent: Int? = nil) {
-        guard isLive else { return }
+        guard isLive, !switchingDisplay else { return }
         do {
             try pipeline.startRecording(to: output.file(extension: "mov"))
             recordingOwner = agent

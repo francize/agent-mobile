@@ -96,6 +96,7 @@ struct PhoneView: View {
             PhoneScreenView(model: model, cornerRadius: layout.screenRadius)
                 .frame(width: layout.screen.width + 2 * PhoneScreenNSView.slop,
                        height: layout.screen.height + 2 * PhoneScreenNSView.slop)
+                .clipShape(RoundedRectangle(cornerRadius: model.isVirtual ? layout.screenRadius : 0, style: .continuous))
                 .opacity(pictureOpacity)
             if !model.hasVideo { StartingView() }
         }
@@ -108,7 +109,7 @@ struct PhoneView: View {
     private var glow: Double { max(model.bar.glow, model.outside.glow) }
 
     private var pictureOpacity: Double {
-        guard model.hasVideo else { return 0 }
+        guard model.hasVideo, !model.switchingDisplay else { return 0 }
         return model.capture == .reconnecting ? 0.4 : 1
     }
 }

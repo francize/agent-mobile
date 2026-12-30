@@ -95,6 +95,15 @@ pub enum Command {
     /// Android: bring the picture. Answered by `screen` events.
     #[serde(rename = "screen.start")]
     ScreenStart { id: String },
+    #[serde(rename = "screen.virtual")]
+    ScreenVirtual { id: String },
+    /// Desktop navigation or explicit local empty-field write, including a guarded focus loan.
+    #[serde(rename = "screen.target")]
+    ScreenTarget {
+        id: String,
+        turn: u32,
+        action: String,
+    },
     #[serde(rename = "screen.stop")]
     ScreenStop,
     /// Android, instead of `geometry`: also which turn of the phone the shown frame has.
@@ -167,6 +176,7 @@ pub enum Event {
     Hello {
         protocol: u32,
         version: &'static str,
+        virtual_screen: bool,
     },
     /// Full snapshot on every change.
     #[serde(rename = "devices")]

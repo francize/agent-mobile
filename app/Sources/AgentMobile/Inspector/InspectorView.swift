@@ -25,17 +25,29 @@ struct InspectorView: View {
     }
 
     private var tabs: some View {
-        HStack(spacing: 2) {
-            tab(.info, L("inspector.info"))
-            tab(.activity, L("inspector.activity"))
+        SegmentPair {
+            SegmentChoice(label: L("inspector.info"), isOn: model.inspectorTab == .info) { model.inspectorTab = .info }
+            SegmentChoice(label: L("inspector.activity"), isOn: model.inspectorTab == .activity) { model.inspectorTab = .activity }
         }
-        .padding(4)
-        .background(Capsule(style: .circular).fill(Theme.headerButton))
     }
+}
 
-    private func tab(_ tab: AppModel.InspectorTab, _ label: String) -> some View {
-        let isOn = model.inspectorTab == tab
-        return Button { model.inspectorTab = tab } label: {
+struct SegmentPair<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        HStack(spacing: 2) { content }
+            .padding(4)
+            .background(Capsule(style: .circular).fill(Theme.headerButton))
+    }
+}
+
+struct SegmentChoice: View {
+    let label: String
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
             Text(label)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(isOn ? Theme.text : Theme.label(0.75))

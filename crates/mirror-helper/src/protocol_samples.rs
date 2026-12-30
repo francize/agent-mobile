@@ -69,6 +69,22 @@ fn commands_parse() {
             len: 5,
         },
         Command::ScreenStart { id: udid() },
+        Command::ScreenVirtual { id: udid() },
+        Command::ScreenTarget {
+            id: udid(),
+            turn: 3,
+            action: "virtual".into(),
+        },
+        Command::ScreenTarget {
+            id: "X".into(),
+            turn: 4194308,
+            action: "write:Test".into(),
+        },
+        Command::ScreenTarget {
+            id: "X".into(),
+            turn: 13631495,
+            action: "write:草稿".into(),
+        },
         Command::ScreenStop,
         Command::ScreenGeometry {
             w: 720,
@@ -113,6 +129,7 @@ fn events_serialize() {
         Event::Hello {
             protocol: PROTOCOL,
             version: "0.1.0",
+            virtual_screen: true,
         },
         Event::Devices {
             devices: vec![DeviceSummary {

@@ -20,6 +20,9 @@ final class Input {
     private Screen screen;
     /** 0: no finger is down. */
     private long downTime;
+    private boolean launcherTap;
+    private boolean agentTap;
+    private float startX, startY;
 
     Input() throws ReflectiveOperationException {
         manager = Services.get("input", "android.hardware.input.IInputManager");
@@ -38,28 +41,60 @@ final class Input {
         Screen next = Screen.now();
         if (next.same(screen)) return screen;
         cancel();
-        next.turn = screen == null ? 1 : (screen.turn + 1) & 0xFFFFFF;
+        next.turn = (screen == null ? 1 : (screen.turn + 1) & 0x03FFFF) | next.features
+                | (next.displayId != 0 ? 0x400000 : 0) | (next.home ? 0x200000 : 0);
         screen = next;
         return screen;
     }
 
     /** False: nothing was pressed. */
     synchronized boolean touchDown(int seen, float x, float y) throws ReflectiveOperationException {
+        return touchDown(seen, x, y, false);
+    }
+
+    synchronized boolean touchDown(int seen, float x, float y, boolean agent) throws ReflectiveOperationException {
         // The screen may have turned a moment ago, before the encoder noticed.
         if (screen == null || seen != screen.turn || !Screen.now().same(screen)) return false;
+        if (!screen.home && screen.displayId != 0 && (screen.features & 0x040000) != 0) return false;
+        if (agent && screen.displayId != 0 && !Desktop.canTap(screen, x, y)) return false;
+        agentTap = agent;
         cancel();
         downTime = SystemClock.uptimeMillis();
-        if (!touch(MotionEvent.ACTION_DOWN, x, y)) downTime = 0;
+        if (screen.home) {
+            startX = x;
+            startY = y;
+            launcherTap = true;
+            return true;
+        }
+        DraftFocus focus = Desktop.focus(screen);
+        if (focus != null && !focus.down(x, y)) {
+            downTime = 0;
+            return false;
+        }
+        if (!touch(MotionEvent.ACTION_DOWN, x, y)) {
+            if (focus != null) focus.interrupt();
+            downTime = 0;
+        }
         return downTime != 0;
     }
 
     synchronized void touchMove(float x, float y) throws ReflectiveOperationException {
-        if (isDown()) touch(MotionEvent.ACTION_MOVE, x, y);
+        if (!isDown()) return;
+        if (screen.home) {
+            if (Math.abs(x - startX) > 0.03 || Math.abs(y - startY) > 0.03) launcherTap = false;
+        } else touch(MotionEvent.ACTION_MOVE, x, y);
     }
 
     synchronized void touchUp(float x, float y) throws ReflectiveOperationException {
         if (!isDown()) return;
-        touch(MotionEvent.ACTION_UP, x, y);
+        if (screen.home) {
+            touchMove(x, y);
+            if (launcherTap) Desktop.tap(screen, startX, startY, !agentTap && SystemClock.uptimeMillis() - downTime >= 600);
+        } else {
+            touch(MotionEvent.ACTION_UP, x, y);
+            DraftFocus focus = Desktop.focus(screen);
+            if (focus != null) focus.up(x, y);
+        }
         downTime = 0;
     }
 
@@ -72,7 +107,8 @@ final class Input {
     /** Ends the gesture without a tap. */
     synchronized void cancel() {
         if (downTime == 0) return;
-        send(MotionEvent.ACTION_CANCEL);
+        if (screen == null || !screen.home) send(MotionEvent.ACTION_CANCEL);
+        Desktop.interrupt();
         downTime = 0;
     }
 
@@ -80,6 +116,33 @@ final class Input {
     synchronized void cancelStale() {
         downTime = SystemClock.uptimeMillis();
         cancel();
+    }
+
+    synchronized Screen draft(int seen) {
+        return screen != null && seen == screen.turn && downTime == 0 && Desktop.focus(screen) != null
+                ? screen : null;
+    }
+
+    synchronized boolean select(int seen, String action) throws ReflectiveOperationException {
+        if (screen == null || screen.turn != seen || !Screen.now().same(screen)) return false;
+        cancel();
+        if (action.equals("back")) {
+            if (screen.displayId == 0 || screen.home || (screen.features & 0x040000) != 0) return false;
+            DraftFocus focus = Desktop.focus(screen);
+            return focus == null ? key(4) : focus.back(() -> key(4));
+        }
+        return Desktop.command(action);
+    }
+
+    synchronized boolean mainInput(int seen) throws ReflectiveOperationException {
+        Screen actual = Screen.now();
+        if (actual.displayId != 0) return false;
+        if (seen == -1) return actual.revision == 0;
+        return actual.same(screen) && screen.turn == seen;
+    }
+
+    synchronized boolean physical() throws ReflectiveOperationException {
+        return Screen.now().displayId == 0;
     }
 
     /** Press and release. */
@@ -113,6 +176,10 @@ final class Input {
 
     private boolean send(InputEvent event) {
         try {
+            if (screen != null && screen.displayId != 0) {
+                InputEvent.class.getMethod("setDisplayId", int.class).invoke(event, screen.displayId);
+                if ((int) InputEvent.class.getMethod("getDisplayId").invoke(event) != screen.displayId) return false;
+            }
             if ((boolean) inject.invoke(manager, event, ASYNC)) return true;
             Log.w(Agent.TAG, "input refused");
         } catch (ReflectiveOperationException e) {

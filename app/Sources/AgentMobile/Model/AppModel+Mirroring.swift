@@ -110,6 +110,7 @@ extension AppModel {
         askingForCamera = !options.demo && !isAndroid
             && AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined
         turn = 0
+        if virtualRequested { awaitDisplay() }
         let source = isAndroid ? android : self.source
         runningSource = source
         source.onState = { [weak self] state in
@@ -140,6 +141,7 @@ extension AppModel {
     }
 
     private func captureFailed() {
+        if switchingDisplay || isVirtual { return displayUnavailable() }
         cancelInput()
         closeAgent()
         cancelImageSetup()
@@ -163,12 +165,27 @@ extension AppModel {
     func pictureTurned(_ turn: Int) {
         guard isCapturing, isAndroid, turn != self.turn else { return }
         cancelInput()
+        if isVirtual && (self.turn ^ turn) & 0xf00000 != 0 { closeAgent() }
+        cancelDesktopRequest()
         self.turn = turn
+        desktopText = ""
+        if writingVirtual {
+            writingVirtual = false
+            let verified = isVirtual && !isDesktopHome && turn & 0x080000 != 0
+            show(Toast(message: L(verified ? "desktop.written" : "desktop.unverified"), isError: !verified))
+        }
+        if virtualRequested == isVirtual {
+            switchingDisplay = false
+            displayDeadline = nil
+            if isVirtual { defaults.set(true, forKey: Self.guideKey) }
+            phoneMayHaveChanged()
+        }
         if hasVideo { sendGeometry() }
     }
 
     /// Order matters: lift fingers, close touch, then stop capture, because that drops the phone off USB.
     func stopMirroring() {
+        resetDisplay()
         closeAgent()
         cancelInput()
         cancelImageSetup()

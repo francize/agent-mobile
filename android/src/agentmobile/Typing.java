@@ -20,6 +20,19 @@ final class Typing {
     /** Replaces what is there. Gives what the field holds then. null: nobody can read that. */
     static String set(AccessibilityNodeInfo field, String text, Patience host) throws TreeError {
         refresh(field, host);
+        return setRefreshed(field, text, host);
+    }
+
+    /** Re-check after refresh, before writing. A hidden value is not an empty field. */
+    static boolean fillEmpty(AccessibilityNodeInfo field, String pkg, String text, Patience host) throws TreeError {
+        refresh(field, host);
+        if (!field.isFocused() || !field.isVisibleToUser() || !pkg.contentEquals(String.valueOf(field.getPackageName()))
+                || !field.isEditable() || !field.isEnabled() || isPassword(field) || !held(field).isEmpty()
+                || (!field.isShowingHintText() && field.getText() == null) || host.isOver()) return false;
+        return text.equals(setRefreshed(field, text, host));
+    }
+
+    private static String setRefreshed(AccessibilityNodeInfo field, String text, Patience host) throws TreeError {
         Field kind = kind(field);
         if (kind == null) throw new TreeError(TreeError.NO_FIELD);
         if (!field.isEnabled()) throw new TreeError(TreeError.DISABLED);

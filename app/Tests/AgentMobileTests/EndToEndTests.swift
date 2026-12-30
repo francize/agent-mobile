@@ -21,8 +21,8 @@ final class EndToEndTests: EndToEndCase {
     func testTheAppKnowsEveryToolThatTheAgentSees() async throws {
         let tools = try await agent().tools()
         let names = tools.compactMap { $0["name"]?.string }
-        XCTAssertEqual(names.count, 28)
-        XCTAssertEqual(Set(names), Set(AgentTool.allCases.map(\.rawValue) + ["list_phones", "phone_status"]))
+        XCTAssertEqual(names.count, 29)
+        XCTAssertEqual(Set(names), Set(AgentTool.allCases.map(\.rawValue) + ["list_phones", "phone_status", "virtual_desktop"]))
         for tool in tools {
             guard let known = AgentTool(rawValue: tool["name"]?.string ?? "") else { continue }
             XCTAssertEqual(tool["annotations"]?["readOnlyHint"], .bool(known.onlyLooks), known.rawValue)

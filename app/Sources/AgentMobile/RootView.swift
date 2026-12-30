@@ -31,6 +31,15 @@ struct RootView: View {
         .modifier(ConnectAlert(model: model))
         .modifier(AdbAlert(model: model))
         .modifier(ImageAlert(model: model))
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
+            guard let window = note.object as? NSWindow, window === model.window, model.isVirtual,
+                  !window.occlusionState.contains(.visible) else { return }
+            model.cancelDesktopRequest()
+            model.closeAgent()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            if model.isVirtual { model.cancelDesktopRequest(); model.closeAgent() }
+        }
     }
 
     private var showsSheet: Binding<Bool> {
@@ -79,7 +88,7 @@ private struct ConnectAlert: ViewModifier {
                 Button(L("connect.ask.always")) { model.answerConnectQuestion(for: device.id, automatically: true) }
                     .keyboardShortcut(.defaultAction)
                 Button(L("connect.ask.once")) { model.answerConnectQuestion(for: device.id, automatically: false) }
-                Button(L("gate.cancel"), role: .cancel) { model.connectQuestion = nil }
+                Button(L("gate.cancel"), role: .cancel) { model.connectQuestion = nil; model.virtualRequested = false }
             } message: { device in
                 Text(model.connectQuestionDetail(device))
             }

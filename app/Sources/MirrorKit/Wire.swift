@@ -43,6 +43,7 @@ private struct WireCommand: Encodable {
     var udid: String?
     var id: String?
     var turn: Int?
+    var action: String?
     var w: Int?
     var h: Int?
     var phase: TouchPhase?
@@ -91,6 +92,9 @@ private struct WireCommand: Encodable {
         case .outsideStop: t = "agent.stop"
         case .outsideCall: t = "agent.call"
         case .screenStart(let id): t = "screen.start"; self.id = id
+        case .screenVirtual(let id): t = "screen.virtual"; self.id = id
+        case .screenTarget(let id, let turn, let action):
+            t = "screen.target"; self.id = id; self.turn = turn; self.action = action
         case .screenStop: t = "screen.stop"
         case .screenGeometry(let width, let height, let turn):
             t = "screen.geometry"; w = width; h = height; self.turn = turn
@@ -109,6 +113,7 @@ private struct WireEvent: Decodable {
     enum Key: String, CodingKey {
         case t, `protocol`, version, devices, state, reason, detail, email, plan, url, error, code
         case name, status, active, phase, x, y, on, rms, windows, socket, udid, id, grant, ok, text
+        case virtualScreen = "virtual_screen"
         case signedIn = "signed_in"
     }
 
@@ -120,7 +125,8 @@ private struct WireEvent: Decodable {
         switch type {
         case "hello":
             event = .hello(protocolVersion: try line.decode(Int.self, forKey: .protocol),
-                           version: try line.decode(String.self, forKey: .version))
+                           version: try line.decode(String.self, forKey: .version),
+                           virtualScreen: try line.decodeIfPresent(Bool.self, forKey: .virtualScreen) ?? false)
         case "devices":
             event = .devices(try line.decode([Device].self, forKey: .devices))
         case "control":

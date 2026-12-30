@@ -152,7 +152,7 @@ private struct DeviceRow: View {
                 .background(Capsule(style: .circular).fill(Color.white.opacity(0.12)))
                 .allowsHitTesting(false)
         } else if isLive {
-            Text(L("sidebar.live"))
+            Text(L(model.isVirtual ? "desktop.live" : "sidebar.live"))
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Theme.live)
                 .allowsHitTesting(false)

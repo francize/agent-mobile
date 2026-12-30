@@ -96,8 +96,8 @@ struct ConsentSheet: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        GateSheet(symbol: "sparkles", title: model.phoneText("consent.title", android: "consent.title.android"),
-                  detail: model.phoneText("consent.detail", android: "consent.detail.android")) {
+        GateSheet(symbol: "sparkles", title: model.isVirtual ? L("desktop.share") : model.phoneText("consent.title", android: "consent.title.android"),
+                  detail: model.isVirtual ? L("desktop.share.detail", model.selectedDevice?.name ?? "") + (model.borrowsFocus ? "\n\n" + L("desktop.borrow.share") : "") : model.phoneText("consent.detail", android: "consent.detail.android")) {
             Button(L("consent.continue")) { model.giveConsent() }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)

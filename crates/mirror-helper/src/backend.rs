@@ -119,9 +119,10 @@ impl Backend {
         &self,
         serial: &str,
         stale: bool,
+        desktop: bool,
     ) -> Result<AndroidLink, AndroidFailure> {
         match self {
-            Self::Live { .. } => AndroidLink::open(serial, stale).await,
+            Self::Live { .. } => AndroidLink::open_target(serial, stale, desktop).await,
             Self::Simulated { .. } => Err(AndroidFailure {
                 reason: Unavailable::Error,
                 detail: "a simulated phone sends no picture".into(),

@@ -6,11 +6,36 @@ struct InfoTab: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        @Bindable var model = model
         if let device = model.inspectedDevice {
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(spacing: 14) {
                         deviceSection(device)
+                        if device.id == model.selectedID && model.isVirtual {
+                            InspectorSection(title: L("desktop.virtual"), footnote: model.desktopInputNote + (model.borrowsFocus ? "" : "\n" + L("desktop.input"))) {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    if model.isDesktopHome {
+                                        TextField(L("desktop.search"), text: $model.desktopFilter)
+                                            .textFieldStyle(.roundedBorder)
+                                            .onSubmit { model.changeDisplay("find:" + model.desktopFilter.prefix(48)) }
+                                        Text(L("desktop.pin")).font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                                        if model.hasDisplayConflict {
+                                            Button(L("desktop.move")) { model.changeDisplay("move") }
+                                        }
+                                        Button(L("desktop.wallpaper")) { model.changeDisplay("wallpaper") }
+                                    }
+                                    if model.canWriteVirtual {
+                                        TextField(L("desktop.placeholder"), text: $model.desktopText)
+                                            .textFieldStyle(.roundedBorder)
+                                        Button(L("desktop.write")) { model.writeVirtual() }
+                                            .disabled(model.desktopText.isEmpty || model.desktopText.utf16.count > 256
+                                                || model.desktopText.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains))
+                                    }
+                                    Button(L("desktop.close")) { model.asksToCloseDesktop = true }
+                                }.disabled(model.isRecording || model.switchingDisplay)
+                            }
+                        }
                         if model.isMirrored(device), model.setupCard == nil { sessionSection }
                     }
                     .padding(10)

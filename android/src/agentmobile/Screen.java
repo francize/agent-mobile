@@ -2,20 +2,27 @@ package agentmobile;
 
 import java.lang.reflect.Method;
 
-/** Size and direction of the main display at one moment. */
+/** Size and direction of the selected display at one moment. */
 final class Screen {
-    static final int MAIN_DISPLAY = 0;
     private static Object displays;
     private static Method info;
 
+    final int displayId;
+    final int revision;
+    final int features;
+    final boolean home;
     final int width;
     final int height;
     final int rotation;
     final int layerStack;
-    /** Counts the turns of the phone. Set once, by `Input.show`. */
+    /** Identifies a displayed generation including its target. Set once, by `Input.show`. */
     int turn;
 
-    private Screen(Object info) throws ReflectiveOperationException {
+    private Screen(Object info, int[] target) throws ReflectiveOperationException {
+        displayId = target[0];
+        revision = target[1];
+        features = target[3];
+        home = target[2] != 0;
         width = info.getClass().getField("logicalWidth").getInt(info);
         height = info.getClass().getField("logicalHeight").getInt(info);
         rotation = info.getClass().getField("rotation").getInt(info);
@@ -27,7 +34,8 @@ final class Screen {
             displays = Services.get("display", "android.hardware.display.IDisplayManager");
             info = displays.getClass().getMethod("getDisplayInfo", int.class);
         }
-        return new Screen(info.invoke(displays, MAIN_DISPLAY));
+        int[] target = Desktop.target();
+        return new Screen(info.invoke(displays, target[0]), target);
     }
 
     boolean isLandscape() {
@@ -43,6 +51,7 @@ final class Screen {
     }
 
     boolean same(Screen other) {
-        return other != null && width == other.width && height == other.height && rotation == other.rotation;
+        return other != null && displayId == other.displayId && revision == other.revision && features == other.features
+                && width == other.width && height == other.height && rotation == other.rotation;
     }
 }

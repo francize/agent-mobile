@@ -76,6 +76,8 @@ struct App {
     control: Control,
     /// The picture of an Android phone.
     screen: Screen,
+    visible_turn: u32,
+    switching: bool,
     skydive: Skydive,
     /// Skydive's picture of it.
     phone_video: Option<PhoneVideo>,
@@ -102,6 +104,7 @@ impl App {
         let _ = out.send(Event::Hello {
             protocol: PROTOCOL,
             version: crate::VERSION,
+            virtual_screen: true,
         });
         let mut app = Self {
             devices: backend.devices(),
@@ -109,6 +112,8 @@ impl App {
             setup: JoinSet::new(),
             control: Control::new(backend.clone()),
             screen: Screen::new(out.clone()),
+            visible_turn: 0,
+            switching: false,
             skydive: Skydive::new(out.clone()),
             phone_video: None,
             desk: Desk::new(out.clone()),
@@ -226,9 +231,58 @@ impl App {
                     _ => self.desk.call(call, self.obstacle()),
                 }
             }
-            Command::ScreenStart { id } => self.screen.start(id, self.backend.clone()),
-            Command::ScreenStop => self.screen.stop(),
+            Command::ScreenStart { id } => {
+                self.visible_turn = 0;
+                self.switching = false;
+                self.screen.start(id, self.backend.clone(), false);
+            }
+            Command::ScreenVirtual { id } => {
+                self.stop_agents();
+                self.visible_turn = 0;
+                self.switching = true;
+                self.screen.start(id, self.backend.clone(), true);
+            }
+            Command::ScreenTarget { id, turn, action } => {
+                if turn != self.visible_turn || self.switching || !self.screen.shows(&id) {
+                    return;
+                }
+                if !matches!(
+                    action.as_str(),
+                    "main"
+                        | "virtual"
+                        | "home"
+                        | "back"
+                        | "wallpaper"
+                        | "move"
+                        | "next"
+                        | "previous"
+                ) && !(action.starts_with("find:") && action.len() <= 256)
+                    && !(action.starts_with("write:")
+                        && action.len() <= 1030
+                        && (turn & 0xe40000 == 0x400000 || turn & 0xf40000 == 0xd00000))
+                {
+                    return;
+                }
+                self.stop_agents();
+                self.switching = action != "back";
+                self.screen.select(&id, turn, &action);
+            }
+            Command::ScreenStop => {
+                self.visible_turn = 0;
+                self.switching = false;
+                self.screen.stop();
+            }
             Command::ScreenGeometry { w, h, turn } => {
+                if turn != self.visible_turn {
+                    if self.visible_turn & 0x400000 != 0
+                        && self.skydive.is_running()
+                        && (self.visible_turn ^ turn) & 0xf00000 != 0
+                    {
+                        self.stop_skydive();
+                    }
+                    self.visible_turn = turn;
+                    self.switching = false;
+                }
                 self.set_frame(w, h);
                 self.control.set_turn(turn);
                 self.desk.set_turn(turn);
@@ -270,7 +324,10 @@ impl App {
 
     /// Why no outside agent can use the phone now, whatever it may do.
     fn obstacle(&self) -> Option<CallError> {
-        if self.control.ready_input().is_none() {
+        if self.switching
+            || self.visible_turn & 0x400000 != 0
+            || self.control.ready_input().is_none()
+        {
             return Some(agent::not_connected());
         }
         let busy = self.skydive.is_running();
@@ -285,6 +342,9 @@ impl App {
     }
 
     fn on_input(&self, command: Command) {
+        if self.switching {
+            return;
+        }
         let Some(input) = self.control.input() else {
             debug!("input without a control session");
             return;
@@ -322,6 +382,11 @@ impl App {
     }
 
     fn start_skydive(&mut self, size: (u32, u32)) {
+        if self.switching
+            || (self.visible_turn & 0x400000 != 0 && self.visible_turn & 0x300000 == 0)
+        {
+            return self.emit(session(SessionState::Closed, Some(not_ready())));
+        }
         if self.skydive.is_running() {
             self.restart = Some(size);
             self.skydive.stop(None);
@@ -365,6 +430,12 @@ impl App {
             return self.watch_phone();
         };
         let format = picture.format;
+        if self.switching
+            || (format.turn ^ self.visible_turn) & 0x400000 != 0
+            || (format.turn & 0x400000 != 0 && self.visible_turn != format.turn)
+        {
+            return;
+        }
         if video.turned(format) {
             // The session first: until the phone hears of the turn it refuses the agent's touches.
             self.skydive.resize(format.width, format.height);

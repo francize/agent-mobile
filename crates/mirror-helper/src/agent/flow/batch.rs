@@ -171,7 +171,8 @@ fn obstacle(tool: &str, args: &Value) -> Option<&'static str> {
         "ask_human" | "install_app" | "uninstall_app" => {
             Some("it waits for a person. Make it a call of its own.")
         }
-        "list_phones" | "phone_status" | "record_screen" | "push_file" | "pull_file" | "shell" => {
+        "list_phones" | "phone_status" | "virtual_desktop" | "record_screen" | "push_file"
+        | "pull_file" | "shell" => {
             Some("AgentMobile itself takes care of it. Make it a call of its own.")
         }
         _ => Some("there is no such tool."),

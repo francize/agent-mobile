@@ -21,9 +21,10 @@ const SOON: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_millis(300);
 const UNKNOWN_TOOL: i64 = -32602;
 /// Those of the spec. What each of them takes is tested next to its definition.
-const TOOLS: [&str; 28] = [
+const TOOLS: [&str; 29] = [
     "list_phones",
     "phone_status",
+    "virtual_desktop",
     "observe",
     "wait_for",
     "tap_text",

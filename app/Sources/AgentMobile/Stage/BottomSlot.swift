@@ -53,13 +53,14 @@ private struct NavigationCapsule: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let isOff = model.control != .ready
+        let isOff = model.control != .ready || model.switchingDisplay || model.isDesktopHome
         Capsules.row {
             if model.isAndroid {
                 CapsuleButton(symbol: "chevron.backward", label: L("menu.back"), help: "⌘[") { model.press(.back) }
+                    .disabled(model.isVirtual && model.virtualViewOnly)
             }
-            CapsuleButton(symbol: "house", label: L("menu.home"), help: "⇧⌘H") { model.press(.home) }
-            CapsuleButton(symbol: "square.stack.3d.up", label: L("menu.switcher"), help: "⇧⌘A") { model.press(.appSwitcher) }
+            CapsuleButton(symbol: "house", label: L(model.isVirtual ? "desktop.home" : "menu.home"), help: "⇧⌘H") { model.press(.home) }
+            if !model.isVirtual { CapsuleButton(symbol: "square.stack.3d.up", label: L("menu.switcher"), help: "⇧⌘A") { model.press(.appSwitcher) } }
         }
         .disabled(isOff)
     }
@@ -75,7 +76,7 @@ private struct CaptureCapsule: View {
                           label: L(model.isRecording ? "menu.record.stop" : "menu.record"), help: "⌘R",
                           tint: model.isRecording ? Theme.alert : nil) { model.toggleRecording() }
         }
-        .disabled(!model.isLive)
+        .disabled(!model.isLive || model.switchingDisplay)
     }
 }
 
@@ -85,12 +86,15 @@ struct MoreCapsule: View {
 
     var body: some View {
         Menu {
-            PhoneButtonItems(model: model)
+            if model.isVirtual {
+                Button(L("desktop.close")) { model.asksToCloseDesktop = true }
+                    .disabled(model.isRecording || model.switchingDisplay)
+            } else { PhoneButtonItems(model: model) }
             Divider()
             Button(L("menu.reconnect")) { model.reconnect() }.disabled(!model.canMirror)
             Button(L("menu.disconnect")) { model.disconnect() }
             if holdsMcp || model.isAndroid { Divider() }
-            if model.isAndroid { AgentAccessItems(model: model) }
+            if model.isAndroid && !model.isVirtual { AgentAccessItems(model: model) }
             if holdsMcp {
                 Button(L("mcp.menu")) { model.showsMcp = true }
             }
@@ -190,7 +194,7 @@ struct PhoneButtonItems: View {
             Button(L("menu.volume.up")) { model.press(.volumeUp) }
             Button(L("menu.volume.down")) { model.press(.volumeDown) }
         }
-        .disabled(model.control != .ready)
+        .disabled(model.control != .ready || model.isVirtual || model.switchingDisplay)
     }
 }
 

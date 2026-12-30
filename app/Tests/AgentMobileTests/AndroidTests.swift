@@ -187,3 +187,134 @@ final class AndroidTests: AppTestCase {
         XCTAssertEqual(commands().suffix(2), ["screen.geometry.720x1600@0", "connect"])
     }
 }
+
+extension AndroidTests {
+    func testVirtualAccessRequiresTheRightDisplayAndCapability() async throws {
+        try await alone()
+        var device = model.devices[0]
+        device.osVersion = "16"
+        model.devicesChanged([device])
+        model.pictureTurned(1)
+        XCTAssertFalse(model.allowsDesktopAction("view"))
+        model.changeDisplay("virtual")
+        model.pictureTurned(0x600002)
+        for action in ["view", "next", "previous", "wallpaper"] { XCTAssertTrue(model.allowsDesktopAction(action)) }
+        for action in ["main", "move", "write:Test", "home", "back"] { XCTAssertFalse(model.allowsDesktopAction(action)) }
+        model.pictureTurned(0xc00003)
+        XCTAssertFalse(model.virtualFocusProtected)
+        XCTAssertFalse(model.canWriteVirtual)
+        XCTAssertTrue(model.allowsDesktopAction("home"))
+        XCTAssertFalse(model.allowsDesktopAction("view"))
+        model.pictureTurned(0xc40004)
+        XCTAssertTrue(model.virtualViewOnly)
+        XCTAssertFalse(model.canWriteVirtual)
+        model.pictureTurned(0x400005)
+        XCTAssertTrue(model.canWriteVirtual)
+        model.desktopText = "Test\n"
+        model.writeVirtual()
+        XCTAssertFalse(model.switchingDisplay)
+        model.desktopText = "你好"
+        model.writeVirtual()
+        XCTAssertTrue(model.writingVirtual)
+        XCTAssertTrue(model.switchingDisplay)
+        XCTAssertFalse(model.allowsDesktopAction("home"))
+        model.pictureTurned(0x480006)
+        XCTAssertFalse(model.writingVirtual)
+        XCTAssertEqual(model.desktopText, "")
+        XCTAssertFalse(model.hasDisplayConflict)
+        device.osVersion = "15"
+        model.devicesChanged([device])
+        XCTAssertFalse(model.canWriteVirtual)
+        model.recordingSeconds = 1
+        XCTAssertFalse(model.allowsDesktopAction("home"))
+    }
+
+    func testBorrowingIsDistinctFromProtectedInputAndNeverEnablesOutsideTyping() async throws {
+        try await alone()
+        var device = model.devices[0]
+        device.osVersion = "16"
+        model.devicesChanged([device])
+        model.pictureTurned(1)
+        model.changeDisplay("virtual")
+        model.pictureTurned(0xd00002)
+        XCTAssertTrue(model.borrowsFocus)
+        XCTAssertFalse(model.virtualFocusProtected)
+        XCTAssertTrue(model.canWriteVirtual)
+        XCTAssertTrue(model.verifiedVirtualApp)
+        XCTAssertFalse(model.allowsDesktopAction("write:Test"))
+        XCTAssertFalse(model.allowsDesktopAction("view"))
+        XCTAssertNil(model.outside.phoneID)
+        model.pictureTurned(0xc00003)
+        XCTAssertFalse(model.borrowsFocus)
+        XCTAssertFalse(model.canWriteVirtual)
+        XCTAssertFalse(model.verifiedVirtualApp)
+    }
+
+    func testVirtualScreenKeepsTypingAndButtonsOffThePhone() async throws {
+        try await alone()
+        var device = model.devices[0]
+        device.osVersion = "16"
+        model.devicesChanged([device])
+        model.pictureTurned(1)
+        model.virtualScreenAvailable = false
+        XCTAssertFalse(model.offersDesktop)
+        model.virtualScreenAvailable = true
+        XCTAssertTrue(model.canIntroduceDesktop)
+        model.changeDisplay("virtual")
+        XCTAssertTrue(model.switchingDisplay)
+        XCTAssertFalse(model.humanDown(at: .zero))
+        model.pictureTurned(0x600002)
+        XCTAssertTrue(model.isDesktopHome)
+        XCTAssertFalse(model.switchingDisplay)
+        XCTAssertTrue(defaults.bool(forKey: AppModel.guideKey))
+        XCTAssertFalse(defaults.bool(forKey: AppModel.androidConsentKey))
+        XCTAssertNil(model.outside.phoneID)
+        let before = try await flush()
+        model.press(.lock)
+        model.press(.home)
+        model.keyDown(0x28)
+        model.pasteToPhone()
+        let sent = try await flush()
+        XCTAssertEqual(sent, before)
+        model.pictureTurned(0x400003)
+        model.openAgent()
+        XCTAssertEqual(model.bar.state, .closed)
+        model.recordingSeconds = 1
+        model.changeDisplay("main")
+        XCTAssertFalse(model.switchingDisplay)
+        model.recordingSeconds = nil
+        model.changeDisplay("main")
+        XCTAssertTrue(model.switchingDisplay)
+        model.pictureTurned(0x040004)
+        XCTAssertFalse(model.switchingDisplay)
+        XCTAssertFalse(model.isVirtual)
+        XCTAssertEqual(model.outside.phoneID, device.id)
+        press()
+    }
+
+    func testDesktopUsesExistingAndroidBaselineAndPreservesAutomaticConnection() async throws {
+        try await alone()
+        let original = model.autoMirror
+        var device = model.devices[0]
+        for version in ["", "7"] {
+            device.osVersion = version
+            model.devicesChanged([device])
+            XCTAssertFalse(model.offersDesktop)
+        }
+        for version in ["8", "9", "10", "11", "12", "13", "14", "15", "16"] {
+            device.osVersion = version
+            model.devicesChanged([device])
+            XCTAssertTrue(model.offersDesktop, version)
+            XCTAssertEqual(model.virtualViewOnly, ["8", "9"].contains(version))
+            XCTAssertFalse(model.canWriteVirtual)
+        }
+        model.pictureTurned(1)
+        model.changeDisplay("virtual")
+        model.pictureTurned(0x600002)
+        model.disconnect()
+        XCTAssertFalse(model.isVirtual)
+        XCTAssertFalse(model.virtualRequested)
+        XCTAssertFalse(model.virtualConsent)
+        XCTAssertEqual(model.autoMirror, original)
+    }
+}

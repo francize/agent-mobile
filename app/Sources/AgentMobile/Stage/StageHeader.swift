@@ -9,7 +9,8 @@ struct StageHeader: View {
         HStack(spacing: 8) {
             if !model.showsSidebar { SidebarToggle().padding(.trailing, 6) }
             title
-            Spacer(minLength: 8)
+            Spacer(minLength: 4)
+            if model.offersDesktop { DisplayPicker() }
             if let seconds = model.recordingSeconds { RecordingPill(seconds: seconds) }
             LimitChip()
             inspectorToggle
@@ -26,8 +27,13 @@ struct StageHeader: View {
                 PrivateText(device.name).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text)
                     .allowsHitTesting(false)
                 HStack(spacing: 6) {
-                    Text(device.subtitle).font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                    Text(model.isVirtual ? L(model.bar.isStreaming ? "desktop.sharing" : "desktop.local") : device.subtitle).font(.system(size: 11)).foregroundStyle(Theme.secondary)
                         .allowsHitTesting(false)
+                    if model.isVirtual {
+                        Image(systemName: model.virtualFocusProtected && model.androidMajor >= 16 ? "keyboard" : "exclamationmark.triangle")
+                            .font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                            .help(model.desktopInputNote).accessibilityLabel(model.desktopInputNote)
+                    }
                     if device.support == .unverified { unverifiedBadge }
                 }
             }
@@ -141,5 +147,62 @@ extension Device {
     /// "iOS 27.3 · USB"
     var subtitle: String {
         osVersion.isEmpty ? "\(systemName) · USB" : "\(systemName) \(osVersion) · USB"
+    }
+}
+
+private struct DisplayPicker: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.controlActiveState) private var active
+    @FocusState private var focused: Bool
+    private var eligible: Bool { model.canIntroduceDesktop && (active == .key || model.showsDesktopGuide) }
+
+    var body: some View {
+        @Bindable var model = model
+        SegmentPair {
+            SegmentChoice(label: L("desktop.main"), isOn: !model.isVirtual) {
+                if model.isVirtual { model.asksToShowPhone = true }
+                else if !model.wantsMirror { model.changeDisplay("main") }
+            }
+            SegmentChoice(label: L("desktop.virtual"), isOn: model.isVirtual) {
+                if !model.isVirtual { model.changeDisplay("virtual") }
+            }
+            .help(model.desktopInputNote)
+            .focused($focused)
+            .popover(isPresented: $model.showsDesktopGuide, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(L("desktop.title")).font(.system(size: 13, weight: .semibold))
+                    Text(L("desktop.detail") + "\n\n" + model.desktopInputNote).font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Spacer()
+                        Button(L("desktop.later")) { model.showsDesktopGuide = false }
+                            .keyboardShortcut(.cancelAction)
+                        Button(L("desktop.open")) { model.changeDisplay("virtual") }
+                            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    }
+                }
+                .padding(16).frame(width: 300)
+                .onAppear { model.defaults.set(true, forKey: AppModel.guideKey) }
+                .onDisappear { focused = true }
+            }
+        }
+        .frame(width: 156)
+        .alert(L("desktop.return"), isPresented: $model.asksToShowPhone) {
+            Button(L("desktop.main")) { model.changeDisplay("main") }
+            Button(L("gate.cancel"), role: .cancel) {}
+        }
+        .alert(L("desktop.discard"), isPresented: $model.asksToCloseDesktop) {
+            Button(L("desktop.close"), role: .destructive) { model.disconnect() }
+            Button(L("gate.cancel"), role: .cancel) {}
+        }
+        .disabled(model.isRecording || model.switchingDisplay || model.outside.isAdmitted)
+        .task(id: eligible ? model.selectedID : nil) {
+            guard eligible else { model.showsDesktopGuide = false; return }
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, eligible, !model.defaults.bool(forKey: AppModel.guideKey),
+                  model.window?.attachedSheet == nil else { return }
+            model.showsDesktopGuide = true
+        }
+        .onDisappear { model.showsDesktopGuide = false }
     }
 }

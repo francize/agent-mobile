@@ -164,6 +164,10 @@ public enum HelperCommand: Equatable, Sendable {
     case outsideCall(id: UInt64, grant: UInt64, tool: String, args: JSON)
     /// Android: bring the picture. Answered by `screen` events.
     case screenStart(id: String)
+    case screenVirtual(id: String)
+    /// Bound to the visible frame, including local edits in a protected virtual app.
+    /// A write targets an empty field on this exact turn. It never submits or pastes.
+    case screenTarget(id: String, turn: Int, action: String)
     case screenStop
     /// Android, instead of `geometry`: also which turn of the phone the shown frame has.
     case screenGeometry(width: Int, height: Int, turn: Int)
@@ -171,7 +175,7 @@ public enum HelperCommand: Equatable, Sendable {
 
 /// Helper to app.
 public enum HelperEvent: Equatable, Sendable {
-    case hello(protocolVersion: Int, version: String)
+    case hello(protocolVersion: Int, version: String, virtualScreen: Bool = false)
     case devices([Device])
     case control(ControlState)
     /// Without an error, touch is available from now on.

@@ -12,7 +12,7 @@ extension AppModel {
     /// Whoever else was at it, Skydive or an outside agent, is out before the input leaves. The helper lifts its finger.
     /// Only for input that really leaves: without it the helper lets an outside agent go on, whatever the window says.
     private func takeOver() {
-        agent(.humanTouch)
+        if isVirtual { cancelDesktopRequest(); closeAgent() } else { agent(.humanTouch) }
         tellOutside(.humanInput)
     }
 
@@ -59,6 +59,7 @@ extension AppModel {
     }
 
     private func touchIsReady() -> Bool {
+        guard !switchingDisplay, !showsDesktopGuide else { return false }
         if control == .ready, isLive { return true }
         explainMissingTouch()
         return false
@@ -137,6 +138,7 @@ extension AppModel {
 
     /// An Android phone gets a few keys and no modifiers. Any other must not stop the agent either.
     private func phoneHasKey(_ usage: UInt16, _ modifiers: [UInt16] = []) -> Bool {
+        if isVirtual { return false }
         guard isAndroid, !HIDKeyMap.android.contains(usage) || !modifiers.isEmpty else { return true }
         if !saidWhichKeys, !HIDKeyMap.isModifier(usage) {
             saidWhichKeys = true
@@ -151,6 +153,7 @@ extension AppModel {
     }
 
     func pasteToPhone() {
+        if isVirtual { return show(Toast(message: L("desktop.input"))) }
         guard touchIsReady(), let text = clipboard.string(forType: .string), !text.isEmpty else { return }
         guard text.utf8.count <= Self.longestPaste else {
             return show(Toast(message: L("toast.paste.tooLong"), isError: true))
@@ -163,6 +166,12 @@ extension AppModel {
     func press(_ button: PhoneButton) {
         guard touchIsReady() else { return }
         takeOver()
+        if isVirtual {
+            if !isDesktopHome && (button == .home || button == .back) {
+                changeDisplay(button == .home ? "home" : "back")
+            }
+            return
+        }
         send(.button(button))
     }
 

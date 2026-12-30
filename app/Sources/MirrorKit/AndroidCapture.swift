@@ -117,9 +117,18 @@ public final class AndroidCapture: AndroidSource, @unchecked Sendable {
         }
     }
 
+    // The main actor can still show the previous turn while the pipeline has its successor.
+    private static let turnKey = "AgentMobile.AndroidTurn" as CFString
+
+    public static func matches(_ moment: FrameMoment, turn: Int) -> Bool {
+        let tag = CVBufferCopyAttachment(moment.now, turnKey, nil) as? NSNumber
+        return tag?.intValue == turn
+    }
+
     /// On the thread of the stream, so one after the other.
     private func show(_ picture: AndroidStream.Picture, of stream: AndroidStream) {
         // The clock of this Mac, like the capture of an iPhone. The phone's own means nothing here.
+        CVBufferSetAttachment(picture.buffer, Self.turnKey, NSNumber(value: picture.turn), .shouldNotPropagate)
         onFrame?(picture.buffer, CMClockGetTime(CMClockGetHostTimeClock()))
         // Not before: the phone refuses touches of an old turn, but believes those of the new one.
         if let turn = picture.newTurn { onTurn?(turn) }
@@ -155,6 +164,7 @@ private final class AndroidStream: @unchecked Sendable {
     struct Picture {
         let buffer: CVPixelBuffer
         /// Set on the first frame of each turn.
+        let turn: Int
         let newTurn: Int?
         let isNewSize: Bool
     }
@@ -205,7 +215,7 @@ private final class AndroidStream: @unchecked Sendable {
                 do {
                     guard let buffer = try decoder.decode(data) else { continue }
                     let newSize = CVImageBufferGetEncodedSize(buffer)
-                    onPicture(Picture(buffer: buffer, newTurn: turn == shownTurn ? nil : turn, isNewSize: newSize != size))
+                    onPicture(Picture(buffer: buffer, turn: turn ?? 0, newTurn: turn == shownTurn ? nil : turn, isNewSize: newSize != size))
                     (shownTurn, size) = (turn, newSize)
                 } catch {
                     logger.error("frame of \(data.count) bytes: \(String(describing: error))")

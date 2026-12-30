@@ -7,6 +7,7 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -36,6 +37,7 @@ pub struct Screen {
     out: Out,
     run: Option<Run>,
     pressed: Pressed,
+    bound: Arc<AtomicBool>,
 }
 
 /// Phones whose program died with a finger down. The next program takes it off, also when that
@@ -72,15 +74,24 @@ impl Screen {
             out,
             run: None,
             pressed: Pressed::default(),
+            bound: Arc::default(),
         }
     }
 
     /// The last call wins.
-    pub fn start(&mut self, id: String, backend: Backend) {
+    pub fn start(&mut self, id: String, backend: Backend, desktop: bool) {
         self.start_with(id, move |id, stale| {
             let backend = backend.clone();
-            async move { backend.open_android(&id, stale).await }
+            async move { backend.open_android(&id, stale, desktop).await }
         });
+        self.bound.store(desktop, Ordering::Release);
+    }
+
+    pub fn select(&self, id: &str, turn: u32, action: &str) {
+        if let Some(link) = self.link(id) {
+            self.bound.store(true, Ordering::Release);
+            link.select(turn, action);
+        }
     }
 
     pub(crate) fn start_with<F>(
@@ -91,6 +102,8 @@ impl Screen {
         F: Future<Output = Result<AndroidLink, AndroidFailure>> + Send,
     {
         self.end();
+        self.bound = Arc::default();
+        let bound = self.bound.clone();
         let (slot, link) = watch::channel(None);
         let serial = id.clone();
         let out = self.out.clone();
@@ -98,7 +111,7 @@ impl Screen {
         let task = tokio::spawn(async move {
             let open = || open(serial.clone(), pressed.has(&serial));
             let ended = |link: &AndroidLink| pressed.set(&serial, link.left_a_finger());
-            keep_open(open, ended, &slot, &out).await;
+            keep_open(open, ended, &slot, &out, &bound).await;
         });
         self.run = Some(Run { id, task, link });
     }
@@ -137,8 +150,13 @@ impl Screen {
 }
 
 /// Starts the program again when it ends, until it cannot be started.
-async fn keep_open<F>(open: impl Fn() -> F, ended: impl Fn(&AndroidLink), slot: &Slot, out: &Out)
-where
+async fn keep_open<F>(
+    open: impl Fn() -> F,
+    ended: impl Fn(&AndroidLink),
+    slot: &Slot,
+    out: &Out,
+    bound: &AtomicBool,
+) where
     F: Future<Output = Result<AndroidLink, AndroidFailure>>,
 {
     let mut short_lives = 0;
@@ -157,6 +175,9 @@ where
         ended(&link);
         if let Err(error) = served {
             return unavailable(out, Unavailable::Error, error.to_string());
+        }
+        if bound.load(Ordering::Acquire) {
+            return unavailable(out, Unavailable::Error, "display session ended".into());
         }
         short_lives = match born.elapsed() < SHORT_LIFE {
             true => short_lives + 1,

@@ -13,7 +13,43 @@ public final class InputTest {
         aRefusedTouchLeavesNothingDown();
         aFingerOfADeadProcessIsCancelled();
         aKeyIsPressedOnce();
-        System.out.println("InputTest: 8 passed");
+        sameSizeOnAnotherDisplayIsNotTheSameTarget();
+        readOnlyDisplayNeverInjects();
+        System.out.println("InputTest: 10 passed");
+    }
+
+    private static void sameSizeOnAnotherDisplayIsNotTheSameTarget() throws Exception {
+        Input input = input();
+        int main = input.show().turn;
+        Desktop.state = new int[]{9, 1, 1, 0};
+        check(!input.touchDown(main, 0.4f, 0.4f), "stale main");
+        int desktop = input.show().turn;
+        check(!input.touchDown(desktop, 0.4f, 0.4f, true), "unapproved agent target");
+        check(input.touchDown(desktop, 0.4f, 0.4f), "desktop");
+        input.touchUp(0.4f, 0.4f);
+        saw();
+        Desktop.state = new int[]{9, 2, 0, 0};
+        int app = input.show().turn;
+        check(!input.mainInput(-1) && !input.mainInput(main), "no paste");
+        check(input.touchDown(app, 0.4f, 0.4f), "app");
+        check(Services.injectedDisplay == 9, "nonzero target");
+        Desktop.state = new int[]{0, 3, 0, 0x040000};
+        int current = input.show().turn;
+        check(Services.injectedDisplay == 9, "cancel on old target");
+        check(!input.mainInput(-1) && !input.mainInput(main) && input.mainInput(current), "bound main");
+        Desktop.state = new int[4];
+    }
+
+    private static void readOnlyDisplayNeverInjects() throws Exception {
+        Input input = input();
+        Desktop.state = new int[]{8, 1, 0, 0x840000};
+        int turn = input.show().turn;
+        check(turn == 0xc40001, "fallback display flags");
+        check(!input.touchDown(turn, .5f, .5f), "read-only");
+        check(!input.select(turn, "back"), "no global back");
+        check(!input.mainInput(turn), "no global input");
+        saw();
+        Desktop.state = new int[4];
     }
 
     private static Input input() throws Exception {

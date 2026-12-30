@@ -5,7 +5,7 @@ import android.net.LocalSocket;
 import android.os.Looper;
 import android.util.Log;
 
-/** Runs as the shell user under app_process, for one connection. args: socket name, ["stale"]. */
+/** Runs as the shell user under app_process, for one connection. args: socket name, ["stale" or "virtual"]. */
 public final class Agent {
     static final String TAG = "agent-mobile";
     private static final long NOBODY_CAME_MS = 10_000;
@@ -17,10 +17,11 @@ public final class Agent {
         Looper.prepareMainLooper();
         Input input = new Input();
         // The last process died while it held a finger. The system still shows it as down.
-        if (args.length > 1) input.cancelStale();
+        if (args.length > 1 && args[1].equals("stale")) input.cancelStale();
         LocalSocket host = accept(args[0]);
         int uid = host.getPeerCredentials().getUid();
         if (uid != 0 && uid != 2000) quit("refused uid " + uid, null);
+        if (args.length > 1 && args[1].equals("virtual")) Desktop.command("virtual");
         RecordClient client = new RecordClient(host, input, new Clipboard(input));
         new Thread(() -> {
             client.run();

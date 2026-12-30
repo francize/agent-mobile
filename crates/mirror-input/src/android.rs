@@ -96,17 +96,27 @@ impl Drop for Question<'_> {
 enum Finger {
     Up,
     Down,
+    /// Destruction lifts it. Never synthesize its cancel on display zero.
+    Virtual,
     Lifted(Instant),
 }
 
 impl AndroidLink {
     /// `stale`: the last program on this phone may have died with a finger down.
     pub async fn open(serial: &str, stale: bool) -> Result<Self, AndroidFailure> {
+        Self::open_target(serial, stale, false).await
+    }
+
+    pub async fn open_target(
+        serial: &str,
+        stale: bool,
+        desktop: bool,
+    ) -> Result<Self, AndroidFailure> {
         let adb = Adb {
             server: (DEFAULT_ADB_HOST, DEFAULT_ADB_PORT),
             serial,
         };
-        match timeout(BRING_UP, start(&adb, stale)).await {
+        match timeout(BRING_UP, start(&adb, stale, desktop)).await {
             Ok(Ok(stream)) => Ok(Self::over(stream)),
             Ok(Err(error)) => Err(failure(&error)),
             Err(_) => Err(AndroidFailure {
@@ -167,7 +177,7 @@ impl AndroidLink {
     /// Whether the finger may still be down on a phone whose program is gone.
     pub fn left_a_finger(&self) -> bool {
         match *lock(&self.shared.finger) {
-            Finger::Up => false,
+            Finger::Up | Finger::Virtual => false,
             Finger::Down => true,
             Finger::Lifted(at) => at.elapsed() < ARRIVAL,
         }
@@ -226,8 +236,21 @@ impl AndroidLink {
         Ok(answer.body.first() == Some(&1))
     }
 
+    /// Ordered with input on the same socket. Only a matching format and frame confirm a switch.
+    pub fn select(&self, turn: u32, action: &str) {
+        let wire = Packet::new(DEVICE, device::TARGET, 0, format!("{turn}:{action}")).encode();
+        let _ = self.packets.send(Outgoing {
+            wire,
+            written: None,
+        });
+    }
+
     fn finger(&self, finger: Finger) {
-        *lock(&self.shared.finger) = finger;
+        let mut current = lock(&self.shared.finger);
+        *current = match (&*current, finger) {
+            (Finger::Virtual, Finger::Lifted(_)) => Finger::Up,
+            (_, next) => next,
+        };
     }
 }
 
@@ -264,8 +287,14 @@ fn new_name() -> String {
 /// Copies that nobody ran or deleted, because a connection ended, go after a day. Until then
 /// they may belong to somebody who is about to run them. `+1` is more than 24 hours there, and
 /// `+0` would be any age at all. Older versions of ours left files, not folders.
-pub(crate) fn run(folder: &str, name: &str, stale: bool) -> String {
-    let stale = if stale { " stale" } else { "" };
+pub(crate) fn run(folder: &str, name: &str, stale: bool, desktop: bool) -> String {
+    let stale = if desktop {
+        " virtual"
+    } else if stale {
+        " stale"
+    } else {
+        ""
+    };
     let ours = format!("agent-mobile-{}", "?".repeat(16));
     // The shell ends at once, and its hang-up signal is often faster than `setsid`.
     format!(
@@ -277,10 +306,10 @@ pub(crate) fn run(folder: &str, name: &str, stale: bool) -> String {
 }
 
 /// Starts the program and connects to it.
-async fn start(adb: &Adb<'_>, stale: bool) -> std::io::Result<TcpStream> {
+async fn start(adb: &Adb<'_>, stale: bool, desktop: bool) -> std::io::Result<TcpStream> {
     let folder = place(adb).await?;
     let name = new_name();
-    adb.exec(&run(&folder, &name, stale)).await?;
+    adb.exec(&run(&folder, &name, stale, desktop)).await?;
     loop {
         match adb.connect(&name).await {
             // What adb says of a socket that nobody has opened. Anything else is about the phone.
@@ -417,7 +446,7 @@ impl Shared {
 }
 
 /// The phone as the owner of the finger sees it.
-pub(crate) struct AndroidPhone(pub AndroidLink);
+pub(crate) struct AndroidPhone(pub AndroidLink, pub u32);
 
 impl AndroidPhone {
     /// As fractions of the picture. The phone knows how many pixels it has.
@@ -430,6 +459,15 @@ impl AndroidPhone {
         // The phone presses and releases at once: two edges would go back twice.
         if !down {
             return Ok(());
+        }
+        if self.1 & 0x400000 != 0 {
+            return Ok(());
+        }
+        if self.1 & 0x040000 != 0 {
+            return self
+                .0
+                .write(device::BOUND_KEY, format!("{}:{code}", self.1))
+                .await;
         }
         self.0.write(device::KEYCODE, code.to_string()).await
     }
@@ -452,6 +490,9 @@ fn android_keycode(usage: u16) -> Option<u16> {
 }
 
 impl Phone for AndroidPhone {
+    fn shown(&mut self, turn: u32) {
+        self.1 = turn;
+    }
     const FRAME_POINTS: bool = true;
     const TELLS_CANCEL: bool = true;
 
@@ -483,7 +524,11 @@ impl Phone for AndroidPhone {
     }
 
     async fn down(&mut self, point: PanelPoint, _: u64, aim: Aim) -> Result<bool, String> {
-        self.0.finger(Finger::Down);
+        self.0.finger(if aim.turn & 0x400000 == 0 {
+            Finger::Down
+        } else {
+            Finger::Virtual
+        });
         let place = format!("{}_{}", Self::place(point), aim.turn);
         if !aim.wait {
             return self.0.write(device::TOUCH_DOWN, place).await.map(|()| true);
@@ -513,6 +558,23 @@ impl Phone for AndroidPhone {
     }
 
     async fn paste(&mut self, text: &str) -> Option<Result<bool, String>> {
+        if self.1 & 0xf40000 == 0xd00000 {
+            return Some(
+                self.0
+                    .ask_device(device::DRAFT, format!("{}:{text}", self.1))
+                    .await,
+            );
+        }
+        if self.1 & 0x400000 != 0 {
+            return Some(Ok(false));
+        }
+        if self.1 & 0x040000 != 0 {
+            return Some(
+                self.0
+                    .ask_device(device::BOUND_PASTE, format!("{}:{text}", self.1))
+                    .await,
+            );
+        }
         Some(self.0.ask_device(device::PASTE_TEXT, text.to_owned()).await)
     }
 

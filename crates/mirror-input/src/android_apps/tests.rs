@@ -166,7 +166,7 @@ async fn the_command_that_starts_the_other_program_tidies_up() {
     // The clock of the phone may say anything.
     let (_, name) = ours.rsplit_once('/').unwrap();
     hours_old(name, 48);
-    let command = crate::android::run(&ours, "socket", true);
+    let command = crate::android::run(&ours, "socket", true, false);
     adb.exec(&command).await.unwrap();
     let ran = || std::fs::read(phone.path("ran")).unwrap_or_default();
     phone

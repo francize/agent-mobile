@@ -41,6 +41,11 @@ extension AppModel {
 
     /// Skydive button and Cmd+K. Asks for one missing thing at a time.
     func openAgent() {
+        guard !switchingDisplay else { return }
+        showsDesktopGuide = false
+        if isVirtual && !verifiedVirtualApp {
+            return show(Toast(message: L("desktop.restricted")))
+        }
         guard bar.state == .closed else { return returnToBar() }
         // Without a picture there is no button to show a gate at. The picture is the first thing missing.
         if setupCard == .ready, let selectedID { return connect(selectedID) }
@@ -62,6 +67,7 @@ extension AppModel {
         if control != .ready || !isLive { return .touch }
         if skipsAccountGates { return nil }
         if account?.isSignedIn != true { return .signIn }
+        if isVirtual { return virtualConsent ? nil : .consent }
         return defaults.bool(forKey: consentKey) ? nil : .consent
     }
 
@@ -71,11 +77,12 @@ extension AppModel {
     }
 
     func giveConsent() {
-        defaults.set(true, forKey: consentKey)
+        if isVirtual { virtualConsent = true } else { defaults.set(true, forKey: consentKey) }
         openAgent()
     }
 
     func closeAgent() {
+        virtualConsent = false
         micPress = nil
         prompt = ""
         guard bar.state != .closed else { return }

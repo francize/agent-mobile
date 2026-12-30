@@ -47,7 +47,7 @@ impl ControlSession {
 
     /// An Android phone whose picture is already on its way.
     pub fn android(link: AndroidLink, events: UnboundedSender<ControlEvent>) -> Self {
-        Self::start(events, async { Ok(AndroidPhone(link)) })
+        Self::start(events, async { Ok(AndroidPhone(link, 0)) })
     }
 
     /// The same arbitration with a simulated iPhone of its own. See `SimPhone::control`.

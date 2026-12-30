@@ -146,7 +146,19 @@ final class AppModel {
     /// The one that was started last.
     @ObservationIgnored var runningSource: FrameSource
     /// Which turn of an Android phone the picture shows. An iPhone is asked by the helper.
-    @ObservationIgnored var turn = 0
+    var turn = 0
+    var virtualScreenAvailable = false
+    var virtualRequested = false
+    var switchingDisplay = false
+    var showsDesktopGuide = false
+    var virtualConsent = false
+    var asksToCloseDesktop = false
+    var asksToShowPhone = false
+    var desktopFilter = ""
+    @ObservationIgnored var desktopRequest: DesktopRequest?
+    var desktopText = ""
+    var writingVirtual = false
+    @ObservationIgnored var displayDeadline: Deadline?
     @ObservationIgnored var knownIDs: Set<String> = []
     @ObservationIgnored var departures: [String: Deadline] = [:]
     /// Just plugged in and allowed to start by themselves.
@@ -235,7 +247,7 @@ final class AppModel {
         source.onFrame = { [pipeline] in pipeline.consume($0, at: $1) }
         android.onFrame = { [pipeline] in pipeline.consume($0, at: $1) }
         android.onTurn = { [weak self] turn in onMain { [weak self] in self?.pictureTurned(turn) } }
-        android.send = { [weak self] command in onMain { [weak self] in self?.send(command) } }
+        android.send = { [weak self] command in onMain { [weak self] in self?.sendDisplayCommand(command) } }
         pipeline.onSize = { [weak self] width, height in
             onMain { [weak self] in self?.frameSizeChanged(CGSize(width: width, height: height)) }
         }
@@ -351,7 +363,9 @@ final class AppModel {
 
     private func handle(_ event: HelperEvent, _ moment: FrameMoment?) {
         switch event {
-        case .hello(let number, let version): helloReceived(protocolVersion: number, version: version)
+        case .hello(let number, let version, let virtualScreen):
+            virtualScreenAvailable = virtualScreen
+            helloReceived(protocolVersion: number, version: version)
         case .devices(let list): devicesChanged(list)
         case .control(let state): controlChanged(state)
         case .imageInstalled(let id, let error): imageInstalled(on: id, error: error)

@@ -135,6 +135,11 @@ async fn what_cannot_be_a_step_is_refused_before_the_first_one() {
             "a call of its own",
         ),
         ("phone_status", json!({}), "a call of its own"),
+        (
+            "virtual_desktop",
+            json!({"action":"home"}),
+            "a call of its own",
+        ),
         ("list_phones", json!({}), "a call of its own"),
         ("observe", json!({"image": true}), "after the batch"),
         ("observe", json!({"source": "ocr"}), "after the batch"),

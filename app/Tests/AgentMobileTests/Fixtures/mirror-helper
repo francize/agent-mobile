@@ -24,7 +24,7 @@ droid = device("DROID-0001", "android", "Demo Android", "Example Phone", "", "13
 if E("FAKE_ANDROID"): devs = {"alone": [droid], "none": []}.get(E("FAKE_ANDROID"), [droid] + devs)
 if E("FAKE_NODEV"): devs = []
 if E("FAKE_LOG_PROXY"): log.write(json.dumps(dict(t="proxy", value=E("HTTPS_PROXY", "none"))) + "\n")
-emit(t="hello", protocol=int(E("FAKE_PROTOCOL", "1")), version="fake")
+emit(t="hello", protocol=int(E("FAKE_PROTOCOL", "1")), version="fake", virtual_screen=True)
 emit(t="skydive.account", signed_in=E("FAKE_ACCOUNT", "1") == "1", email="demo@example.com", plan=E("FAKE_PLAN", "pro"))
 emit(t="devices", devices=devs)
 control = E("FAKE_CONTROL", "ready")

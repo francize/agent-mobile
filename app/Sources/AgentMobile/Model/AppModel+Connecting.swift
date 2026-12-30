@@ -86,9 +86,12 @@ extension AppModel {
     }
 
     /// The Connect button. Asks once for each phone what to do when it is plugged in again.
-    func connect(_ id: String) {
+    func connect(_ id: String) { connect(id, virtual: false) }
+
+    func connect(_ id: String, virtual: Bool) {
         guard let device = listedDevices.first(where: { $0.id == id }), Self.canMirror(device),
               !isMirrored(device) else { return }
+        virtualRequested = virtual && id == selectedID && offersDesktop
         guard autoMirror[id] == nil, !options.demoAI else { return mirrorAfterClick(id) }
         dontAskAgain = false
         connectQuestion = device
@@ -141,7 +144,9 @@ extension AppModel {
     func reconnect() {
         guard let device = selectedDevice else { return }
         guard wantsMirror else { return connect(device.id) }
+        let keepVirtual = isVirtual || virtualRequested
         stopMirroring()
+        virtualRequested = keepVirtual
         advance()
     }
 

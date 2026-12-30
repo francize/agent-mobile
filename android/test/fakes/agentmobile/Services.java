@@ -9,6 +9,7 @@ import java.util.List;
 final class Services {
     static final List<String> injected = new ArrayList<>();
     static boolean refuses;
+    static int injectedDisplay;
     static int width = 1080;
     static int height = 2400;
     static int rotation;
@@ -66,6 +67,7 @@ final class Services {
 
     public static class InputManager {
         public boolean injectInputEvent(InputEvent event, int mode) {
+            injectedDisplay = event.getDisplayId();
             injected.add(event.toString());
             return !refuses;
         }

@@ -23,7 +23,8 @@ public final class TypingTest {
         submittingFocusesFirstAndPressesOnce();
         turningAndWhatStaysBehind();
         anAppThatStaysAsItIsHidesHowThePhoneIsTurned();
-        System.out.println("TypingTest: 10 passed");
+        virtualEditsRefuseUncertainOrOccupiedFields();
+        System.out.println("TypingTest: 11 passed");
     }
 
     private static AccessibilityNodeInfo field(int input) {
@@ -31,6 +32,23 @@ public final class TypingTest {
         field.editable = true;
         field.input = input;
         return field;
+    }
+
+    private static void virtualEditsRefuseUncertainOrOccupiedFields() throws Exception {
+        AccessibilityNodeInfo f = field(TEXT);
+        f.focused = true;
+        Check.that(!Typing.fillEmpty(f, f.app, "Test", LATER), "unknown content");
+        f.hint = "type here";
+        Check.that(!Typing.fillEmpty(f, "another.app", "Test", LATER), "wrong package");
+        f.focused = false;
+        Check.that(!Typing.fillEmpty(f, f.app, "Test", LATER), "focus gone");
+        f.focused = true;
+        f.password = true;
+        Check.that(!Typing.fillEmpty(f, f.app, "Test", LATER), "password");
+        f.password = false;
+        Check.that(Typing.fillEmpty(f, f.app, "你好", LATER), "empty field");
+        Check.that(!Typing.fillEmpty(f, f.app, "replace", LATER), "occupied");
+        Check.same("你好", Typing.held(f));
     }
 
     private static void howTextGetsIntoAField() {

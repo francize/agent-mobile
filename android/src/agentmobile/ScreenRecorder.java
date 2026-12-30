@@ -106,7 +106,7 @@ final class ScreenRecorder implements Runnable {
             Log.i(Agent.TAG, (agent ? "agent" : "screen") + " by " + mirror.path() + " with " + format.width + "x"
                     + format.height + " turn " + screen.turn);
             client.write(ScreenMessage.format(type, format));
-            encode(codec, screen, start);
+            encode(codec, screen, start, surface, format);
         } finally {
             if (mirror != null) mirror.close();
             codec.release();
@@ -114,11 +114,12 @@ final class ScreenRecorder implements Runnable {
         }
     }
 
-    private void encode(MediaCodec codec, Screen screen, int start) throws Exception {
+    private void encode(MediaCodec codec, Screen screen, int start, Surface surface, ScreenMediaFormat format) throws Exception {
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         long looked = SystemClock.uptimeMillis();
         long wrote = looked;
         long asked = 0;
+        long drawn = looked;
         boolean begun = false;
         while (goesOn(start)) {
             long now = SystemClock.uptimeMillis();
@@ -131,6 +132,10 @@ final class ScreenRecorder implements Runnable {
             }
             if (asked != 0 && now - asked > KEY_FRAME_MS) return;
             if (agent && now - wrote > QUIET_MS) return;
+            if (screen.home && now - drawn >= 400) {
+                Desktop.draw(surface, format.width, format.height, screen);
+                drawn = now;
+            }
             if (now - looked >= LOOK_MS) {
                 looked = now;
                 if (!Screen.now().same(screen)) return;
@@ -138,6 +143,11 @@ final class ScreenRecorder implements Runnable {
             int index = codec.dequeueOutputBuffer(info, WAIT_US);
             if (index < 0) continue;
             ByteBuffer data = codec.getOutputBuffer(index);
+            if (agent && screen.displayId != 0 && !Desktop.canShare(screen)) {
+                codec.releaseOutputBuffer(index, false);
+                if (!Screen.now().same(screen)) return;
+                throw new IllegalStateException("unverified sharing target");
+            }
             if (info.size > 0 && data != null) client.write(ScreenMessage.frame(type, data, info));
             codec.releaseOutputBuffer(index, false);
             wrote = now;

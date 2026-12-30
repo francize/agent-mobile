@@ -6,7 +6,7 @@ import android.os.IBinder;
 import android.view.Surface;
 import java.io.IOException;
 
-/** Copies the main display into a surface. */
+/** Renders the selected display or its desktop into one encoder. */
 final class Mirror {
     private static final String NAME = "agent-mobile";
     private IBinder token;
@@ -16,21 +16,28 @@ final class Mirror {
     static Mirror open(Surface to, Screen screen, int width, int height) throws IOException {
         Mirror mirror = new Mirror();
         try {
-            mirror.compose(to, screen, width, height);
+            if (screen.home) Desktop.draw(to, width, height, screen);
+            else if (screen.displayId == 0 || android.os.Build.VERSION.SDK_INT < 34) mirror.compose(to, screen, width, height);
+            else mirror.copy(to, screen, width, height);
             return mirror;
         } catch (ReflectiveOperationException first) {
             mirror.close();
+            if (screen.displayId != 0 && android.os.Build.VERSION.SDK_INT >= 34) throw new IOException("cannot mirror virtual display", first);
             try {
-                mirror.display = (VirtualDisplay) Class.forName("android.hardware.display.DisplayManager")
-                        .getMethod("createVirtualDisplay", String.class, int.class, int.class, int.class, Surface.class)
-                        .invoke(null, NAME, width, height, Screen.MAIN_DISPLAY, to);
+                mirror.copy(to, screen, width, height);
             } catch (ReflectiveOperationException second) {
                 second.addSuppressed(first);
                 throw new IOException("cannot mirror the display", second);
             }
-            if (mirror.display == null) throw new IOException("the system made no virtual display", first);
             return mirror;
         }
+    }
+
+    private void copy(Surface to, Screen screen, int width, int height) throws ReflectiveOperationException, IOException {
+        display = (VirtualDisplay) Class.forName("android.hardware.display.DisplayManager")
+                .getMethod("createVirtualDisplay", String.class, int.class, int.class, int.class, Surface.class)
+                .invoke(null, NAME, width, height, screen.displayId, to);
+        if (display == null) throw new IOException("no display");
     }
 
     String path() {
@@ -49,6 +56,7 @@ final class Mirror {
     }
 
     private void compose(Surface to, Screen screen, int width, int height) throws ReflectiveOperationException {
+        if (screen.displayId != 0 && screen.layerStack <= 0) throw new IllegalStateException("missing layer stack");
         token = (IBinder) surfaceControl("createDisplay", new Class<?>[] {String.class, boolean.class}, NAME, false);
         Rect all = new Rect(0, 0, screen.width, screen.height);
         Rect video = new Rect(0, 0, width, height);

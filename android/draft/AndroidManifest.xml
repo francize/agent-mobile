@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="run.agentmobile.draft">
+    <uses-sdk android:minSdkVersion="36" android:targetSdkVersion="36"/>
+    <application android:label="AgentMobile Draft" android:allowBackup="false">
+        <service android:name=".DraftIme" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/input"/>
+        </service>
+        <provider android:name=".Bridge" android:authorities="run.agentmobile.draft"
+            android:exported="true" android:permission="android.permission.DUMP"/>
+    </application>
+</manifest>

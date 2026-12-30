@@ -12,6 +12,10 @@ final class DeviceMessage extends BaseMessage {
     static final byte TOUCH_CANCEL = 19;
     /** Answered. */
     static final byte PASTE_TEXT = 20;
+    static final byte TARGET = 21;
+    static final byte BOUND_KEY = 22;
+    static final byte BOUND_PASTE = 23;
+    static final byte DRAFT = 24;
 
     private DeviceMessage(byte event, int seq, byte[] body) {
         super(DEVICE, event, seq, body);

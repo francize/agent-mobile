@@ -15,7 +15,7 @@ fn greets_with_hello_then_devices_then_account() {
     let greeting = helper.wait(|e| e["t"] == "skydive.account");
     assert_eq!(
         greeting[0],
-        json!({"t": "hello", "protocol": 1, "version": VERSION})
+        json!({"t": "hello", "protocol": 1, "version": VERSION, "virtual_screen": true})
     );
     assert_eq!(greeting[1]["t"], "devices");
     let devices = of_type(&greeting, "devices");

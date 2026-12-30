@@ -11,6 +11,7 @@ use super::error::{ToolError, INVALID_ARGUMENT};
 const NEVER_A_STEP: &[&str] = &[
     "list_phones",
     "phone_status",
+    "virtual_desktop",
     "batch",
     "ask_human",
     "install_app",
@@ -86,6 +87,15 @@ const TOOLS: &[Tool] = &[
             "launch",
             Kind::Flag,
             "Start AgentMobile on this Mac if it is not running.",
+        )],
+    ),
+    acts(
+        "virtual_desktop",
+        "Ask the person once to view the visible Android virtual launcher (one image including app icons), page through it, change its wallpaper, or return there from a virtual app. Never opens apps, switches displays, reads an app or types. Not available in batch. See phone_status first.",
+        &[must(
+            "action",
+            Kind::OneOf(&["view", "next", "previous", "wallpaper", "home"]),
+            "Only home is available while a virtual app is open.",
         )],
     ),
     looks(
@@ -385,9 +395,10 @@ mod tests {
     use super::*;
 
     /// Of the spec, with what they need.
-    const ALL: [(&str, &[&str]); 28] = [
+    const ALL: [(&str, &[&str]); 29] = [
         ("list_phones", &[]),
         ("phone_status", &[]),
+        ("virtual_desktop", &["action"]),
         ("observe", &[]),
         ("wait_for", &["target"]),
         ("tap_text", &["text"]),
@@ -451,6 +462,19 @@ mod tests {
             Value::Array(items) => items.iter().for_each(assert_closed),
             _ => {}
         }
+    }
+
+    #[test]
+    fn virtual_desktop_is_a_standalone_restricted_call() {
+        let name = "virtual_desktop";
+        assert!(!step_names().contains(&name));
+        for action in ["home", "previous", "next", "wallpaper", "view"] {
+            assert_eq!(sent(name, json!({"action":action}))["action"], action);
+        }
+        for action in ["main", "write:test", "move", "back", "open_app"] {
+            refused(name, json!({"action":action}));
+        }
+        refused(name, json!({"action":"view", "display":0}));
     }
 
     #[test]

@@ -75,7 +75,7 @@ cargo build -p agent-mobile-cli
 | `AGENT_MOBILE_MCP_SOCKET` | 应用的 socket 的位置。整个路径不能超过 103 字节 |
 | `AGENT_MOBILE_MCP_OPEN` | 代替 `/usr/bin/open` 来启动应用的程序，参数相同。测试用它，避免打开用户的应用 |
 
-全部 28 个工具和给 agent 看的说明在 `crates/agent-mobile-core/src/mcp/tools.rs`，总的用法在同一文件夹的 `server.rs`，不能超过 2048 个字符。
+全部 29 个工具和给 agent 看的说明在 `crates/agent-mobile-core/src/mcp/tools.rs`，总的用法在同一文件夹的 `server.rs`，不能超过 2048 个字符。
 
 ### 端到端测试
 

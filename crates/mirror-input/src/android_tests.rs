@@ -427,7 +427,7 @@ async fn started(answer: fn(&str) -> Result<String, &'static str>, stale: bool) 
         server: ("127.0.0.1", port),
         serial: "DEMO-1",
     };
-    start(&adb, stale).await.unwrap();
+    start(&adb, stale, false).await.unwrap();
     std::iter::from_fn(|| services.try_recv().ok()).collect()
 }
 
@@ -507,7 +507,7 @@ async fn a_phone_that_is_gone_is_not_waited_for() {
         server: ("127.0.0.1", port),
         serial: "DEMO-1",
     };
-    let started = tokio::time::timeout(Duration::from_secs(2), start(&adb, false)).await;
+    let started = tokio::time::timeout(Duration::from_secs(2), start(&adb, false, false)).await;
     let error = started.expect("at once").unwrap_err();
     assert_eq!(failure(&error).reason, Unavailable::DeviceGone);
 }
@@ -520,4 +520,51 @@ async fn a_connection_that_takes_nothing_ends_too() {
     drop(link);
     let limit = STUCK + LINGER * 2;
     assert!(tokio::time::timeout(limit, lost).await.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn virtual_actions_cannot_use_the_keyboard_or_fall_through_to_the_phone() {
+    let mut rig = Rig::new().await;
+    rig.input.set_turn(0x600001);
+    rig.input.set_agent_turn(0x600001);
+    rig.input.grant_agent();
+    assert!(rig.input.agent_button(Button::Home).await.is_err());
+    assert!(rig.input.agent_text("draft".into()).await.is_err());
+    rig.input.text("no paste".into());
+    rig.silent().await;
+    rig.input.set_turn(0x040002);
+    rig.input.text("plain:text".into());
+    let packet = rig.heard().await;
+    assert_eq!(packet.event, device::BOUND_PASTE);
+    assert_eq!(&packet.body[..], b"262146:plain:text");
+    rig.answer(&packet, true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn draft_requires_the_same_visible_agent_turn_and_never_falls_back_to_paste() {
+    let mut rig = Rig::new().await;
+    let turn = 0xd00007;
+    rig.input.set_turn(turn);
+    rig.input.set_agent_turn(turn - 1);
+    rig.input.grant_agent();
+    assert!(rig.input.agent_text("wrong turn".into()).await.is_err());
+    rig.input.set_agent_turn(turn);
+    assert!(rig.input.agent_key(0x28).await.is_err());
+    assert!(rig.input.agent_text("no\nsubmit".into()).await.is_err());
+    assert!(rig.input.agent_text("🪴".repeat(129)).await.is_err());
+    rig.input.text("manual paste".into());
+    rig.silent().await;
+    assert!(rig.input.agent_text("revoked".into()).await.is_err());
+    let grant = rig.input.grant_agent();
+    for accepted in [false, true] {
+        let input = grant.clone();
+        let draft = tokio::spawn(async move { input.agent_text("你好:草稿".into()).await });
+        let packet = timeout(Duration::from_secs(1), rig.heard()).await.unwrap();
+        assert_eq!(packet.event, device::DRAFT);
+        assert_eq!(&packet.body[..], format!("{turn}:你好:草稿").as_bytes());
+        tokio::time::advance(Duration::from_millis(1400)).await;
+        rig.answer(&packet, accepted).await;
+        assert_eq!(draft.await.unwrap().is_ok(), accepted);
+        rig.silent().await;
+    }
 }

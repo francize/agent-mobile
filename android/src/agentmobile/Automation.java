@@ -63,6 +63,11 @@ final class Automation {
         else link.setServiceInfo(link.getServiceInfo());
     }
 
+    UiAutomation connection(long limit) throws Exception {
+        open(limit);
+        return link;
+    }
+
     /** null: nothing has the focus. */
     AccessibilityNodeInfo focused(long limit) throws Exception {
         open(limit);

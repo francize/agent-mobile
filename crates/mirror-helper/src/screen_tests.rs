@@ -232,3 +232,31 @@ async fn the_app_hears_at_once_that_the_program_is_gone() {
     assert!(phones.screen.link("X").is_none());
     assert!(phones.screen.shows("X") && !phones.screen.shows("Y"));
 }
+
+#[tokio::test]
+async fn a_bound_display_that_disappears_never_reconnects_to_the_main_screen() {
+    let mut phones = Phones::new();
+    phones.socket().await;
+    let (mut phone, _) = phones.ends.recv().await.unwrap();
+    phones.screen.select("another phone", 1, "main");
+    phones.screen.select("X", 7, "virtual");
+    loop {
+        let (kind, event, body) = message(&mut phone).await;
+        if kind == 0 {
+            continue;
+        }
+        assert_eq!((kind, event), (3, 21));
+        assert_eq!(body, b"7:virtual");
+        break;
+    }
+    drop(phone);
+    assert!(matches!(
+        phones.event().await,
+        Event::Screen {
+            state: ScreenState::Unavailable,
+            ..
+        }
+    ));
+    assert!(phones.screen.link("X").is_none());
+    assert!(phones.ends.try_recv().is_err());
+}

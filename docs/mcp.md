@@ -13,6 +13,18 @@
 - Claude Code：在**当初添加它的文件夹**里运行 `claude mcp remove agent-mobile -s local`。当初是为所有项目加的，就运行 `claude mcp remove agent-mobile -s user`。文件夹自己的旧配置优先于新的，留着它，agent 在那个文件夹里就连不上。
 - Codex：运行 `codex mcp remove agent-mobile`。
 
+## 虚拟桌面
+
+先由用户在 Mac 打开 Android 虚拟屏。调用 `phone_status`，Android 已投屏时会额外说明 `display`（`main`、`switching` 或 `virtual`）。虚拟屏上的 `ready: false` 表示普通手机工具被阻止。`virtual_desktop` 字段表明是否有已连接的虚拟目标，每个请求仍需核实桌面、窗口可见性和授权。
+
+```json
+{"name":"virtual_desktop","arguments":{"action":"view"}}
+```
+
+- `view` 仅返回一张虚拟桌面的图片，可能包含应用名称和图标。用户每次单独确认，不沿用普通投屏或 Skydive 授权。只返回与确认时同一画面代次的桌面。
+- `previous`、`next`、`wallpaper` 请求翻页或更换壁纸。虚拟应用内只允许 `home` 请求返回虚拟桌面。返回 `requested` 表示已发出请求，不保证页面已切换。
+- 40 秒内未批准、切屏、接管、离开前台或断开会取消待处理的请求。共享、切屏或录制期间不可用。此工具不能放入 `batch`，不能进入应用、输入文字、操作剪贴板或切回手机主屏。原有手机工具不会自动改投虚拟屏。
+
 ## 三个进程
 
 ```text
