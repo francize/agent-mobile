@@ -55,7 +55,18 @@ public enum ControlState: Equatable, Sendable {
     case unavailable(ControlUnavailable, detail: String?)
 }
 
-/// Why something the user asked for was not done on the iPhone.
+/// The keyboard that writes into WeChat on the virtual screen of an Android phone.
+public enum KeyboardAction: String, Codable, Sendable { case check, install, remove }
+
+public enum KeyboardState: String, Codable, Sendable {
+    case ready
+    /// It can be installed.
+    case missing
+    /// It is not there, and would not work on this phone or with its WeChat.
+    case unsupported
+}
+
+/// Why something the user asked for was not done on the phone.
 public enum SetupError: String, Codable, Sendable {
     /// Apple's signing server was not reached, or refused.
     case signing
@@ -172,6 +183,8 @@ public enum HelperCommand: Equatable, Sendable {
     case screenStop
     /// Android, instead of `geometry`: also which turn of the phone the shown frame has.
     case screenGeometry(width: Int, height: Int, turn: Int)
+    /// Android. Answered by one `keyboard`. Installing and removing only from an explicit click.
+    case keyboard(id: String, KeyboardAction)
 }
 
 /// Helper to app.
@@ -203,6 +216,8 @@ public enum HelperEvent: Equatable, Sendable {
     /// The phone did not take the text that the user pasted.
     case pasteRefused
     case virtualWait(turn: Int)
+    /// Either a state or an error.
+    case keyboard(id: String, state: KeyboardState?, error: SetupError?)
     /// A type this build does not know. Ignored.
     case unknown(String)
 }

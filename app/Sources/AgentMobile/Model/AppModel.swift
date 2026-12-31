@@ -154,6 +154,9 @@ final class AppModel {
     var virtualRequested = false
     var switchingDisplay = false
     var showsDesktopGuide = false
+    var keyboard: KeyboardSetup?
+    /// Phones whose user does not want to be asked for it.
+    var keyboardDeclined: [String: Bool] = [:] { didSet { defaults.set(keyboardDeclined, forKey: Self.keyboardDeclinedKey) } }
     var virtualConsent = false
     var asksToCloseDesktop = false
     var asksToShowPhone = false
@@ -243,6 +246,7 @@ final class AppModel {
         video = AgentVideoLink(pipeline: pipeline)
         autoMirror = defaults.dictionary(forKey: Self.autoMirrorKey) as? [String: Bool] ?? [:]
         autoVirtual = defaults.dictionary(forKey: Self.autoVirtualKey) as? [String: Bool] ?? [:]
+        keyboardDeclined = defaults.dictionary(forKey: Self.keyboardDeclinedKey) as? [String: Bool] ?? [:]
         masksDetails = defaults.bool(forKey: Self.masksDetailsKey)
         connectPipeline()
     }
@@ -389,8 +393,9 @@ final class AppModel {
         case .screen(let state): android.handle(state)
         case .virtualWait(let target):
             if borrowsFocus && !switchingDisplay && turn == target {
-                show(Toast(message: L("desktop.waiting")))
+                show(Toast(message: L("desktop.waiting"), isWaiting: true))
             }
+        case .keyboard(let id, let state, let error): keyboardAnswered(on: id, state: state, error: error)
         case .pasteRefused: show(Toast(message: L("toast.paste.refused"), isError: true))
         case .outsideResult(let id, let grant, let result): outsideResult(id, grant, result)
         case .outsideRevoked(let grant): tellOutside(.revoked(grant))

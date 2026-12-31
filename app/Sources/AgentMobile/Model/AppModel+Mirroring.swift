@@ -172,7 +172,9 @@ extension AppModel {
             words.forget()
             outsideDisplaySince = outsideClock()
         }
+        let opened = !isVirtual && turn & 0x400000 != 0
         self.turn = turn
+        if opened { checkKeyboard() }
         desktopText = ""
         if writingVirtual {
             writingVirtual = false

@@ -19,6 +19,7 @@ final class WireTests: XCTestCase {
             .outsideStart(grant: 7, level: .act), .outsideVirtual(grant: 8, level: .act, turn: 6291457), .outsideStop,
             .outsideCall(id: 3, grant: 7, tool: "tap_text", args: ["text": "蓝牙"]),
             .installImage(udid: "X", folder: "/tmp/example/Restore", replace: true), .revealDeveloperMode(udid: "X"),
+            .keyboard(id: "X", .check), .keyboard(id: "X", .install), .keyboard(id: "X", .remove),
         ]
         let samples = try ProtocolSamples.load("command")
         XCTAssertEqual(commands.count, samples.count)
@@ -74,6 +75,7 @@ final class WireTests: XCTestCase {
             .outsideRevoked(grant: 7), .outsideTouch(grant: 7, .down, x: 0.5, y: 0.25),
             .imageInstalled(udid: "X", error: nil), .imageInstalled(udid: "X", error: .deviceGone),
             .developerModeRevealed(udid: "X", error: nil),
+            .keyboard(id: "X", state: .missing, error: nil), .keyboard(id: "X", state: nil, error: .other),
         ]
         let samples = try ProtocolSamples.load("event")
         XCTAssertEqual(events.count, samples.count)

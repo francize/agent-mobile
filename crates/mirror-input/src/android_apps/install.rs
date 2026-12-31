@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use tokio::io::AsyncRead;
 use tokio::time::timeout;
 
 use super::files::{open, refused};
@@ -29,7 +30,14 @@ const OPTIONS: &str = "-r -t";
 impl AndroidApps {
     pub(super) async fn install_file(&self, path: &Path) -> Result<(), AppsError> {
         let (file, about) = open(path).await?;
-        let size = about.len();
+        self.install_from(file, about.len()).await
+    }
+
+    pub(super) async fn install_from(
+        &self,
+        app: impl AsyncRead + Unpin,
+        size: u64,
+    ) -> Result<(), AppsError> {
         let create = format!("cmd package install-create {OPTIONS} -S {size}");
         let created = timeout(LIMIT, self.ask(&create))
             .await
@@ -39,7 +47,7 @@ impl AndroidApps {
         let command = WRITE_AND_COMMIT
             .replace("SIZE", &size.to_string())
             .replace("SESSION", &session.to_string());
-        let said = self.adb().feed(&command, file, size).await;
+        let said = self.adb().feed(&command, app, size).await;
         verdict(&said.map_err(from_adb)?)
     }
 }

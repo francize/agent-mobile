@@ -113,7 +113,26 @@ pub const LONGEST_PASTE: usize = 8192;
 /// touch may work.
 pub const TURNING: &str = "the screen is turning";
 
-/// Why something the user asked for was not done on the iPhone.
+/// The keyboard that writes into WeChat on the virtual screen of an Android phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyboardAction {
+    Check,
+    Install,
+    Remove,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyboardState {
+    Ready,
+    /// It can be installed.
+    Missing,
+    /// It is not there, and would not work on this phone or with its WeChat.
+    Unsupported,
+}
+
+/// Why something the user asked for was not done on the phone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SetupError {

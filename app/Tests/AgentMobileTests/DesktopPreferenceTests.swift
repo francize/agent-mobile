@@ -113,6 +113,18 @@ final class DesktopPreferenceTests: AppTestCase {
         XCTAssertFalse(model.virtualConsent)
     }
 
+    func testWaitingForThePhoneIsNoSuccessAndEndsWithThatScreen() async throws {
+        try await mirror()
+        for (turn, isShown) in [(0xd00001, true), (0x600002, false)] {
+            model.toast = nil
+            model.pictureTurned(turn)
+            model.changeDisplay("back")
+            _ = try await flush()
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(model.toast, isShown ? Toast(message: L("desktop.waiting"), isWaiting: true) : nil)
+        }
+    }
+
     func testSwitchingPhoneUsesItsOwnPreferenceAndNeverFallsBack() async throws {
         try await mirror()
         var second = model.devices[0]

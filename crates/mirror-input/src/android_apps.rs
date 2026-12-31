@@ -3,6 +3,7 @@
 
 mod apk;
 mod crashes;
+mod draft;
 mod files;
 mod folder;
 mod install;

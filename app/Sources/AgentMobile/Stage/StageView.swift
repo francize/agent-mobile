@@ -18,6 +18,11 @@ struct StageView: View {
                     .padding(.top, 8)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
             }
+            if model.showsKeyboardBanner {
+                KeyboardBanner()
+                    .padding(.top, 8)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
+            }
             phoneArea
                 .clipped()
                 .overlay(alignment: .top) {
@@ -35,6 +40,7 @@ struct StageView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.canvas)
         .animation(reduceMotion ? Motion.reduced : Motion.swap, value: model.bannerReason)
+        .animation(reduceMotion ? Motion.reduced : Motion.swap, value: model.showsKeyboardBanner)
     }
 
     private var phoneArea: some View {

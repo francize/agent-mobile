@@ -4,6 +4,7 @@ import MirrorKit
 struct Toast: Equatable {
     var message: String
     var isError = false
+    var isWaiting = false
     /// Shows a Reveal button.
     var file: URL?
 }

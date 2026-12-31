@@ -7,8 +7,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mirror_input::{
     AndroidApps, AndroidEyes, AndroidFailure, AndroidLink, Apps, ControlEvent, ControlSession,
-    DeviceSummary, DeviceWatcher, Eyes, IphoneApps, IphoneEyes, Platform, SetupError, SimOptions,
-    SimPhone, Unavailable, Unsupported,
+    DeviceSummary, DeviceWatcher, Eyes, IphoneApps, IphoneEyes, KeyboardAction, KeyboardState,
+    Platform, SetupError, SimOptions, SimPhone, Unavailable, Unsupported,
 };
 use skydive_session::Peer;
 use skydive_session::account::{self, AccountStatus};
@@ -88,6 +88,17 @@ impl Backend {
         match self {
             Self::Live { .. } => mirror_input::reveal_developer_mode(udid).await,
             Self::Simulated { .. } => Ok(()),
+        }
+    }
+
+    pub async fn keyboard(
+        &self,
+        id: &str,
+        action: KeyboardAction,
+    ) -> Result<KeyboardState, SetupError> {
+        match self {
+            Self::Live { .. } => AndroidApps::new(id).keyboard(action).await,
+            Self::Simulated { .. } => Ok(KeyboardState::Unsupported),
         }
     }
 

@@ -55,14 +55,20 @@ struct FloatingBackground: View {
     }
 }
 
+private extension Toast {
+    var symbol: String {
+        isError ? "exclamationmark.circle.fill" : isWaiting ? "hourglass" : "checkmark.circle.fill"
+    }
+}
+
 private struct ToastView: View {
     @Environment(AppModel.self) private var model
     let toast: Toast
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: toast.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(toast.isError ? Theme.alert : Theme.live)
+            Image(systemName: toast.symbol)
+                .foregroundStyle(toast.isError ? Theme.alert : toast.isWaiting ? Theme.secondary : Theme.live)
             Text(toast.message).foregroundStyle(Theme.text)
             if toast.file != nil {
                 PillButton(title: L("toast.reveal"), color: Theme.barButton) { model.revealToastFile() }
@@ -98,15 +104,7 @@ struct ControlBanner: View {
             }
             Spacer(minLength: 0)
             buttons
-            Button { model.controlBannerHidden = true } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Theme.secondary)
-                    .frame(width: Metrics.hit, height: Metrics.hit)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L("banner.hide"))
+            BannerCross { model.controlBannerHidden = true }
         }
         .padding(.leading, 14)
         .padding(.trailing, 6)
@@ -142,6 +140,54 @@ struct ControlBanner: View {
             }
         default: PillButton(title: reason.button, color: Theme.accent) { model.recheckControl() }
         }
+    }
+}
+
+private struct BannerCross: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Theme.secondary)
+                .frame(width: Metrics.hit, height: Metrics.hit)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L("banner.hide"))
+    }
+}
+
+/// Says what would be installed on the phone. The click on Install is the consent.
+struct KeyboardBanner: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let texts = model.keyboardTexts
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(texts.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(texts.step).font(.system(size: 12)).foregroundStyle(Theme.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if model.keyboard == .installing {
+                ProgressView().controlSize(.small).padding(.trailing, 8)
+            } else {
+                PillButton(title: L(model.keyboard == .missing ? "banner.install" : "bar.retry"), color: Theme.accent) {
+                    model.installKeyboard()
+                }
+                .disabled(!model.canChangeKeyboard)
+                BannerCross { model.declineKeyboard() }
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 440)
+        .background(FloatingBackground(radius: 12))
+        .padding(.horizontal, 16)
     }
 }
 

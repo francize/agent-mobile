@@ -208,6 +208,15 @@ impl App {
                     Event::DeveloperModeReveal { udid, error }
                 });
             }
+            Command::Keyboard { id, action } => {
+                let backend = self.backend.clone();
+                self.setup.spawn(async move {
+                    let result = backend.keyboard(&id, action).await;
+                    let error = result.err();
+                    let state = result.ok();
+                    Event::Keyboard { id, state, error }
+                });
+            }
             Command::Geometry { w, h } => self.set_frame(w, h),
             Command::AgentStart { grant, level } => self.start_agent(grant, level),
             Command::AgentVirtual { grant, level, turn } => {

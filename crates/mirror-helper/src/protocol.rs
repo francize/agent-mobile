@@ -1,7 +1,9 @@
 //! Wire format of docs/protocol.md. The Swift mirror is app/Sources/MirrorKit/Protocol.swift.
 use std::path::PathBuf;
 
-use mirror_input::{Button, DeviceSummary, SetupError, TouchPhase, Unavailable};
+use mirror_input::{
+    Button, DeviceSummary, KeyboardAction, KeyboardState, SetupError, TouchPhase, Unavailable,
+};
 use serde::{Deserialize, Serialize};
 use skydive_session::limits::LimitWindow;
 use skydive_session::{ActionName, ActionStatus, ErrorCode};
@@ -111,6 +113,10 @@ pub enum Command {
     /// Android, instead of `geometry`: also which turn of the phone the shown frame has.
     #[serde(rename = "screen.geometry")]
     ScreenGeometry { w: u32, h: u32, turn: u32 },
+    /// Android: the keyboard that writes into WeChat on the virtual screen. Answered by one event
+    /// of the same name. `install` and `remove` only from an explicit click.
+    #[serde(rename = "keyboard")]
+    Keyboard { id: String, action: KeyboardAction },
 }
 
 /// What a person allowed an outside agent.
@@ -292,4 +298,13 @@ pub enum Event {
     PasteRefused,
     #[serde(rename = "screen.waiting")]
     VirtualWait { turn: u32 },
+    /// Either `state` or `error`.
+    #[serde(rename = "keyboard")]
+    Keyboard {
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        state: Option<KeyboardState>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<SetupError>,
+    },
 }

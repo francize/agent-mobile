@@ -144,13 +144,27 @@ final class DraftDevice {
         } finally { reset.destroy(); }
     }
 
-    void prepare(IBinder ticket, int displayId) throws Exception {
+    private interface Use { void of(Object holder) throws Exception; }
+
+    /** Android starts its process first when there is none. */
+    private void provider(Use use) throws Exception {
         Object manager = Services.get("activity", "android.app.IActivityManager");
         Binder token = new Binder();
         Object holder = Services.method(manager, "getContentProviderExternal")
                 .invoke(manager, PKG, 0, token, "AgentMobile");
         if (holder == null) throw new IllegalStateException();
         try {
+            use.of(holder);
+        } finally {
+            Services.method(manager, "removeContentProviderExternal").invoke(manager, PKG, token);
+        }
+    }
+
+    /** Before the focus is borrowed: a start can take longer than the loan may. */
+    void wake() throws Exception { provider(holder -> { }); }
+
+    void prepare(IBinder ticket, int displayId) throws Exception {
+        provider(holder -> {
             if (context.getPackageManager().getApplicationInfo(PKG, 0).uid != uid) throw new SecurityException();
             Object provider = holder.getClass().getField("provider").get(holder);
             Bundle args = new Bundle();
@@ -159,8 +173,6 @@ final class DraftDevice {
             Class.forName("android.content.IContentProvider").getMethod("call", AttributionSource.class,
                     String.class, String.class, String.class, Bundle.class)
                     .invoke(provider, context.getAttributionSource(), PKG, "prepare", null, args);
-        } finally {
-            Services.method(manager, "removeContentProviderExternal").invoke(manager, PKG, token);
-        }
+        });
     }
 }

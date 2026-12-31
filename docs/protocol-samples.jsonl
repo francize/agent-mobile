@@ -65,3 +65,8 @@
 {"dir":"event","json":{"t":"image.install","udid":"X"}}
 {"dir":"event","json":{"t":"image.install","udid":"X","error":"device_gone"}}
 {"dir":"event","json":{"t":"developer_mode.reveal","udid":"X"}}
+{"dir":"command","json":{"t":"keyboard","id":"X","action":"check"}}
+{"dir":"command","json":{"t":"keyboard","id":"X","action":"install"}}
+{"dir":"command","json":{"t":"keyboard","id":"X","action":"remove"}}
+{"dir":"event","json":{"t":"keyboard","id":"X","state":"missing"}}
+{"dir":"event","json":{"t":"keyboard","id":"X","error":"other"}}

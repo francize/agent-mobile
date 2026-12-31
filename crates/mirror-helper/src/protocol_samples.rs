@@ -1,7 +1,8 @@
 //! Both sides of the wire test against docs/protocol-samples.jsonl.
 
 use mirror_input::{
-    Button, DeviceSummary, Platform, SetupError, Support, TouchPhase, Trust, Unavailable,
+    Button, DeviceSummary, KeyboardAction, KeyboardState, Platform, SetupError, Support,
+    TouchPhase, Trust, Unavailable,
 };
 use serde_json::{Value, json};
 use skydive_session::limits::LimitWindow;
@@ -114,6 +115,18 @@ fn commands_parse() {
             replace: true,
         },
         Command::DeveloperModeReveal { udid: udid() },
+        Command::Keyboard {
+            id: udid(),
+            action: KeyboardAction::Check,
+        },
+        Command::Keyboard {
+            id: udid(),
+            action: KeyboardAction::Install,
+        },
+        Command::Keyboard {
+            id: udid(),
+            action: KeyboardAction::Remove,
+        },
     ];
     let samples = samples("command");
     assert_eq!(samples.len(), expected.len());
@@ -273,6 +286,16 @@ fn events_serialize() {
         Event::DeveloperModeReveal {
             udid: "X".into(),
             error: None,
+        },
+        Event::Keyboard {
+            id: "X".into(),
+            state: Some(KeyboardState::Missing),
+            error: None,
+        },
+        Event::Keyboard {
+            id: "X".into(),
+            state: None,
+            error: Some(SetupError::Other),
         },
     ];
     let samples = samples("event");

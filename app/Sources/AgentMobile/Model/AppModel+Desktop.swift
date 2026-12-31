@@ -115,6 +115,7 @@ extension AppModel {
         switchingDisplay = false
         virtualRequested = false
         virtualConsent = false
+        keyboard = nil
         turn = 0
     }
 }

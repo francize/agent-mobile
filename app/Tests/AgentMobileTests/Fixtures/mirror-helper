@@ -20,7 +20,7 @@ def device(id, platform, name, model, pt, osv, support, trust):
 trust = E("FAKE_TRUST", "trusted")
 devs = [device("DEMO-0001", "ios", "Demo iPhone", "iPhone 14 Plus", "iPhone14,8", E("FAKE_IOS", "27.3"), E("FAKE_SUPPORT", "supported"), trust)]
 if E("FAKE_MORE"): devs += [device("DEMO-0002","ios","Second iPhone","iPhone 14","iPhone14,7","17.6","unverified","untrusted"), device("emu-1", "android", "Demo Android", "Pixel 9", "", "16", "planned", "unknown")]
-droid = device("DROID-0001", "android", "Demo Android", "Example Phone", "", "13", E("FAKE_SUPPORT", "supported"), trust)
+droid = device("DROID-0001", "android", "Demo Android", "Example Phone", "", E("FAKE_ANDROID_OS", "13"), E("FAKE_SUPPORT", "supported"), trust)
 if E("FAKE_ANDROID"): devs = {"alone": [droid], "none": []}.get(E("FAKE_ANDROID"), [droid] + devs)
 if E("FAKE_NODEV"): devs = []
 if E("FAKE_LOG_PROXY"): log.write(json.dumps(dict(t="proxy", value=E("HTTPS_PROXY", "none"))) + "\n")
@@ -28,6 +28,7 @@ emit(t="hello", protocol=int(E("FAKE_PROTOCOL", "1")), version="fake", virtual_s
 emit(t="skydive.account", signed_in=E("FAKE_ACCOUNT", "1") == "1", email="demo@example.com", plan=E("FAKE_PLAN", "pro"))
 emit(t="devices", devices=devs)
 control = E("FAKE_CONTROL", "ready")
+keyboard = E("FAKE_KEYBOARD", "missing")
 agent = E("FAKE_AGENT", "ready")
 def act(name): return dict(t="skydive.action", name=name, status="started")
 def scroll():
@@ -152,6 +153,16 @@ while True:
         if rest: os.environ["FAKE_SETUP"] = rest
         if answer == "ok": control = "ready" if t == "image.install" else control
         if answer != "wait": later(0.1, lambda t=t, u=c["udid"], a=answer: emit(t=t, udid=u, **({} if a == "ok" else dict(error=a))))
+    elif t == "screen.target" and c["action"] == "back": emit(t="screen.waiting", turn=c["turn"])
+    elif t == "keyboard":
+        # A look says FAKE_KEYBOARD, or "error". A change takes its answer from FAKE_SETUP, like above.
+        answer = "ok" if keyboard != "error" else "other"
+        if c["action"] != "check":
+            answer, _, rest = E("FAKE_SETUP", "ok").partition(",")
+            if rest: os.environ["FAKE_SETUP"] = rest
+            if answer == "ok": keyboard = "ready" if c["action"] == "install" else "missing"
+        said = dict(state=keyboard) if answer == "ok" else dict(error=answer)
+        if answer != "wait": later(0.1, lambda i=c["id"], s=said: emit(t="keyboard", id=i, **s))
     elif t == "pair":
         devs[0]["trust"] = "pending"; emit(t="devices", devices=devs)
         if E("FAKE_PAIR"):

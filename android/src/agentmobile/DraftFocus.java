@@ -91,7 +91,7 @@ final class DraftFocus {
             pending = this;
             try {
                 while (!window.expired(now()) && ready()) {
-                    boolean idle = Desktop.keyboardIdle() && quiet(0, window.since(now()));
+                    boolean idle = settled(window.since(now())) && Desktop.keyboardIdle();
                     if (window.ready(now(), idle)) return ready() && !window.expired(now());
                     if (!idle && !local && window.notifyBusy())
                         waiting.run();
@@ -175,8 +175,19 @@ final class DraftFocus {
         } finally { p.destroy(); }
     }
 
+    /** Quiet, and the main screen has the focus. WeChat can take it long after a tap. When nobody
+        uses the main screen, that is no reason to wait: the focus goes back first. */
+    private boolean settled(long since) throws Exception {
+        if (quiet(0, since)) return true;
+        if (writing && pending == null || !quiet(id, now() - IdleWindow.QUIET_MS)) return false;
+        returnFocus(top(0).taskId);
+        for (long end = now() + 300; now() < end; SystemClock.sleep(30))
+            if (quiet(0, since)) return true;
+        return false;
+    }
+
     int beforeLaunch() throws Exception {
-        if (!Desktop.keyboardIdle() || !quiet(0, now() - 750)) return -1;
+        if (!settled(now() - 750) || !Desktop.keyboardIdle()) return -1;
         mainIme = device.mainIme();
         lease++;
         return top(0).taskId;
@@ -196,7 +207,7 @@ final class DraftFocus {
     boolean down(float px, float py, BooleanSupplier permission) {
         try {
             String keyboard = device.mainIme();
-            if (writing || !Desktop.keyboardIdle() || !quiet(0, now() - 100)
+            if (writing || !settled(now() - 100) || !Desktop.keyboardIdle()
                     || !permission.getAsBoolean()) return false;
             interrupt();
             lease++;
@@ -289,6 +300,7 @@ final class DraftFocus {
                 || text.codePoints().anyMatch(Character::isISOControl)) return false;
         writing = true;
         try {
+            device.wake();
             if (!request.awaitIdle(local)) return false;
             long start = now();
             notice("虚拟屏正在输入，请稍候", "Typing on the virtual screen. Please wait.");
@@ -299,8 +311,10 @@ final class DraftFocus {
             });
             String keyboard = device.mainIme();
             device.prepare(ticket, id);
-            if (!Desktop.keyboardIdle() || !quiet(0, start) || !request.ready() || now() - start > 700)
+            if (!Desktop.keyboardIdle() || !quiet(0, start) || !request.ready() || now() - start > 700) {
+                android.util.Log.w(Agent.TAG, "draft not begun after " + (now() - start) + " ms");
                 return false;
+            }
             lease++;
             mainIme = keyboard;
             ticket.until = now() + 650;

@@ -50,6 +50,8 @@ socket 里每个包是 `u32 长度、u8 类型 1、u8 事件、u32 序号、内�
 
 首帧之后的顺序与 iPhone 相同，只是用 `screen.geometry` 代替 `geometry`，多带一个 `turn`。每次转向都要发，转 180 度时尺寸不变也要发。先显示新方向的首帧，再发新编号：两者之间的触控带着旧编号，手机会拒绝，不会点错位置。`screen.stop` 总会收到 `closed`，在那之前收到的 `screen` 都属于上一台手机。手机端程序正在重启时，`connect` 的回答是 `closed`，画面回来后再连。AI 会话期间应用不发 `video`，手机自己编码。
 
+`keyboard` 检查、安装或移除虚拟屏的微信输入组件，`action` 是 `check`、`install` 或 `remove`。后两个只在用户点击后发送。helper 用同名事件回答一次，带 `state` 或 `error`。`state` 是 `ready`、`missing`（可以安装）或 `unsupported`（没有安装，且这台手机或它的微信用不了）。`error` 的取值与准备 iPhone 相同。安装可能等手机上的人确认，最长 10 分钟，期间照常处理其他消息。装好后要重新打开虚拟屏才生效。
+
 `paste.refused` 表示手机没有接受人粘贴的文字。`button` 的 `back` 只对 Android 有效。
 
 ## Skydive

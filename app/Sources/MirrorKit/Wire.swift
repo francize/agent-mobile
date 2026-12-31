@@ -100,6 +100,7 @@ private struct WireCommand: Encodable {
         case .screenStop: t = "screen.stop"
         case .screenGeometry(let width, let height, let turn):
             t = "screen.geometry"; w = width; h = height; self.turn = turn
+        case .keyboard(let id, let action): t = "keyboard"; self.id = id; self.action = action.rawValue
         }
     }
 }
@@ -183,6 +184,10 @@ private struct WireEvent: Decodable {
             event = .virtualWait(turn: try line.decode(Int.self, forKey: .turn))
         case "paste.refused":
             event = .pasteRefused
+        case "keyboard":
+            event = .keyboard(id: try line.decode(String.self, forKey: .id),
+                              state: try line.decodeIfPresent(KeyboardState.self, forKey: .state),
+                              error: try line.decodeIfPresent(SetupError.self, forKey: .error))
         default:
             event = .unknown(type)
         }

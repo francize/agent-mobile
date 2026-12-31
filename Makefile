@@ -62,7 +62,8 @@ lint:
 	cargo clippy --locked $(NEW_CRATES) --all-targets -- -D warnings
 	plutil -lint -s app/Support/Info.plist app/Support/AgentMobile.entitlements app/Support/*.lproj/*.strings
 	android/build.sh --check
-	@for script in scripts/*.sh android/*.sh; do bash -n "$$script" || exit 1; done
+	android/draft/build.sh --check
+	@for script in scripts/*.sh android/*.sh android/*/*.sh; do bash -n "$$script" || exit 1; done
 
 icon:
 	swift scripts/make-icon.swift app/Support/AppIcon.icns

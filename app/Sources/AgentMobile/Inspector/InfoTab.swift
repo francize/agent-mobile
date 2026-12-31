@@ -32,6 +32,7 @@ struct InfoTab: View {
                                             .disabled(model.desktopText.isEmpty || model.desktopText.utf16.count > 256
                                                 || model.desktopText.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains))
                                     }
+                                    keyboardButton
                                     Button(L("desktop.close")) { model.asksToCloseDesktop = true }
                                 }.disabled(model.isRecording || model.switchingDisplay)
                             }
@@ -44,6 +45,18 @@ struct InfoTab: View {
             }
         } else {
             empty
+        }
+    }
+
+    @ViewBuilder private var keyboardButton: some View {
+        switch model.keyboard {
+        case nil: EmptyView()
+        case .ready, .removing:
+            Button(L("keyboard.remove")) { model.removeKeyboard() }
+                .disabled(!model.canChangeKeyboard || model.keyboard == .removing)
+        case .missing, .installing, .failed:
+            Button(L("keyboard.install")) { model.installKeyboard() }
+                .disabled(!model.canChangeKeyboard || model.keyboard == .installing)
         }
     }
 
