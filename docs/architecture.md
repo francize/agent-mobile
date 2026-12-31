@@ -1,6 +1,6 @@
 # 架构
 
-[返回 README](../README.md)
+[返回 README](../README.zh-CN.md)
 
 ## 两个进程
 

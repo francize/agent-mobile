@@ -1,6 +1,6 @@
 # iPhone 上的 Runner
 
-[返回 README](../README.md)
+[返回 README](../README.zh-CN.md)
 
 外部 agent（见 [mcp.md](mcp.md)）要读 iPhone 的控件和输入文字，手机上必须装有 Runner。它是一个 XCTest 程序，源码在 [ios/AgentMobileRunner](../ios/AgentMobileRunner)。只投屏、只用鼠标或 Skydive 时不需要它。
 

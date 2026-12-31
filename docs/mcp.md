@@ -1,12 +1,12 @@
 # 外部 agent（MCP）
 
-[返回 README](../README.md)
+[返回 README](../README.zh-CN.md)
 
 `agent-mobile mcp` 让 Claude Code、Codex 这样的 agent 查看并操作应用里正在投屏的手机。它通过已打开的 AgentMobile 操作当前投屏。接入的客户端默认可以查看和操作，切换到虚拟屏无需额外授权。
 
 ## 接入
 
-步骤在 [README](../README.md#让-claude-code-和-codex-使用手机)。从磁盘映像里直接运行时，应用会请你先移动它，否则命令以后会失效。窗口较窄时，“MCP”在“更多”菜单里。其他客户端使用“MCP”里的 JSON，写进它自己的配置文件。更新应用后要重新启动 agent。
+步骤在 [README](../README.zh-CN.md#快速开始)。从磁盘映像里直接运行时，应用会请你先移动它，否则命令以后会失效。窗口较窄时，“MCP”在“更多”菜单里。其他客户端使用“MCP”里的 JSON，写进它自己的配置文件。更新应用后要重新启动 agent。
 
 以前加过同名的 `agent-mobile` 时，先删掉它：
 

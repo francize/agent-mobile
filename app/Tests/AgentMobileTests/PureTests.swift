@@ -61,7 +61,7 @@ final class PureTests: XCTestCase {
     /// The texts of the app and the declared version, `MIN_SUPPORTED_IOS` in the helper, must not drift apart.
     func testWordsAboutSupportedVersions() throws {
         let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        for (language, readme, section, tested) in [("en", "README.en.md", "Developer disk image", "tested"), ("zh-Hans", "README.md", "开发者磁盘镜像", "测试")] {
+        for (language, readme, section, tested) in [("en", "README.md", "Developer disk image", "tested"), ("zh-Hans", "README.zh-CN.md", "开发者磁盘镜像", "测试")] {
             let table = try PropertyListSerialization.propertyList(from: Data(contentsOf: project.appendingPathComponent("app/Sources/AgentMobile/Resources/\(language).lproj/Localizable.strings")), format: nil) as! [String: String]
             XCTAssertEqual(table.filter { $0.value.contains(tested) }, [:])
             for key in ["card.noDevice.detail", "badge.unverified.detail"] { XCTAssertTrue(table[key]!.contains("iOS 18"), key) }

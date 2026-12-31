@@ -1,6 +1,6 @@
 # 开发指南
 
-[返回 README](../README.md)
+[返回 README](../README.zh-CN.md)
 
 ## 环境
 
@@ -56,7 +56,7 @@ printf '{"t":"connect","udid":"demo"}\n' | cargo run -p mirror-helper -- --simul
 
 下载的应用里也有它，放在“应用程序”时运行 `/Applications/AgentMobile.app/Contents/Helpers/mirror-helper probe`。
 
-`developer image` 一行是开发者磁盘镜像的版本。27B52 和 27C47 确认可用，Xcode 16.4 自带的 16F6 不可用。下面三个服务都显示 `found` 才能触控，有一个 `MISSING` 就要挂载或更换镜像，见 [README](../README.md#开发者磁盘镜像)。报告含 UDID 的末四位，公开前请删掉。
+`developer image` 一行是开发者磁盘镜像的版本。27B52 和 27C47 确认可用，Xcode 16.4 自带的 16F6 不可用。下面三个服务都显示 `found` 才能触控，有一个 `MISSING` 就要挂载或更换镜像，见 [README](../README.zh-CN.md#开发者磁盘镜像)。报告含 UDID 的末四位，公开前请删掉。
 
 诊断日志写到 stderr，级别由 `RUST_LOG` 控制。`idevice` 的 debug 日志包含配对信息，默认压在 `warn`，不要把打开后的日志贴到公开的地方。
 

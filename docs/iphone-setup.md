@@ -1,6 +1,6 @@
 # 第一次连接 iPhone（iOS 18 到 26）
 
-[返回 README](../README.md)
+[返回 README](../README.zh-CN.md)
 
 只看画面，做完第 1 到 3 步就行。要在 Mac 上点击和滑动，还要做第 4、5 步。
 
@@ -75,7 +75,7 @@ Mac 上有 Xcode 27 的镜像时会直接安装。没有时先问你是否下载
 
 <img src="media/setup/5-image-installing.webp" width="600" alt="提示条写着“正在安装到 iPhone，请保持解锁，不要拔线”">
 
-它是什么、会发送什么，见 [README](../README.md#开发者磁盘镜像)。
+它是什么、会发送什么，见 [README](../README.zh-CN.md#开发者磁盘镜像)。
 
 ## 完成
 

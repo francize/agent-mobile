@@ -1,0 +1,13 @@
+# Privacy and risks
+
+[Back to the README](../README.md)
+
+- **Without Skydive**, the picture and your input only travel over USB. Screenshots and recordings are saved in `~/Pictures/AgentMobile`. The app has no analytics or telemetry, and its logs contain no screen content, clipboard, device identifiers or credentials.
+- **Signing in to Skydive** happens on OpenAI's page in your browser. The credentials are stored in `~/.sky4iphone/auth.json`, readable only by you. While you are signed in, the app periodically sends your credentials and account ID to ChatGPT to check your remaining allowance, without screen content or instructions. This stops when you sign out.
+- **During a Skydive session**, the phone's screen, your instructions and the results of actions are sent to OpenAI. While the blue glow around the screen is lit, the picture is being sent, or an outside agent can see it. The microphone is off by default. Once you turn it on, sound is sent as well.
+- **Click the phone's screen on your computer to take over.** The AI stops at once, and picture and sound are no longer uploaded. Touching the phone itself does not stop the AI. Resuming turns the microphone back on if it was on before. The Stop button only stops the action and turns off the microphone, while the picture is still sent. Close the control bar to end the session.
+- **An outside agent can use the phone as soon as it connects, without asking you first.** It can operate the phone and get its picture, the text on the screen, the list of apps, logs and crash reports, and usually sends them to the provider of its model. This is open to every program that runs under your account on this Mac, not only to the agents you added. While an agent can see the screen, the glow around it is lit and the agent's name is shown below. To keep agents out, quit the app or disconnect the phone.
+- **Actions run directly, without asking you to confirm each step.** This is true of Skydive and of outside agents. Only installing and removing apps is confirmed each time. Do not let them handle payments, passwords or messages, and turn off notification previews first.
+- **You bear the risk to your account.** Skydive is reached through an undocumented ChatGPT interface, with the client ID of OpenAI's Codex command line tool. OpenAI neither offers nor endorses this use. It may stop working at any time and may not comply with the terms of service.
+- **Allowance and network**: On plans such as Pro, Skydive shares its allowance with Codex and ChatGPT Work. Acting and listening both use it, even when nobody speaks. Picture and sound do not go through the system proxy, so the network must reach OpenAI directly.
+- Pasting overwrites the phone's clipboard.

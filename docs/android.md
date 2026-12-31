@@ -1,6 +1,6 @@
 # Android
 
-[返回 README](../README.md)
+[返回 README](../README.zh-CN.md)
 
 ## 能做什么
 

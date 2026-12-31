@@ -2,7 +2,7 @@
 
 ## 阅读顺序
 
-1. [README.md](README.md)：产品、要求、隐私边界。
+1. [README.zh-CN.md](README.zh-CN.md)：产品和要求。隐私边界见 [docs/privacy.md](docs/privacy.md)。
 2. [docs/architecture.md](docs/architecture.md)：两个进程、画面和触控的路径、失败时的表现。
 3. [docs/protocol.md](docs/protocol.md)：应用与 helper 的协议。
 4. 改界面前读 [docs/design.md](docs/design.md)，改构建或测试前读 [docs/development.md](docs/development.md)。
@@ -29,6 +29,6 @@ make lint     # 提交前必须通过
 
 ## 约定
 
-- 代码和注释用英文，文档用中文，README 另有英文版和日文版，三份一起改。
+- 代码和注释用英文，文档用中文，README 有英文（`README.md`）、中文和日文三份，一起改。
 - 每个外部等待都有超时。错误保持类型直到界面。
 - 界面文字同时提供 en 与 zh-Hans。
