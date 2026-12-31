@@ -463,14 +463,13 @@
 "desktop.wallpaper" = "更换壁纸";
 "desktop.close" = "关闭虚拟屏并断开";
 "desktop.share" = "仅共享虚拟屏";
-"desktop.share.detail" = "Skydive 将接收 %@ 的虚拟屏画面和指令，发送到 OpenAI。麦克风默认关闭。切屏或接管将结束共享。";
+"desktop.share.detail" = "Skydive 将接收 %@ 的虚拟屏画面和指令，发送到 OpenAI。它可以打开虚拟屏上的任何应用并直接操作，包括发送消息，不会逐步确认。麦克风默认关闭。切屏或接管将结束共享。";
 "desktop.home" = "Home · 虚拟桌面";
 "desktop.search" = "搜索应用，按回车筛选";
 "desktop.pin" = "长按图标可固定或取消固定。";
 "desktop.move" = "移到虚拟屏";
 "desktop.return" = "切换后，手机主屏将显示在电脑上。";
 "desktop.discard" = "关闭虚拟屏可能丢失尚未保存的内容。";
-"desktop.restricted" = "当前页面不支持 Skydive。微信草稿需安装兼容的专用输入法。";
 "desktop.input" = "虚拟屏不使用系统剪贴板。";
 "desktop.failed" = "无法创建或确认虚拟屏，已断开。请解锁重试，或使用手机主屏。";
 "desktop.viewOnly" = "受 Android 系统限制，应用画面仅供查看。建议升级至 Android 16 或更高版本以使用双屏输入。";

@@ -42,7 +42,6 @@ extension AppModel {
     var isVirtual: Bool { isAndroid && turn & 0x400000 != 0 }
     var isDesktopHome: Bool { isVirtual && turn & 0x200000 != 0 }
 
-    var verifiedVirtualApp: Bool { isVirtual && turn & 0x300000 != 0 }
     var hasDisplayConflict: Bool { isDesktopHome && turn & 0x080000 != 0 }
 
     var canIntroduceDesktop: Bool {

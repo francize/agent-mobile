@@ -463,14 +463,13 @@
 "desktop.wallpaper" = "Change wallpaper";
 "desktop.close" = "Close virtual screen and disconnect";
 "desktop.share" = "Share only the virtual screen";
-"desktop.share.detail" = "Skydive sends the virtual screen of %@ and your instructions to OpenAI. The microphone starts off. Switching screens or taking over ends sharing.";
+"desktop.share.detail" = "Skydive sends the virtual screen of %@ and your instructions to OpenAI. It can open and use any app there, including sending messages, without asking at each step. The microphone starts off. Switching screens or taking over ends sharing.";
 "desktop.home" = "Home · Virtual desktop";
 "desktop.search" = "Find apps and press Return";
 "desktop.pin" = "Hold an icon to pin or unpin it.";
 "desktop.move" = "Move to virtual screen";
 "desktop.return" = "Show the phone screen on this Mac?";
 "desktop.discard" = "Closing may discard unsaved work.";
-"desktop.restricted" = "Skydive cannot operate this screen. WeChat drafts require the compatible companion keyboard.";
 "desktop.input" = "Virtual screens do not use the system clipboard.";
 "desktop.failed" = "Could not verify the virtual screen. Disconnected. Unlock and retry, or use the phone screen.";
 "desktop.viewOnly" = "Android limits apps here to viewing only. Upgrade to Android 16 or later for dual-screen input.";

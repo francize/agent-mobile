@@ -43,8 +43,8 @@ extension AppModel {
     func openAgent() {
         guard !switchingDisplay else { return }
         showsDesktopGuide = false
-        if isVirtual && !verifiedVirtualApp {
-            return show(Toast(message: L("desktop.restricted")))
+        if isVirtual && virtualViewOnly {
+            return show(Toast(message: L("desktop.viewOnly")))
         }
         guard bar.state == .closed else { return returnToBar() }
         // Without a picture there is no button to show a gate at. The picture is the first thing missing.

@@ -71,9 +71,8 @@ final class Input {
         // The screen may have turned a moment ago, before the encoder noticed.
         if (screen == null || seen != screen.turn || !Screen.now().same(screen)) return false;
         if (!screen.home && screen.displayId != 0 && (screen.features & 0x040000) != 0) return false;
-        if (outside) {
-            if (screen.displayId <= 0 || !Desktop.mayAct(screen)) return false;
-        } else if (agent && screen.displayId != 0 && !Desktop.canTap(screen, x, y)) return false;
+        if (outside && screen.displayId <= 0) return false;
+        if ((agent || outside) && screen.displayId != 0 && !Desktop.mayAct(screen)) return false;
         agentTap = agent;
         cancel();
         downTime = SystemClock.uptimeMillis();

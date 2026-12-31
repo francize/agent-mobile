@@ -301,7 +301,7 @@ impl App {
                 if turn != self.visible_turn {
                     if self.visible_turn & 0x400000 != 0
                         && self.skydive.is_running()
-                        && (self.visible_turn ^ turn) & 0xf00000 != 0
+                        && !virtual_for_agents(turn)
                     {
                         self.stop_skydive();
                     }
@@ -414,7 +414,7 @@ impl App {
 
     fn start_skydive(&mut self, size: (u32, u32)) {
         if self.switching
-            || (self.visible_turn & 0x400000 != 0 && self.visible_turn & 0x300000 == 0)
+            || (self.visible_turn & 0x400000 != 0 && !virtual_for_agents(self.visible_turn))
         {
             return self.emit(session(SessionState::Closed, Some(not_ready())));
         }
@@ -616,6 +616,11 @@ async fn next_login(login: &mut Option<Login>) -> Update {
     }
 }
 
+/// The virtual desktop and every app on it. Not one that Android only lets people watch.
+fn virtual_for_agents(turn: u32) -> bool {
+    turn & 0x440000 == 0x400000
+}
+
 fn not_ready() -> (ErrorCode, String) {
     (ErrorCode::Device, "the phone is not connected".into())
 }
@@ -656,6 +661,16 @@ mod tests {
     fn phone_over(link: AndroidLink) -> Target {
         let serial = "DROID-0001".into();
         Target::Android { serial, link }
+    }
+
+    #[test]
+    fn agents_use_the_virtual_desktop_and_every_app_on_it() {
+        for turn in [0x600001, 0x400002, 0xc00003, 0xd00004, 0x680005] {
+            assert!(virtual_for_agents(turn), "{turn:x}");
+        }
+        for turn in [0, 7, 0x040001, 0x440002, 0xc40003] {
+            assert!(!virtual_for_agents(turn), "{turn:x}");
+        }
     }
 
     #[tokio::test]

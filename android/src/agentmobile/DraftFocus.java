@@ -196,7 +196,7 @@ final class DraftFocus {
     boolean down(float px, float py, BooleanSupplier permission) {
         try {
             String keyboard = device.mainIme();
-            if (writing || !verified() || !Desktop.keyboardIdle() || !quiet(0, now() - 100)
+            if (writing || !Desktop.keyboardIdle() || !quiet(0, now() - 100)
                     || !permission.getAsBoolean()) return false;
             interrupt();
             lease++;
@@ -216,7 +216,7 @@ final class DraftFocus {
         gesture = -1;
         if (main < 0) return;
         restore(main);
-        if (Math.abs(px - x) < .02 && Math.abs(py - y) < .02 && x > .16 && x < .65 && y > .93 && y < .98)
+        if (Math.abs(px - x) < .02 && Math.abs(py - y) < .02 && x > .16 && x < .65 && y > .93 && y < .98 && verified())
             fieldAt = now();
     }
 

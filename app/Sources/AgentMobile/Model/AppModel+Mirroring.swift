@@ -166,7 +166,8 @@ extension AppModel {
     func pictureTurned(_ turn: Int) {
         guard isCapturing, isAndroid, turn != self.turn else { return }
         cancelInput()
-        if isVirtual && (self.turn ^ turn) & 0xf00000 != 0 { closeAgent() }
+        // Skydive goes from the virtual desktop into apps and back. It ends with that display.
+        if isVirtual && (turn & 0x400000 == 0 || turn & 0x040000 != 0) { closeAgent() }
         if isVirtual || turn & 0x400000 != 0 {
             words.forget()
             outsideDisplaySince = outsideClock()

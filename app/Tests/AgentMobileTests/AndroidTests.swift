@@ -162,6 +162,28 @@ final class AndroidTests: AppTestCase {
         XCTAssertTrue(defaults.bool(forKey: AppModel.androidConsentKey))
     }
 
+    func testSkydiveGoesFromTheVirtualDesktopIntoAnyAppAndBack() async throws {
+        try await alone()
+        var device = model.devices[0]
+        device.osVersion = "16"
+        model.devicesChanged([device])
+        model.pictureTurned(1)
+        model.changeDisplay("virtual")
+        for last in [0x440007, 0x040007] {
+            model.pictureTurned(0x600002)
+            model.openAgent()
+            XCTAssertEqual(model.gate, .consent, "asked for each session")
+            model.giveConsent()
+            try await until("agent") { self.model.bar.state == .ready(nil) }
+            for turn in [0xd00003, 0xc00004, 0x400005, 0x600006] {
+                model.pictureTurned(turn)
+                XCTAssertEqual(model.bar.state, .ready(nil), String(turn, radix: 16))
+            }
+            model.pictureTurned(last)
+            XCTAssertEqual(model.bar.state, .closed, String(last, radix: 16))
+        }
+    }
+
     // MARK: Leaving
 
     func testEverythingEndsInOrder() async throws {
@@ -240,14 +262,12 @@ extension AndroidTests {
         XCTAssertTrue(model.borrowsFocus)
         XCTAssertFalse(model.virtualFocusProtected)
         XCTAssertTrue(model.canWriteVirtual)
-        XCTAssertTrue(model.verifiedVirtualApp)
         XCTAssertFalse(model.allowsDesktopAction("write:Test"))
         XCTAssertFalse(model.allowsDesktopAction("view"))
         XCTAssertEqual(model.outside.phoneID, device.id + "#virtual")
         model.pictureTurned(0xc00003)
         XCTAssertFalse(model.borrowsFocus)
         XCTAssertFalse(model.canWriteVirtual)
-        XCTAssertFalse(model.verifiedVirtualApp)
     }
 
     func testVirtualScreenKeepsTypingAndButtonsOffThePhone() async throws {
@@ -276,8 +296,9 @@ extension AndroidTests {
         model.pasteToPhone()
         let sent = try await flush()
         XCTAssertEqual(sent, before)
-        model.pictureTurned(0x400003)
+        model.pictureTurned(0x440003)
         model.openAgent()
+        XCTAssertNil(model.gate, "an app that can only be watched")
         XCTAssertEqual(model.bar.state, .closed)
         model.recordingSeconds = 1
         model.changeDisplay("main")

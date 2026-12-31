@@ -53,7 +53,6 @@ final class Desktop {
     private android.graphics.Bitmap background;
     private int paintedRevision = -1;
     private long paintedMinute;
-    private static final String CALCULATOR = "com.coloros.calculator";
     private boolean home = true;
     private int page, theme;
     private String notice = "";
@@ -195,7 +194,7 @@ final class Desktop {
             if (instance.borrowing()) {
                 features |= 0x800000;
                 if (instance.draft.focus.verified()) features |= DraftDevice.MODE;
-            } else if (instance.isolated && !instance.home && CALCULATOR.equals(instance.active)) features |= 0x100000;
+            }
         }
         return new int[] {selected ? instance.id : 0, revision, selected && instance.home ? 1 : 0, features};
     }
@@ -345,20 +344,20 @@ final class Desktop {
         if (!selected || screen.revision != revision) return false;
         if (instance.home) return true;
         try {
-            if (instance.borrowing()) return instance.draft.focus.verified() && instance.unlocked();
-            return instance.isolated && CALCULATOR.equals(instance.active) && CALCULATOR.equals(instance.foreground());
+            return instance.unlocked() && instance.active.equals(instance.foreground());
         } catch (Exception e) {
             return false;
         }
     }
 
+    /** One rule for Skydive and outside agents. They may open and use any app on this display. */
     static synchronized boolean mayAct(Screen screen) {
         if (!selected || revision != screen.revision || instance.id != screen.displayId
                 || !instance.unlocked() || !instance.touchable) return false;
         if (instance.home) return true;
         try {
             return instance.active.equals(instance.foreground())
-                    && (instance.borrowing() ? instance.draft.focus.verified() : instance.isolated || keyboardIdle());
+                    && (instance.borrowing() || instance.isolated || keyboardIdle());
         } catch (Exception unavailable) { return false; }
     }
 
@@ -410,12 +409,6 @@ final class Desktop {
         }
         return new org.json.JSONObject().put("nodes", nodes).put("complete", false).put("reading", reading)
                 .put("width", WIDTH).put("height", HEIGHT).toString();
-    }
-
-    static synchronized boolean canTap(Screen screen, float x, float y) {
-        if (!selected || screen.revision != revision) return false;
-        if (instance.home) return x >= 0 && x <= 1 && y >= 0.90f && y <= 1;
-        return canShare(screen);
     }
 
     static synchronized void tap(Screen screen, float x, float y, boolean hold) {

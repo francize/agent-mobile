@@ -124,7 +124,9 @@ class AppTestCase: XCTestCase {
         model.pickFolder = { XCTFail("a real panel"); return nil }
         model.copies = PrivateCopies(folder: copies)
         source.onCall = { [log] call in
-            let h = try! FileHandle(forWritingTo: log!); h.seekToEndOfFile(); h.write(Data("{\"t\":\"\(call)\"}\n".utf8)); try! h.close()
+            // The picture may stop just after its test ended and took the log away.
+            guard let h = try? FileHandle(forWritingTo: log!) else { return }
+            h.seekToEndOfFile(); h.write(Data("{\"t\":\"\(call)\"}\n".utf8)); try! h.close()
         }
         android.onCall = source.onCall
         FileManager.default.createFile(atPath: log.path, contents: nil)
