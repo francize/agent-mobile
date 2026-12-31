@@ -138,7 +138,11 @@ pub(super) async fn run(tool: &str, args: &Value, kit: &mut Kit) -> Outcome {
             .is_ok()
     } else {
         tokio::time::timeout(
-            Duration::from_secs(10),
+            if borrowing {
+                mirror_input::VIRTUAL_TIMEOUT
+            } else {
+                Duration::from_secs(10)
+            },
             panel.link.virtual_action(turn, &action),
         )
         .await

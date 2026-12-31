@@ -18,6 +18,7 @@ mod lane;
 mod lease;
 mod orientation;
 mod owner;
+pub use owner::VIRTUAL_TIMEOUT;
 mod packet;
 mod pair;
 mod queue;

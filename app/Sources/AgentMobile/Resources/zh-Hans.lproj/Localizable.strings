@@ -482,4 +482,5 @@
 "desktop.written" = "已写入虚拟屏";
 "desktop.unverified" = "未能确认写入，请检查虚拟屏。仅支持可读取的空文本框。";
 "desktop.borrow" = "微信草稿 · 点选空聊天框后写入。手机空闲时会显示提示并短暂切换焦点。操作手机可中止等待。超时请核对草稿。";
+"desktop.waiting" = "正在等待手机输入结束…";
 "desktop.borrow.share" = "微信聊天内容也会共享。输入会短暂借用手机焦点。Skydive 可以点击发送，请确认聊天对象和指令。";

@@ -33,6 +33,7 @@ pub struct FakePhone {
     log: Arc<Mutex<Vec<(Instant, Input)>>>,
     faults: Arc<Mutex<HashMap<usize, Fault>>>,
     has_back: bool,
+    pub input_wait: Duration,
 }
 
 impl FakePhone {
@@ -84,6 +85,9 @@ impl FakePhone {
 
 #[async_trait]
 impl PhoneInput for FakePhone {
+    fn input_wait(&self) -> Duration {
+        self.input_wait
+    }
     async fn touch(&mut self, phase: Phase, x: f64, y: f64) -> Result<(), PhoneError> {
         self.call(Input::Touch(phase, x, y)).await
     }

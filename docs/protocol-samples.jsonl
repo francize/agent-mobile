@@ -51,6 +51,7 @@
 {"dir":"event","json":{"t":"screen","state":"ready","socket":"/tmp/example/screen"}}
 {"dir":"event","json":{"t":"screen","state":"unavailable","reason":"device_gone","detail":"device offline"}}
 {"dir":"event","json":{"t":"paste.refused"}}
+{"dir":"event","json":{"t":"screen.waiting","turn":13631489}}
 {"dir":"command","json":{"t":"agent.start","grant":7,"level":"act"}}
 {"dir":"command","json":{"t":"agent.virtual","grant":8,"level":"act","turn":6291457}}
 {"dir":"command","json":{"t":"agent.stop"}}

@@ -111,6 +111,7 @@ struct State {
     items: VecDeque<Item>,
     /// A human did something that ends the last grant.
     taken: bool,
+    turn: u32,
 }
 
 /// Many producers, one consumer.
@@ -126,6 +127,7 @@ impl Queue {
             link: Link::Connecting,
             items: VecDeque::new(),
             taken: false,
+            turn: 0,
         };
         Self {
             state: Mutex::new(state),
@@ -145,6 +147,7 @@ impl Queue {
             return;
         }
         match &item {
+            Item::Turn(t) => state.turn = *t,
             Item::Grant(_) => state.taken = false,
             Item::Human { action, .. } => state.taken |= action.takes_over(),
             _ => {}
@@ -160,6 +163,32 @@ impl Queue {
     /// Known as soon as the human did it, before the owner of the finger gets to it.
     pub fn is_taken(&self) -> bool {
         self.lock().taken
+    }
+
+    pub fn turn(&self) -> u32 {
+        self.lock().turn
+    }
+
+    // Only the owner waits here. Leave these items in order for its normal loop.
+    pub async fn interrupted(&self, turns: (u32, u32), grant: Option<u64>) {
+        loop {
+            {
+                let state = self.lock();
+                if state.link == Link::Closed
+                    || state.items.iter().any(|item| match item {
+                        Item::Revoke | Item::Grant(_) => true,
+                        Item::Turn(t) => *t != turns.0,
+                        Item::AgentTurn(t) => *t != turns.1,
+                        Item::LetGo { grant: g } => g.is_none() || *g == grant,
+                        Item::Human { action, .. } => action.takes_over(),
+                        _ => false,
+                    })
+                {
+                    return;
+                }
+            }
+            self.wake.notified().await;
+        }
     }
 
     pub fn ready(&self) {

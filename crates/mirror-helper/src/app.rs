@@ -395,6 +395,7 @@ impl App {
                 self.desk.revoked(grant);
                 return self.skydive.taken_over();
             }
+            ControlEvent::VirtualWait(turn) => return self.emit(Event::VirtualWait { turn }),
             ControlEvent::PasteRefused => return self.emit(Event::PasteRefused),
             ControlEvent::Ready => return self.emit(control_event(ControlState::Ready)),
             ControlEvent::Connecting => control_event(ControlState::Connecting),

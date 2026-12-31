@@ -19,6 +19,11 @@ final class DeviceMessage extends BaseMessage {
     static final byte VIRTUAL_ACTION = 25;
     static final byte VIRTUAL_DOWN = 26;
     static final byte VIRTUAL_REVOKE = 27;
+    static final byte VIRTUAL_WAIT = 28;
+
+    static DeviceMessage waiting(int turn) {
+        return new DeviceMessage(VIRTUAL_WAIT, 0, Integer.toString(turn).getBytes(StandardCharsets.UTF_8));
+    }
 
     private DeviceMessage(byte event, int seq, byte[] body) {
         super(DEVICE, event, seq, body);

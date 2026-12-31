@@ -523,7 +523,10 @@ impl<P: PhoneInput> Session<P> {
             self.state.action(name, ActionStatus::Started);
         }
         let outcome = {
-            let mut action = pin!(timeout(ACTION_TIMEOUT, self.driver.apply(command)));
+            let mut action = pin!(timeout(
+                ACTION_TIMEOUT + self.driver.input_wait(),
+                self.driver.apply(command)
+            ));
             loop {
                 tokio::select! {
                     biased;

@@ -155,7 +155,9 @@ impl Control {
             }
         };
         match event {
-            ControlEvent::AgentRevoked(_) | ControlEvent::PasteRefused => {}
+            ControlEvent::AgentRevoked(_)
+            | ControlEvent::PasteRefused
+            | ControlEvent::VirtualWait(_) => {}
             ControlEvent::Ready => self.ready = true,
             ControlEvent::Connecting => self.ready = false,
             ControlEvent::Unavailable(..) | ControlEvent::Closed => {

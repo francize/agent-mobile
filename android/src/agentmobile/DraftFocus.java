@@ -24,32 +24,84 @@ final class DraftFocus {
     private final java.util.concurrent.ScheduledExecutorService check =
             java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
     private volatile long lease;
+    private volatile String mainIme;
     private int gesture = -1;
     private volatile long fieldAt;
     private float x, y;
     private int task;
-    private volatile long header;
-    private long tappedHeader;
+    private volatile DraftView view;
+    private volatile DraftView confirmed;
+    private volatile Pending pending;
+    private volatile long tappedHeader;
 
-    // The activity and field IDs are shared by all chats. Invalidate the pending tap
-    // when the title strip changes, without retaining the image or its text.
     void observe(android.media.Image frame) {
-        if (frame.getWidth() != 900 || frame.getHeight() != 1600) { header = 0; return; }
-        android.media.Image.Plane plane = frame.getPlanes()[0];
-        java.nio.ByteBuffer data = plane.getBuffer();
-        if (plane.getPixelStride() != 4) { header = 0; return; }
-        long value = 1;
-        boolean contrast = false;
-        int first = data.getInt(24 * plane.getRowStride() + 124 * 4);
-        for (int row = 24; row < 100; row += 3) {
-            for (int column = 124; column < 776; column += 3) {
-                int pixel = data.getInt(row * plane.getRowStride() + column * 4);
-                if (pixel != first) contrast = true;
-                value = value * 31 + pixel;
-            }
+        DraftView next = null;
+        if (frame.getWidth() == 900 && frame.getHeight() == 1600) {
+            android.media.Image.Plane plane = frame.getPlanes()[0];
+            if (plane.getPixelStride() == 4) next = new DraftView(plane.getBuffer(), plane.getRowStride());
         }
-        header = contrast ? value : 0;
+        view = next;
+        Pending active = pending;
+        if (active != null && !active.matches(next)) active.changed = true;
+        DraftView proof = confirmed;
+        if (proof != null && !proof.sameTarget(next, 1)) confirmed = null;
+        if (next == null || tappedHeader != next.title) fieldAt = 0;
     }
+
+    // Created on the reader thread before dispatch so revoke cannot be missed at worker startup.
+    final class Pending {
+        final long generation = cancel;
+        final long began = now();
+        final DraftView before = view;
+        final BooleanSupplier current;
+        final Runnable waiting;
+        final int main, side;
+        final float row;
+        final boolean send;
+        volatile boolean changed;
+
+        Pending(float px, float py, BooleanSupplier current, Runnable waiting) throws Exception {
+            this.waiting = waiting;
+            this.current = current;
+            row = py;
+            main = top(0).taskId;
+            side = top(id).taskId;
+            send = px >= .81f && py >= .91f;
+        }
+
+        boolean matches(DraftView next) {
+            return before != null && before.sameTarget(next, row);
+        }
+
+        boolean valid() {
+            try {
+                return generation == cancel && current.getAsBoolean() && verified()
+                        && top(0).taskId == main && top(id).taskId == side && generation == cancel;
+            } catch (Exception unavailable) { return false; }
+        }
+
+        boolean ready() {
+            DraftView proof = confirmed;
+            return !changed && matches(view) && (!send || (before.send && proof != null
+                    && proof.sameTarget(before, 1))) && valid() && !changed;
+        }
+
+        boolean awaitIdle(boolean local) throws Exception {
+            IdleWindow window = new IdleWindow(began, local ? 8000 : IdleWindow.AGENT_MS);
+            pending = this;
+            try {
+                while (!window.expired(now()) && ready()) {
+                    boolean idle = Desktop.keyboardIdle() && quiet(0, window.since(now()));
+                    if (window.ready(now(), idle)) return ready() && !window.expired(now());
+                    if (!idle && !local && window.notifyBusy())
+                        waiting.run();
+                    SystemClock.sleep(90);
+                }
+                return false;
+            } finally { pending = null; }
+        }
+    }
+
     private volatile boolean writing;
 
     DraftFocus(DraftDevice device, int id, int uid) throws Exception {
@@ -81,6 +133,7 @@ final class DraftFocus {
     private void restore(int main) {
         if (main < 0) return;
         long serial = ++lease;
+        String previous = mainIme;
         returnFocus(main);
         // A child activity can take focus again after the original tap ends.
         // Never bring a previous task to the front or override a newer gesture.
@@ -89,6 +142,10 @@ final class DraftFocus {
                 try {
                     if (serial == lease && quiet(id, Long.MAX_VALUE) && serial == lease)
                         returnFocus(main);
+                    if (serial == lease) device.restoreIme(previous, () -> {
+                        try { return top(0).taskId == main && quiet(0, Long.MAX_VALUE) && serial == lease; }
+                        catch (Exception unavailable) { return false; }
+                    });
                 } catch (Exception ignored) { /* Fail closed on unknown system state. */ }
             }, delay, TimeUnit.MILLISECONDS);
         }
@@ -119,7 +176,10 @@ final class DraftFocus {
     }
 
     int beforeLaunch() throws Exception {
-        return Desktop.keyboardIdle() && quiet(0, now() - 750) ? top(0).taskId : -1;
+        if (!Desktop.keyboardIdle() || !quiet(0, now() - 750)) return -1;
+        mainIme = device.mainIme();
+        lease++;
+        return top(0).taskId;
     }
 
     void launched(int main) { restore(main); }
@@ -133,14 +193,18 @@ final class DraftFocus {
         } catch (Exception unavailable) { return false; }
     }
 
-    boolean down(float px, float py) {
-        interrupt();
+    boolean down(float px, float py, BooleanSupplier permission) {
         try {
-            if (writing || !verified() || !Desktop.keyboardIdle() || !quiet(0, now() - 100)) return false;
+            String keyboard = device.mainIme();
+            if (writing || !verified() || !Desktop.keyboardIdle() || !quiet(0, now() - 100)
+                    || !permission.getAsBoolean()) return false;
+            interrupt();
             lease++;
+            mainIme = keyboard;
             task = top(id).taskId;
             gesture = top(0).taskId;
-            tappedHeader = header;
+            DraftView latest = view;
+            tappedHeader = latest == null ? 0 : latest.title;
             x = px;
             y = py;
             return true;
@@ -158,16 +222,17 @@ final class DraftFocus {
 
     void interrupt() {
         cancel++;
+        confirmed = null;
         fieldAt = 0;
         int main = gesture;
         gesture = -1;
         if (main >= 0) restore(main);
     }
 
-    private void notice() throws Exception {
+    private void notice(String zh, String en) throws Exception {
         Object n = Services.get("notification", "android.app.INotificationManager");
         String text = "zh".equals(java.util.Locale.getDefault().getLanguage())
-                ? "虚拟屏正在输入，请稍候" : "Typing on the virtual screen. Please wait.";
+                ? zh : en;
         Object result = Services.method(n, "enqueueTextToast").invoke(n, "com.android.shell", new Binder(),
                 text, 0, true, 0, null);
         if (Boolean.FALSE.equals(result)) throw new IllegalStateException();
@@ -215,53 +280,61 @@ final class DraftFocus {
         }
     }
 
-    boolean write(String text, boolean waitForIdle, BooleanSupplier current) {
-        long began = now(), generation = cancel, field = fieldAt;
+    boolean write(String text, boolean local, Pending request) {
+        long field = fieldAt;
         fieldAt = 0;
-        if (tappedHeader == 0 || tappedHeader != header || field == 0 || began - field > 30000 || text.isEmpty() || text.length() > 256
+        confirmed = null;
+        if (request.before == null || request.before.send || tappedHeader == 0 || tappedHeader != request.before.title
+                || task != request.side || field == 0 || request.began - field > 30000 || text.isEmpty() || text.length() > 256
                 || text.codePoints().anyMatch(Character::isISOControl)) return false;
         writing = true;
         try {
-            int main = top(0).taskId, side = task;
-            BooleanSupplier valid = () -> {
-                try {
-                    return generation == cancel && tappedHeader == header && current.getAsBoolean() && verified()
-                            && top(0).taskId == main && top(id).taskId == side;
-                } catch (Exception e) { return false; }
-            };
-            long idle = 0;
-            long wait = waitForIdle ? 8000 : 2150;
-            while (true) {
-                if (now() - began > wait || !valid.getAsBoolean()) return false;
-                if (!Desktop.keyboardIdle() || !quiet(0, idle == 0 ? now() - 120 : idle)) {
-                    if (idle != 0) return false;
-                }
-                else if (idle == 0) idle = now();
-                else if (now() - idle >= 750) break;
-                SystemClock.sleep(90);
-            }
+            if (!request.awaitIdle(local)) return false;
             long start = now();
-            notice();
+            notice("虚拟屏正在输入，请稍候", "Typing on the virtual screen. Please wait.");
             SystemClock.sleep(260);
             Ticket ticket = new Ticket(text, () -> {
-                try { return quiet(id, start) && valid.getAsBoolean(); }
+                try { return quiet(id, start) && request.ready(); }
                 catch (Exception e) { return false; }
             });
+            String keyboard = device.mainIme();
             device.prepare(ticket, id);
-            if (!Desktop.keyboardIdle() || !quiet(0, start) || !valid.getAsBoolean() || now() - began > wait + 700)
+            if (!Desktop.keyboardIdle() || !quiet(0, start) || !request.ready() || now() - start > 700)
                 return false;
             lease++;
+            mainIme = keyboard;
             ticket.until = now() + 650;
             try {
                 tap(x, y);
-                while (now() < ticket.until && generation == cancel) {
-                    if (ticket.done.await(18, TimeUnit.MILLISECONDS)) return ticket.verified;
-                    if (!quiet(id, start) || !valid.getAsBoolean()) break;
+                while (now() < ticket.until && request.generation == cancel) {
+                    if (ticket.done.await(18, TimeUnit.MILLISECONDS)) {
+                        if (!ticket.verified || !request.valid()) return false;
+                        break;
+                    }
+                    if (!quiet(id, start) || !request.valid()) return false;
                 }
             } finally {
                 ticket.until = 0;
-                restore(main);
+                restore(request.main);
             }
+            if (!ticket.verified || !request.valid()) return false;
+            // Bind a future send to the rendered, read-back draft. Never synthesize a click.
+            long end = now() + 550;
+            DraftView rendered = null;
+            long stable = 0;
+            while (now() < end && request.generation == cancel) {
+                DraftView latest = view;
+                if (latest == null || latest.title != tappedHeader) return false;
+                if (rendered == null || !rendered.sameTarget(latest, 1)) {
+                    rendered = latest;
+                    stable = now();
+                } else if (latest.send && now() - stable >= 220 && request.valid()) {
+                    confirmed = latest;
+                    break;
+                }
+                SystemClock.sleep(25);
+            }
+            return request.generation == cancel;
         } catch (Exception e) {
             android.util.Log.w(Agent.TAG, "draft stopped: " + e.getClass().getSimpleName());
         } finally { writing = false; }

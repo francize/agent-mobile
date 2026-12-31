@@ -121,6 +121,10 @@ pub(crate) struct Driver<P> {
 }
 
 impl<P: PhoneInput> Driver<P> {
+    pub fn input_wait(&self) -> std::time::Duration {
+        self.phone.input_wait()
+    }
+
     pub fn new(phone: P, size: (u32, u32), events: UnboundedSender<Event>) -> Self {
         let mut driver = Self {
             phone,
@@ -222,7 +226,12 @@ impl<P: PhoneInput> Driver<P> {
     }
 
     async fn touch(&mut self, phase: Phase, (x, y): Point) -> Result<(), PhoneError> {
-        let result = timeout(TOUCH_TIMEOUT, self.phone.touch(phase, x, y))
+        let limit = if matches!(phase, Phase::Down) {
+            TOUCH_TIMEOUT + self.input_wait()
+        } else {
+            TOUCH_TIMEOUT
+        };
+        let result = timeout(limit, self.phone.touch(phase, x, y))
             .await
             .unwrap_or_else(|_| Err(PhoneError::Fatal("touch timed out".into())));
         // A lift is always drawn: whatever the device said, the agent's finger is gone.
@@ -656,6 +665,18 @@ mod tests {
         );
         driver.lift(Cancel).await.unwrap();
         assert_eq!(phone.phases(), [Down, Cancel]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_the_initial_down_gets_the_virtual_typing_budget() {
+        for (index, expected) in [(0, 21), (1, 1)] {
+            let mut phone = FakePhone::failing(index, Fault::Hang);
+            phone.input_wait = Duration::from_secs(20);
+            let began = Instant::now();
+            let result = run(&phone, json!({"type":"computer.click"})).await;
+            assert!(matches!(result, Err(PhoneError::Fatal(_))));
+            assert_eq!(began.elapsed().as_secs(), expected);
+        }
     }
 
     #[tokio::test(start_paused = true)]

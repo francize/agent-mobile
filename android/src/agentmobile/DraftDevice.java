@@ -100,6 +100,50 @@ final class DraftDevice {
         }
     }
 
+    private static final String DRAFT_IME = PKG + "/.DraftIme";
+
+    private static String selectedIme() throws Exception {
+        Process query = new ProcessBuilder("settings", "get", "secure", "default_input_method").start();
+        try {
+            if (!query.waitFor(400, TimeUnit.MILLISECONDS) || query.exitValue() != 0) return null;
+            return new java.io.BufferedReader(new java.io.InputStreamReader(query.getInputStream())).readLine();
+        } finally { query.destroy(); }
+    }
+
+    // Save only the component, never editor content or keyboard state.
+    String mainIme() throws Exception {
+        String selected = selectedIme();
+        if (selected == null || DRAFT_IME.equals(selected) || ComponentName.unflattenFromString(selected) == null)
+            throw new IllegalStateException("main keyboard unavailable");
+        return selected;
+    }
+
+    // On some devices IME selection can finish after task focus has already returned.
+    // Only undo our own virtual IME, never a different keyboard selected by the user.
+    void restoreIme(String previous, java.util.function.BooleanSupplier current) throws Exception {
+        if (previous == null || !DRAFT_IME.equals(selectedIme())) return;
+        Process status = new ProcessBuilder("sh", "-c", "dumpsys -t 1 input_method | "
+                + "grep -E 'mCurId=|mCurTokenDisplayId=|mDeviceIdToShowIme='").start();
+        boolean ours = false, main = false, display = false;
+        try {
+            if (!status.waitFor(500, TimeUnit.MILLISECONDS) || status.exitValue() != 0) return;
+            java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(status.getInputStream()));
+            for (String line; (line = in.readLine()) != null;) {
+                String value = line.trim();
+                if (value.startsWith("mCurId=")) ours = value.equals("mCurId=" + DRAFT_IME);
+                if (value.startsWith("mCurTokenDisplayId=")) display = value.equals("mCurTokenDisplayId=0");
+                if (value.startsWith("mDeviceIdToShowIme=")) main = value.equals("mDeviceIdToShowIme=0");
+            }
+        } finally { status.destroy(); }
+        if (!ours || !main || !display || !current.getAsBoolean() || !DRAFT_IME.equals(selectedIme())) return;
+        // Pass the identifier as one argument. The system checks it is still enabled.
+        Process reset = new ProcessBuilder("ime", "set", "--user", "0", previous).start();
+        try {
+            if (!reset.waitFor(900, TimeUnit.MILLISECONDS) || reset.exitValue() != 0)
+                android.util.Log.w(Agent.TAG, "main keyboard restore failed");
+        } finally { reset.destroy(); }
+    }
+
     void prepare(IBinder ticket, int displayId) throws Exception {
         Object manager = Services.get("activity", "android.app.IActivityManager");
         Binder token = new Binder();

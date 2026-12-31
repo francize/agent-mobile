@@ -11,6 +11,14 @@ pub struct AndroidAgentPhone(pub AgentPhone);
 
 #[async_trait]
 impl PhoneInput for AndroidAgentPhone {
+    fn input_wait(&self) -> std::time::Duration {
+        if self.0.0.borrows_focus() {
+            mirror_input::VIRTUAL_TIMEOUT
+        } else {
+            std::time::Duration::ZERO
+        }
+    }
+
     async fn touch(&mut self, phase: Phase, x: f64, y: f64) -> Result<(), PhoneError> {
         self.0.touch(phase, x, y).await
     }

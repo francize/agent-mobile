@@ -68,6 +68,7 @@ final class WireTests: XCTestCase {
             .keyframeNeeded, .mic(on: false, error: "no input device"), .micLevel(0.5),
             .screen(.connecting), .screen(.ready(socket: "/tmp/example/screen")),
             .screen(.unavailable(.deviceGone, detail: "device offline")), .pasteRefused,
+            .virtualWait(turn: 13631489),
             .outsideResult(id: 3, grant: 7, .done(["sent": true, "changed": true], text: "Tapped “蓝牙” (switch). It is on.")),
             .outsideResult(id: 4, grant: 7, .failed(ToolError(code: "NOT_FOUND", message: "Nothing on the screen says that.", data: ["candidates": []]))),
             .outsideRevoked(grant: 7), .outsideTouch(grant: 7, .down, x: 0.5, y: 0.25),

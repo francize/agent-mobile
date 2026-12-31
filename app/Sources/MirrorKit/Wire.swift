@@ -114,7 +114,7 @@ extension HelperEvent {
 private struct WireEvent: Decodable {
     enum Key: String, CodingKey {
         case t, `protocol`, version, devices, state, reason, detail, email, plan, url, error, code
-        case name, status, active, phase, x, y, on, rms, windows, socket, udid, id, grant, ok, text
+        case turn, name, status, active, phase, x, y, on, rms, windows, socket, udid, id, grant, ok, text
         case virtualScreen = "virtual_screen"
         case signedIn = "signed_in"
     }
@@ -179,6 +179,8 @@ private struct WireEvent: Decodable {
                                   y: try line.decode(Double.self, forKey: .y))
         case "screen":
             event = .screen(try Self.screen(line))
+        case "screen.waiting":
+            event = .virtualWait(turn: try line.decode(Int.self, forKey: .turn))
         case "paste.refused":
             event = .pasteRefused
         default:

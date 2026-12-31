@@ -290,4 +290,6 @@ pub enum Event {
     /// The phone did not take the text that the user pasted.
     #[serde(rename = "paste.refused")]
     PasteRefused,
+    #[serde(rename = "screen.waiting")]
+    VirtualWait { turn: u32 },
 }

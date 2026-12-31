@@ -14,6 +14,12 @@ use crate::queue::{Action, Item, Queue, Reply};
 use crate::session::ControlEvent;
 use crate::types::{Button, InputError, LONGEST_PASTE, Owner, TURNING, TouchPhase};
 
+// Includes the phone's bounded idle wait, final checks, focus return and USB round trip.
+pub const VIRTUAL_TIMEOUT: Duration = Duration::from_secs(23);
+pub fn borrows_focus(turn: u32) -> bool {
+    turn & 0xf40000 == 0xd00000
+}
+
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 /// An agent that goes quiet with a finger down is assumed lost.
 const STALE_CONTACT: Duration = Duration::from_secs(5);
@@ -67,6 +73,7 @@ pub(crate) trait Phone: Send + 'static {
 
     /// The displayed generation for keyboard and clipboard operations.
     fn shown(&mut self, _turn: u32) {}
+    fn abort_wait(&self) {}
     /// Points are those of the visible frame, whichever way the phone is turned.
     const FRAME_POINTS: bool = false;
     /// Whether `cancel` is more than a lift.
@@ -251,7 +258,7 @@ impl<'a, P: Phone> Desk<'a, P> {
             tokio::select! {
                 biased;
                 item = queue.next() => match item {
-                    Some(item) => self.handle(item).await?,
+                    Some(item) => self.handle(item, queue).await?,
                     None => return Ok(()),
                 },
                 found = answer(&mut self.lookup) => self.set_orientation(found).await?,
@@ -261,7 +268,7 @@ impl<'a, P: Phone> Desk<'a, P> {
         }
     }
 
-    async fn handle(&mut self, item: Item) -> Result<(), InputError> {
+    async fn handle(&mut self, item: Item, queue: &Queue) -> Result<(), InputError> {
         match item {
             Item::Frame(w, h) => self.set_frame(w, h).await,
             Item::Turn(turn) => self.set_turn(turn).await,
@@ -280,15 +287,34 @@ impl<'a, P: Phone> Desk<'a, P> {
             Item::LetGo { grant } if self.may_act(grant) => self.release_agent().await,
             Item::LetGo { .. } => Ok(()),
             Item::Agent {
-                action: Action::Text(text),
-                reply,
+                action:
+                    action @ (Action::Text(_)
+                    | Action::Touch {
+                        phase: TouchPhase::Down,
+                        ..
+                    }),
+                mut reply,
                 grant,
-                ..
-            } if self.turns.0 & 0xf40000 == 0xd00000
-                && self.turns.0 == self.turns.1
-                && self.may_act(grant) =>
-            {
-                let result = self.paste(Owner::Agent, &text).await;
+                at,
+            } if borrows_focus(self.turns.0) && self.may_act(grant) => {
+                let turns = self.turns;
+                let agent = self.agent;
+                if turns.0 != turns.1 & !Aim::MCP
+                    || (matches!(action, Action::Text(_)) && turns.0 != turns.1)
+                {
+                    let _ = reply.send(Err(InputError::Refused("virtual display changed")));
+                    return Ok(());
+                }
+                let result = tokio::select! {
+                    biased;
+                    () = queue.interrupted(turns, agent) => Err(InputError::Revoked),
+                    () = reply.closed() => Err(InputError::Revoked),
+                    result = self.perform(Owner::Agent, action, at) => result,
+                };
+                if matches!(result, Err(InputError::Revoked | InputError::Timeout)) {
+                    self.phone.abort_wait();
+                    self.lift().await?;
+                }
                 let _ = reply.send(result.clone());
                 device_failure(result)
             }
@@ -414,8 +440,20 @@ impl<'a, P: Phone> Desk<'a, P> {
             tap: (owner == Owner::Agent && home.is_none()).then_some(Tap { at: point, aside }),
         });
         let stamp = self.stamp(at);
-        let landed = bounded(self.phone.down(point, stamp, aim)).await;
+        let limit = if wait && borrows_focus(turn) {
+            VIRTUAL_TIMEOUT
+        } else {
+            WRITE_TIMEOUT
+        };
+        let landed = bounded_by(limit, self.phone.down(point, stamp, aim)).await;
         if self.touched(landed)? {
+            // The finger starts its life on the phone, not while waiting for the IME.
+            if wait
+                && borrows_focus(turn)
+                && let Some(contact) = self.contact.as_mut()
+            {
+                contact.updated = Instant::now();
+            }
             return Ok(());
         }
         self.contact = None;
@@ -643,7 +681,7 @@ impl<'a, P: Phone> Desk<'a, P> {
             return Err(InputError::Refused("the text is too long"));
         }
         let own = async { self.phone.paste(text).await.transpose() };
-        let draft = self.turns.0 & 0xf40000 == 0xd00000;
+        let draft = borrows_focus(self.turns.0);
         if draft
             && (owner != Owner::Agent
                 || text.encode_utf16().count() > 256
@@ -654,7 +692,7 @@ impl<'a, P: Phone> Desk<'a, P> {
             ));
         }
         let result = if draft {
-            timeout(Duration::from_millis(3750), own)
+            timeout(VIRTUAL_TIMEOUT, own)
                 .await
                 .map_err(|_| InputError::Timeout)?
                 .map_err(InputError::Device)?
@@ -832,7 +870,14 @@ fn device_failure(result: Result<(), InputError>) -> Result<(), InputError> {
 }
 
 async fn bounded<T>(write: impl Future<Output = Result<T, String>>) -> Result<T, InputError> {
-    match timeout(WRITE_TIMEOUT, write).await {
+    bounded_by(WRITE_TIMEOUT, write).await
+}
+
+async fn bounded_by<T>(
+    limit: Duration,
+    write: impl Future<Output = Result<T, String>>,
+) -> Result<T, InputError> {
+    match timeout(limit, write).await {
         Ok(result) => result.map_err(InputError::Device),
         Err(_) => Err(InputError::Timeout),
     }

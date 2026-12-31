@@ -202,6 +202,7 @@ public enum HelperEvent: Equatable, Sendable {
     case screen(AndroidScreenState)
     /// The phone did not take the text that the user pasted.
     case pasteRefused
+    case virtualWait(turn: Int)
     /// A type this build does not know. Ignored.
     case unknown(String)
 }

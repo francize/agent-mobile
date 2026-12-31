@@ -68,6 +68,7 @@ struct Shared {
     answers: Mutex<Answers>,
     finger: Mutex<Finger>,
     lost: watch::Sender<bool>,
+    control: Mutex<Option<mpsc::WeakUnboundedSender<crate::ControlEvent>>>,
 }
 
 #[derive(Default)]
@@ -80,6 +81,7 @@ struct Answers {
 struct Question<'a> {
     link: &'a AndroidLink,
     kind: u8,
+    event: u8,
     seq: u32,
 }
 
@@ -87,8 +89,13 @@ impl Drop for Question<'_> {
     fn drop(&mut self) {
         let waited = lock(&self.link.shared.answers).waiting.remove(&self.seq);
         // The phone may be waiting for an app, and would type or press afterwards.
-        if waited.is_some() && self.kind == TREE {
-            self.link.post(TREE, tree::CANCEL, self.seq);
+        if waited.is_some() {
+            match (self.kind, self.event) {
+                (TREE, _) => self.link.post(TREE, tree::CANCEL, self.seq),
+                // Direct MCP writes and navigation do not pass through the finger owner.
+                (DEVICE, device::VIRTUAL_ACTION) => self.link.cancel_virtual_edit(),
+                _ => {}
+            }
         }
     }
 }
@@ -137,6 +144,7 @@ impl AndroidLink {
             answers: Mutex::default(),
             finger: Mutex::new(Finger::Up),
             lost: watch::Sender::new(false),
+            control: Mutex::new(None),
         });
         tokio::spawn(write_all(output, queue, shared.clone()));
         tokio::spawn(read_all(input, shared.clone(), packets.downgrade()));
@@ -148,6 +156,10 @@ impl AndroidLink {
         let pictures = lock(&self.shared.window).open();
         self.tell(SCREEN, screen::KEY_FRAME);
         pictures
+    }
+
+    pub(crate) fn notices(&self, events: &mpsc::UnboundedSender<crate::ControlEvent>) {
+        *lock(&self.shared.control) = Some(events.downgrade());
     }
 
     /// Skydive's own picture. It ends when the phone cannot encode it.
@@ -224,6 +236,7 @@ impl AndroidLink {
         let _question = Question {
             link: self,
             kind,
+            event,
             seq,
         };
         self.send(Packet::new(kind, event, seq, body)).await?;
@@ -431,6 +444,19 @@ impl Shared {
         let lane = match packet.kind {
             SCREEN => &self.window,
             AGENT_SCREEN => &self.agent,
+            DEVICE if packet.event == device::VIRTUAL_WAIT && packet.seq == 0 => {
+                if let Some(turn) = std::str::from_utf8(&packet.body)
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    && crate::owner::borrows_focus(turn)
+                    && let Some(tx) = lock(&self.control)
+                        .as_ref()
+                        .and_then(|sender| sender.upgrade())
+                {
+                    let _ = tx.send(crate::ControlEvent::VirtualWait(turn));
+                }
+                return false;
+            }
             DEVICE | TREE => {
                 let waiting = lock(&self.answers).waiting.remove(&packet.seq);
                 if let Some(answer) = waiting {
@@ -506,6 +532,10 @@ fn android_keycode(usage: u16) -> Option<u16> {
 }
 
 impl Phone for AndroidPhone {
+    fn abort_wait(&self) {
+        self.0.cancel_virtual_edit();
+    }
+
     fn shown(&mut self, turn: u32) {
         self.1 = turn;
     }

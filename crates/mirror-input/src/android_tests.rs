@@ -562,7 +562,7 @@ async fn draft_requires_the_same_visible_agent_turn_and_never_falls_back_to_past
         let packet = timeout(Duration::from_secs(1), rig.heard()).await.unwrap();
         assert_eq!(packet.event, device::DRAFT);
         assert_eq!(&packet.body[..], format!("{turn}:你好:草稿").as_bytes());
-        tokio::time::advance(Duration::from_millis(1400)).await;
+        tokio::time::advance(Duration::from_secs(12)).await;
         rig.answer(&packet, accepted).await;
         assert_eq!(draft.await.unwrap().is_ok(), accepted);
         rig.silent().await;
@@ -597,4 +597,85 @@ async fn virtual_mcp_has_a_bound_finger_and_never_uses_paste() {
     assert_eq!(draft.await.unwrap(), Ok(true));
     rig.link.cancel_virtual_edit();
     assert_eq!(rig.heard().await.event, device::VIRTUAL_REVOKE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_is_not_a_touch_or_an_ack_and_never_replays_the_down() {
+    for mcp in [false, true] {
+        let mut rig = Rig::new().await;
+        rig.input.set_turn(0xd00001);
+        if mcp {
+            rig.input.set_virtual_agent_turn(0xd00001);
+        } else {
+            rig.input.set_agent_turn(0xd00001);
+        }
+        let input = rig.input.grant_agent();
+        let press = tokio::spawn(async move { input.agent_touch(Down, 0.35, 0.95).await });
+        let packet = rig.heard().await;
+        assert_eq!(
+            packet.event,
+            if mcp {
+                device::VIRTUAL_DOWN
+            } else {
+                device::TOUCH_DOWN
+            }
+        );
+        rig.say(DEVICE, device::VIRTUAL_WAIT, 0, b"13631489").await;
+        assert_eq!(
+            rig.events.recv().await,
+            Some(ControlEvent::VirtualWait(0xd00001))
+        );
+        tokio::time::advance(Duration::from_secs(12)).await;
+        assert!(!press.is_finished());
+        rig.answer(&packet, true).await;
+        press.await.unwrap().unwrap();
+        rig.input.agent_touch(Up, 0.35, 0.95).await.unwrap();
+        assert_eq!(rig.heard().await.event, device::TOUCH_UP);
+        rig.silent().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn revoke_or_turn_change_aborts_virtual_input_before_a_late_answer() {
+    for typing in [false, true] {
+        let mut rig = Rig::new().await;
+        rig.input.set_turn(0xd00001);
+        rig.input.set_agent_turn(0xd00001);
+        let input = rig.input.grant_agent();
+        let pending = tokio::spawn(async move {
+            if typing {
+                input.agent_text("draft".into()).await
+            } else {
+                input.agent_touch(Down, 0.9, 0.95).await
+            }
+        });
+        let packet = rig.heard().await;
+        tokio::time::advance(Duration::from_secs(7)).await;
+        if typing {
+            rig.input.set_turn(0x600002);
+        } else {
+            rig.input.revoke_agent();
+        }
+        assert_eq!(pending.await.unwrap(), Err(InputError::Revoked));
+        assert_eq!(rig.heard().await.event, device::VIRTUAL_REVOKE);
+        if !typing {
+            assert_eq!(rig.heard().await.event, device::TOUCH_CANCEL);
+        }
+        rig.answer(&packet, true).await;
+        rig.silent().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropping_a_direct_virtual_write_cancels_it_on_the_phone() {
+    let mut rig = Rig::new().await;
+    let link = rig.link.clone();
+    let write = tokio::spawn(async move { link.virtual_action(0xd00001, "write:hello").await });
+    let request = rig.heard().await;
+    assert_eq!(request.event, device::VIRTUAL_ACTION);
+    write.abort();
+    assert!(write.await.unwrap_err().is_cancelled());
+    assert_eq!(rig.heard().await.event, device::VIRTUAL_REVOKE);
+    rig.answer(&request, true).await;
+    rig.silent().await;
 }

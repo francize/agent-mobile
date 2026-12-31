@@ -63,6 +63,11 @@ final class Input {
     }
 
     synchronized boolean touchDown(int seen, float x, float y, boolean agent, boolean outside) throws ReflectiveOperationException {
+        return touchDown(seen, x, y, agent, outside, () -> true);
+    }
+
+    synchronized boolean touchDown(int seen, float x, float y, boolean agent, boolean outside,
+                                   java.util.function.BooleanSupplier permission) throws ReflectiveOperationException {
         // The screen may have turned a moment ago, before the encoder noticed.
         if (screen == null || seen != screen.turn || !Screen.now().same(screen)) return false;
         if (!screen.home && screen.displayId != 0 && (screen.features & 0x040000) != 0) return false;
@@ -79,7 +84,7 @@ final class Input {
             return true;
         }
         DraftFocus focus = Desktop.focus(screen);
-        if (focus != null && !focus.down(x, y)) {
+        if (focus != null && !focus.down(x, y, permission)) {
             downTime = 0;
             return false;
         }
@@ -136,8 +141,13 @@ final class Input {
     }
 
     synchronized boolean virtualAction(int seen, String action) throws ReflectiveOperationException {
+        return virtualAction(seen, action, () -> true);
+    }
+
+    synchronized boolean virtualAction(int seen, String action, java.util.function.BooleanSupplier permission)
+            throws ReflectiveOperationException {
         Screen target = virtualScreen(seen);
-        if (target == null || downTime != 0 || !Desktop.mayAct(target)) return false;
+        if (target == null || downTime != 0 || !Desktop.mayAct(target) || !permission.getAsBoolean()) return false;
         if (action.equals("home")) return target.home || select(seen, action);
         if (action.equals("back")) return !target.home && select(seen, action);
         return Desktop.navigate(target, action);

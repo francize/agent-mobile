@@ -236,6 +236,7 @@ fn events_serialize() {
             detail: Some("device offline".into()),
         },
         Event::PasteRefused,
+        Event::VirtualWait { turn: 13631489 },
         Event::AgentResult {
             id: 3,
             grant: 7,

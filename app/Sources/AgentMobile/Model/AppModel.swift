@@ -387,6 +387,10 @@ final class AppModel {
         case .mic(let on, let error): agent(.mic(on: on, error: error))
         case .micLevel(let level): agent(.micLevel(level))
         case .screen(let state): android.handle(state)
+        case .virtualWait(let target):
+            if borrowsFocus && !switchingDisplay && turn == target {
+                show(Toast(message: L("desktop.waiting")))
+            }
         case .pasteRefused: show(Toast(message: L("toast.paste.refused"), isError: true))
         case .outsideResult(let id, let grant, let result): outsideResult(id, grant, result)
         case .outsideRevoked(let grant): tellOutside(.revoked(grant))

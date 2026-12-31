@@ -32,6 +32,11 @@ pub enum PhoneError {
 /// The phone, as the agent sees it. Coordinates are 0..=1 of the visible frame.
 #[async_trait]
 pub trait PhoneInput: Send {
+    /// Extra time when this target must yield to typing on another display.
+    fn input_wait(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+
     async fn touch(&mut self, phase: Phase, x: f64, y: f64) -> Result<(), PhoneError>;
     async fn button(&mut self, button: PhoneButton) -> Result<(), PhoneError>;
     /// USB HID keyboard page usage. Press and release.

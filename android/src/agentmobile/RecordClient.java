@@ -119,26 +119,21 @@ final class RecordClient {
                 int seen = Integer.parseInt(parts[0]);
                 boolean local = message.event == DeviceMessage.TARGET;
                 boolean outside = message.event == DeviceMessage.VIRTUAL_ACTION;
+                Screen screen = input.draft(seen);
                 if (outside && !parts[1].startsWith("write:")) {
-                    boolean ok = input.virtualAction(seen, parts[1]);
-                    write(DeviceMessage.answer(message, ok));
+                    if (screen == null || parts[1].equals("home"))
+                        write(DeviceMessage.answer(message, input.virtualAction(seen, parts[1])));
+                    else defer(message, screen, 0, 0, (focus, request) ->
+                            request.awaitIdle(false) && input.virtualAction(seen, parts[1], request::ready));
                     break;
                 }
-                Screen screen = input.draft(seen);
                 if (screen != null && (!local || parts[1].startsWith("write:"))) {
-                    DraftFocus focus = Desktop.focus(screen);
-                    if (focus == null || !editing.compareAndSet(false, true)) {
-                        write(DeviceMessage.answer(message, false));
-                        break;
-                    }
                     String text = local || outside ? parts[1].substring(6) : parts[1];
-                    new Thread(() -> {
-                        boolean ok = focus.write(text, local || outside, () -> Desktop.current(screen)
-                                && SystemClock.uptimeMillis() - heard < LEASE_MS);
+                    defer(message, screen, .4f, .95f, (focus, request) -> {
+                        boolean ok = focus.write(text, local, request);
                         if (local) Desktop.written(screen, ok);
-                        editing.set(false);
-                        write(DeviceMessage.answer(message, ok));
-                    }, "draft").start();
+                        return ok;
+                    });
                     break;
                 }
                 if (!local) { write(DeviceMessage.answer(message, false)); break; }
@@ -174,6 +169,37 @@ final class RecordClient {
         }
     }
 
+    private interface Deferred {
+        boolean run(DraftFocus focus, DraftFocus.Pending request) throws Exception;
+    }
+
+    // Keep reading heartbeats, revoke and manual input while the phone is typing.
+    // There is never a backlog of gestures to replay later.
+    private void defer(BaseMessage message, Screen screen, float x, float y, Deferred action) {
+        DraftFocus focus = Desktop.focus(screen);
+        if (focus == null || !editing.compareAndSet(false, true)) {
+            write(DeviceMessage.answer(message, false));
+            return;
+        }
+        try {
+            DraftFocus.Pending request = focus.new Pending(x, y, () -> Desktop.current(screen)
+                    && SystemClock.uptimeMillis() - heard < LEASE_MS,
+                    () -> write(DeviceMessage.waiting(screen.turn)));
+            new Thread(() -> {
+                boolean ok = false;
+                try { ok = action.run(focus, request); }
+                catch (Exception unavailable) { /* No retry on an uncertain outcome. */ }
+                finally {
+                    editing.set(false);
+                    write(DeviceMessage.answer(message, ok));
+                }
+            }, "virtual-input").start();
+        } catch (Exception unavailable) {
+            editing.set(false);
+            write(DeviceMessage.answer(message, false));
+        }
+    }
+
     private void touch(BaseMessage message) throws ReflectiveOperationException {
         String[] parts = DeviceMessage.text(message).split("_");
         float x = Float.parseFloat(parts[0]);
@@ -183,7 +209,18 @@ final class RecordClient {
         } else if (message.event == DeviceMessage.TOUCH_UP) {
             input.touchUp(x, y);
         } else {
-            write(DeviceMessage.answer(message, input.touchDown(Integer.parseInt(parts[3]), x, y, message.seq != 0, message.event == DeviceMessage.VIRTUAL_DOWN)));
+            int seen = Integer.parseInt(parts[3]);
+            boolean outside = message.event == DeviceMessage.VIRTUAL_DOWN;
+            boolean agent = message.seq != 0;
+            if (agent && (seen & 0xf40000) == 0xd00000) {
+                Screen screen = input.draft(seen);
+                if (screen == null) write(DeviceMessage.answer(message, false));
+                else defer(message, screen, x, y, (focus, request) ->
+                        request.awaitIdle(false) && input.touchDown(seen, x, y, true, outside, request::ready));
+            } else {
+                if (!agent && editing.get()) Desktop.interrupt();
+                write(DeviceMessage.answer(message, input.touchDown(seen, x, y, agent, outside)));
+            }
         }
     }
 

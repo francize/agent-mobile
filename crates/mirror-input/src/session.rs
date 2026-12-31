@@ -29,6 +29,8 @@ pub enum ControlEvent {
     AgentRevoked(u64),
     /// The phone did not take the text that the human pasted.
     PasteRefused,
+    /// An agent action is waiting for input on display zero to end.
+    VirtualWait(u32),
 }
 
 /// One control connection to one phone. Dropping it lifts everything too, but only
@@ -47,6 +49,7 @@ impl ControlSession {
 
     /// An Android phone whose picture is already on its way.
     pub fn android(link: AndroidLink, events: UnboundedSender<ControlEvent>) -> Self {
+        link.notices(&events);
         Self::start(events, async { Ok(AndroidPhone(link, 0)) })
     }
 
@@ -118,6 +121,11 @@ pub struct InputHandle {
 }
 
 impl InputHandle {
+    /// Only an Android virtual display borrowing the phone's focus can defer an action.
+    pub fn borrows_focus(&self) -> bool {
+        owner::borrows_focus(self.queue.turn())
+    }
+
     /// Size of the visible frame. A change lifts the finger.
     pub fn set_frame(&self, w: u32, h: u32) {
         self.queue.push(Item::Frame(w, h));

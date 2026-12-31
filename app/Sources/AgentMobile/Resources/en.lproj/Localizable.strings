@@ -482,4 +482,5 @@
 "desktop.written" = "Text verified on the virtual screen";
 "desktop.unverified" = "Could not verify the edit. Check the virtual screen. Only readable, empty fields are supported.";
 "desktop.borrow" = "WeChat drafts · Select an empty chat field. When the phone is idle, it shows a notice and briefly lends focus. Using the phone can interrupt the request. Check the draft after a timeout.";
+"desktop.waiting" = "Waiting for typing on the phone to finish…";
 "desktop.borrow.share" = "WeChat conversations will be shared. Typing briefly takes focus. Skydive can tap Send. Check the recipient and instruction.";
