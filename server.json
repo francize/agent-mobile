@@ -5,11 +5,11 @@
   "description": "Control real iPhone and Android devices over USB. Requires AgentMobile for Mac installed separately.",
   "repository": {"url": "https://github.com/francize/agent-mobile", "source": "github"},
   "websiteUrl": "https://agentmobile.run/mcp",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "packages": [{
     "registryType": "mcpb",
-    "identifier": "https://github.com/francize/agent-mobile/releases/download/v0.0.2/agent-mobile.mcpb",
-    "fileSha256": "e21ad026a93f222f666115826bf59aaf4a633a406a27c179b758349e384c07e3",
+    "identifier": "https://github.com/francize/agent-mobile/releases/download/v0.0.3/agent-mobile.mcpb",
+    "fileSha256": "4f62054df2444e17596d491ad7c49f45b654f44228e933ad50d40147a191529a",
     "transport": {"type": "stdio"}
   }]
 }

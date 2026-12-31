@@ -10,7 +10,7 @@ members = [
 default-members = ["crates/mirror-helper"]
 
 [workspace.package]
-version = "0.0.2"
+version = "0.0.3"
 edition = "2021"
 license = "AGPL-3.0-only"
 repository = "https://github.com/francize/agent-mobile"

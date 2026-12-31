@@ -35,6 +35,17 @@ Works with **iOS 18+** and **Android 8+**
 
 Connect a USB cable. No app is installed on the phone. Click, drag and scroll on the computer, and the phone follows at once. Swipe on the phone, and the picture on the computer follows too. You can also paste text in any language with ⌘V, take screenshots and record the screen.
 
+## Keep using the phone, and open a virtual screen on the Mac
+
+An Android phone can get a second, virtual screen, much like an extra monitor. You read a novel on the phone while Skydive or Claude Code opens WeChat on the virtual screen, taps and types. [See it on the website](https://agentmobile.run/#virtual)
+
+Click Virtual in the top bar while mirroring. No launcher is installed on the phone. This feature is experimental, so please note:
+
+- We recommend Android 16 or later. Older versions may only show apps, or interrupt typing on the phone. Support also varies by device and app. So far it has mainly been verified on one OPPO phone.
+- Both screens share the same apps, accounts and data. Apps are not cloned. Closing the virtual screen may discard unsaved work.
+- To type in WeChat on the virtual screen, first install the [companion keyboard](docs/android.md#微信草稿与主屏优先) from source (Chinese). While you type on the phone, the AI waits for you to finish. Each entry briefly takes the phone's focus.
+- Skydive can open any app on the virtual screen, tap and swipe. For now it can type only in WeChat.
+
 ## Requirements
 
 - A Mac with macOS 15 or later, Apple Silicon or Intel. Windows is coming soon.
